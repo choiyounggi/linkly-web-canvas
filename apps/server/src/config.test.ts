@@ -1,0 +1,29 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_PORT, parsePort } from './config';
+
+describe('parsePort', () => {
+  it('parses a valid port', () => {
+    expect(parsePort('8080')).toBe(8080);
+    expect(parsePort(' 4000 ')).toBe(4000);
+  });
+
+  it('falls back to 3000 when PORT is missing or blank', () => {
+    expect(DEFAULT_PORT).toBe(3000);
+    expect(parsePort(undefined)).toBe(3000);
+    expect(parsePort('')).toBe(3000);
+    expect(parsePort('   ')).toBe(3000);
+  });
+
+  it('rejects non-integer values', () => {
+    expect(() => parsePort('abc')).toThrow('PORT must be an integer');
+    expect(() => parsePort('30.5')).toThrow('PORT must be an integer');
+    expect(() => parsePort('-1')).toThrow('PORT must be an integer');
+  });
+
+  it('accepts the range edges 1 and 65535 and rejects 0 and 65536', () => {
+    expect(parsePort('1')).toBe(1);
+    expect(parsePort('65535')).toBe(65535);
+    expect(() => parsePort('0')).toThrow('between 1 and 65535');
+    expect(() => parsePort('65536')).toThrow('between 1 and 65535');
+  });
+});

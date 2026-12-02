@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import pkg from '../package.json' with { type: 'json' };
+import * as entry from './index';
+
+describe('@linkly/pack-builder entry', () => {
+  it('exports PACKAGE_NAME equal to the package.json name', () => {
+    expect(entry.PACKAGE_NAME).toBe('@linkly/pack-builder');
+    expect(entry.PACKAGE_NAME).toBe(pkg.name);
+  });
+
+  it('returns undefined for an export that does not exist', () => {
+    expect((entry as Record<string, unknown>)['doesNotExist']).toBeUndefined();
+  });
+
+  it('keeps the skeleton contract: one export, scoped name, source entry', () => {
+    expect(Object.keys(entry)).toEqual(['PACKAGE_NAME']);
+    expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
+    expect(pkg.exports['.']).toBe('./src/index.ts');
+  });
+});
