@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+.DS_Store
+.claude/tmp/
+.claude/orchestration/
+fixtures/out/
+playwright-report/
+test-results/

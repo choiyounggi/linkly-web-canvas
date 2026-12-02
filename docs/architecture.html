@@ -1,0 +1,1001 @@
+<title>Linkly Web Canvas 아키텍처</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: 단일 열 설계 문서. 산문은 68ch, 다이어그램·표는 1080px까지 넓게. 디자인 툴의 선택 박스·핸들을 모티프로 사용 */
+:root {
+  --bg: #F4F6F9;
+  --surface: #FFFFFF;
+  --surface-2: #EEF1F5;
+  --fg: #141922;
+  --muted: #5A6474;
+  --line: #D8DEE7;
+  --line-strong: #B4BECC;
+  --accent: #0A6FE0;
+  --accent-soft: #E3EFFD;
+  --on-accent: #FFFFFF;
+  --own: #9A5B00;
+  --own-soft: #FBF0DD;
+  --code-bg: #F8F9FB;
+  --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1116; --surface: #161B22; --surface-2: #1D232C; --fg: #E7EBF1; --muted: #98A2B3;
+    --line: #2A313C; --line-strong: #3D4654; --accent: #4C9DFF; --accent-soft: #132A47; --on-accent: #06111F;
+    --own: #E3A64A; --own-soft: #33260F; --code-bg: #12161C; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1116; --surface: #161B22; --surface-2: #1D232C; --fg: #E7EBF1; --muted: #98A2B3;
+  --line: #2A313C; --line-strong: #3D4654; --accent: #4C9DFF; --accent-soft: #132A47; --on-accent: #06111F;
+  --own: #E3A64A; --own-soft: #33260F; --code-bg: #12161C; color-scheme: dark;
+}
+
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.7; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+p, li { max-width: 68ch; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code { font-family: var(--mono); font-size: 0.86em; background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 4px; }
+
+/* hero: 캔버스 점 격자 + 선택된 제목 */
+.hero { background-color: var(--surface); background-image: radial-gradient(var(--line-strong) 1px, transparent 1.2px); background-size: 18px 18px; border-bottom: 1px solid var(--line);
+  margin-top: calc(-1 * env(safe-area-inset-top, 0px)); padding-top: calc(env(safe-area-inset-top, 0px) + 3.5rem); padding-bottom: 3rem; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; color: var(--muted); text-transform: uppercase; }
+.selected { position: relative; display: inline-block; outline: 1.5px solid var(--accent); padding: 4px 10px; margin: 18px 0 30px; background: var(--surface); }
+.selected h1 { margin: 0; font-size: clamp(30px, 5vw, 46px); line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; text-wrap: balance; }
+.handle { position: absolute; width: 9px; height: 9px; background: var(--surface); border: 1.5px solid var(--accent); }
+.handle.tl { top: -5px; left: -5px; } .handle.tr { top: -5px; right: -5px; }
+.handle.bl { bottom: -5px; left: -5px; } .handle.br { bottom: -5px; right: -5px; }
+.size-tag { position: absolute; left: 50%; bottom: -26px; transform: translateX(-50%); background: var(--accent); color: var(--on-accent); font: 500 11px/1 var(--mono); padding: 4px 6px; border-radius: 4px; white-space: nowrap; }
+.lead { font-size: 17px; max-width: 62ch; margin: 0; }
+
+.toc { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 1.75rem; padding: 0; list-style: none; }
+.toc a { display: inline-block; font-size: 13px; text-decoration: none; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; }
+.toc a:hover { border-color: var(--accent); color: var(--accent); }
+
+main section { padding-block: 3rem 0.5rem; }
+h2 { font-size: 24px; line-height: 1.3; margin: 0.3rem 0 1rem; letter-spacing: -0.01em; text-wrap: balance; }
+h3 { font-size: 17px; margin: 2rem 0 0.6rem; }
+
+.assume { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 1.25rem; }
+.assume div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.assume b { display: block; font-size: 13px; color: var(--muted); font-weight: 500; }
+.assume span { font-weight: 600; }
+
+.principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; padding: 0; list-style: none; margin: 1.25rem 0 0; }
+.principles li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-width: 0; }
+.principles strong { display: block; font-size: 16px; margin-bottom: 4px; }
+
+figure { margin: 1.5rem 0 0; }
+.fig-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.fig-scroll svg { display: block; width: 100%; min-width: 760px; height: auto; }
+figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; max-width: 80ch; }
+
+/* SVG 공통 */
+.dg { color: var(--muted); font-family: var(--sans); }
+.dg .box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; }
+.dg .box-2 { fill: var(--surface-2); stroke: var(--line); stroke-width: 1; }
+.dg .box-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.6; }
+.dg .group { fill: none; stroke: var(--line-strong); stroke-dasharray: 4 4; }
+.dg .t { fill: var(--fg); font-size: 13px; font-weight: 600; }
+.dg .s { fill: var(--muted); font-size: 11px; }
+.dg .lbl { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.dg .lane { fill: var(--fg); font-size: 12px; font-weight: 600; }
+.dg .edge { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.dg .edge-dash { stroke: var(--muted); stroke-width: 1.4; fill: none; stroke-dasharray: 5 4; }
+.dg .divider { stroke: var(--line-strong); stroke-dasharray: 2 5; }
+.dg .tick { stroke: var(--muted); stroke-width: 2; }
+.dg .acc-fill { fill: var(--accent); }
+.dg .acc-stroke { stroke: var(--accent); fill: none; stroke-width: 1.5; }
+.dg .acc-text { fill: var(--accent); font-size: 11px; font-family: var(--mono); }
+.dg .on-acc { fill: var(--on-accent); font-size: 11px; font-weight: 600; }
+.dg .on-acc-mono { fill: var(--on-accent); font-size: 10px; font-family: var(--mono); }
+.dg .dot { fill: var(--line-strong); }
+.dg .bg { fill: var(--bg); }
+.dg .surface { fill: var(--surface); }
+.dg .wf-line { stroke: var(--line); stroke-width: 1; }
+.dg .wf-text { fill: var(--fg); font-size: 11px; }
+.dg .wf-bold { fill: var(--fg); font-size: 12px; font-weight: 600; }
+.dg .wf-mono { fill: var(--fg); font-size: 11px; font-family: var(--mono); }
+.dg .wf-muted { fill: var(--muted); font-size: 10px; }
+.dg .snap { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; }
+
+/* 표 */
+.tbl { overflow-x: auto; margin-top: 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-2); letter-spacing: 0.02em; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td code { white-space: nowrap; }
+td.k { font-weight: 600; white-space: nowrap; }
+
+/* 코드 */
+pre { margin: 0; font-family: var(--mono); font-size: 13px; line-height: 1.6; background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; overflow-x: auto; color: var(--fg); }
+pre .c { color: var(--muted); }
+pre .gen { color: var(--accent); }
+pre .own { color: var(--own); }
+.codepair { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-top: 1rem; }
+.codepair > div { min-width: 0; }
+.filehead { display: flex; align-items: center; gap: 8px; font: 500 12px var(--mono); color: var(--muted); margin-bottom: 6px; flex-wrap: wrap; }
+.badge { font: 600 11px var(--sans); border-radius: 4px; padding: 2px 7px; }
+.badge.gen { background: var(--accent-soft); color: var(--accent); }
+.badge.own { background: var(--own-soft); color: var(--own); }
+
+.callout { border-left: 3px solid var(--accent); background: var(--surface); padding: 12px 16px; margin-top: 1.25rem; border-radius: 0 8px 8px 0; max-width: 80ch; }
+.callout p { margin: 0; }
+
+.open-q { counter-reset: q; padding: 0; list-style: none; display: grid; gap: 10px; margin-top: 1rem; }
+.open-q li { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; max-width: none; }
+.open-q b { display: block; }
+
+footer { padding-block: 3rem 4rem; color: var(--muted); font-size: 13px; }
+
+@media (max-width: 560px) {
+  body { font-size: 14.5px; }
+  .fig-scroll { padding: 10px; }
+  .lead { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+html { scroll-behavior: smooth; }
+</style>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="eyebrow">linkly-web-canvas · 설계 초안 v2 · 2026-12-02</div>
+    <div class="selected">
+      <h1>Linkly Web Canvas 아키텍처</h1>
+      <span class="handle tl"></span><span class="handle tr"></span><span class="handle bl"></span><span class="handle br"></span>
+      <span class="size-tag">h1 · Text · Fill × Hug</span>
+    </div>
+    <p class="lead">피그마처럼 그리면 바로 쓸 수 있는 React + TypeScript 코드가 나오는 웹 빌더. 모든 편집, 레포 가져오기, 코드 생성, 변경 기록이 <strong>하나의 문서 모델(Canvas IR)</strong>을 거치도록 설계한다.</p>
+    <ul class="toc">
+      <li><a href="#principles">설계 원칙</a></li>
+      <li><a href="#system">시스템 구성</a></li>
+      <li><a href="#editor">에디터 화면</a></li>
+      <li><a href="#ir">문서 모델</a></li>
+      <li><a href="#actions">동작 → 코드</a></li>
+      <li><a href="#codegen">코드 생성</a></li>
+      <li><a href="#packs">컴포넌트 팩</a></li>
+      <li><a href="#modules">모듈 구조</a></li>
+      <li><a href="#import">레포 가져오기</a></li>
+      <li><a href="#history">변경 기록</a></li>
+      <li><a href="#stack">기술 스택</a></li>
+      <li><a href="#roadmap">개발 순서</a></li>
+      <li><a href="#risks">위험</a></li>
+    </ul>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="principles">
+  <div class="eyebrow">전제와 원칙</div>
+  <h2>네 가지 원칙이 나머지 결정을 정한다</h2>
+  <ul class="principles">
+    <li><strong>IR이 유일한 원본</strong>캔버스 화면, 생성 코드, 가져온 레포, 변경 기록은 모두 IR에서 만들어지거나 IR로 들어온다. 서로 직접 변환하지 않는다.</li>
+    <li><strong>캔버스는 그림이 아니라 실행 중인 React</strong>캔버스는 <code>&lt;canvas&gt;</code> 그림이 아니라 iframe 안에서 실제 컴포넌트를 렌더한다. 화면에 보이는 것이 곧 코드의 결과다.</li>
+    <li><strong>생성 코드와 개발자 코드는 파일로 나눈다</strong>빌더는 <code>*.view.tsx</code>만 다시 쓴다. API·상태·이벤트 로직은 개발자 파일에 있고 빌더가 건드리지 않는다.</li>
+    <li><strong>컴포넌트는 출처와 상관없이 같은 규격</strong>기본 UI 킷, 기존 레포의 공통 컴포넌트, npm 라이브러리, 업로드한 소스 모두 '매니페스트'를 가진 팩으로 등록된다. 팔레트·속성 패널·캔버스·코드 생성기는 매니페스트만 읽는다.</li>
+  </ul>
+  <div class="assume">
+    <div><b>배치 방식 (가정)</b><span>혼합형</span> — 기본은 자동 레이아웃(Flex/Grid), 좌표 배치는 '자유 프레임' 안에서만</div>
+    <div><b>목적 (가정)</b><span>빌더 자체 개발</span> — 이 레포가 빌더 본체</div>
+    <div><b>스타일 출력 (가정)</b><span>CSS Modules + CSS 변수 토큰</span> — Tailwind 레포는 가져올 때 원래 방식을 유지</div>
+  </div>
+</section>
+
+<section id="system">
+  <div class="eyebrow">apps/editor · apps/server · packages/*</div>
+  <h2>시스템 구성</h2>
+  <p>사용자가 하는 모든 일은 '명령'이 되어 커맨드 버스를 지나 IR을 바꾼다. 렌더러는 IR 변경을 구독해 캔버스를 다시 그리고, 같은 IR이 코드 생성기와 Git으로 이어진다. 레포 가져오기는 반대 방향으로 IR을 만든다.</p>
+  <figure>
+    <div class="fig-scroll">
+      <svg class="dg" viewBox="0 0 960 600" role="img" aria-label="에디터 패널의 명령이 커맨드 버스를 거쳐 문서 모델(IR)을 바꾸고, IR에서 캔버스 렌더, 코드 생성, Git 커밋이 나온다. 가져오기 엔진은 레포를 IR로 바꾼다.">
+        <defs>
+          <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        </defs>
+        <text class="lbl" x="20" y="22">에디터 셸</text>
+        <rect class="group" x="10" y="32" width="940" height="106" rx="10"/>
+        <rect class="box" x="30" y="50" width="150" height="70" rx="8"/>
+        <text class="t" x="105" y="80" text-anchor="middle">도구 모음</text>
+        <text class="s" x="105" y="100" text-anchor="middle">접이식 컴포넌트 팔레트</text>
+        <rect class="box" x="230" y="50" width="280" height="70" rx="8"/>
+        <text class="t" x="370" y="80" text-anchor="middle">캔버스</text>
+        <text class="s" x="370" y="100" text-anchor="middle">iframe 실제 렌더 + 선택 오버레이</text>
+        <rect class="box" x="560" y="50" width="170" height="70" rx="8"/>
+        <text class="t" x="645" y="80" text-anchor="middle">속성 패널</text>
+        <text class="s" x="645" y="100" text-anchor="middle">크기·색·토큰·이벤트</text>
+        <rect class="box" x="770" y="50" width="160" height="70" rx="8"/>
+        <text class="t" x="850" y="80" text-anchor="middle">레이어 · 기록</text>
+        <text class="s" x="850" y="100" text-anchor="middle">트리 · 변경 타임라인</text>
+        <line class="edge" x1="180" y1="85" x2="227" y2="85" marker-end="url(#a1)"/>
+        <text class="lbl" x="204" y="77" text-anchor="middle">드롭</text>
+
+        <rect class="box-2" x="30" y="180" width="240" height="50" rx="8"/>
+        <text class="t" x="150" y="202" text-anchor="middle">렌더러</text>
+        <text class="s" x="150" y="220" text-anchor="middle">IR → React 트리</text>
+        <rect class="box-2" x="330" y="180" width="600" height="50" rx="8"/>
+        <text class="t" x="630" y="202" text-anchor="middle">커맨드 버스</text>
+        <text class="s" x="630" y="220" text-anchor="middle">검증 → 적용 → 역연산 저장 → 기록</text>
+
+        <line class="edge" x1="250" y1="180" x2="250" y2="123" marker-end="url(#a1)"/>
+        <text class="lbl" x="242" y="156" text-anchor="end">렌더</text>
+        <line class="edge" x1="420" y1="120" x2="420" y2="177" marker-end="url(#a1)"/>
+        <text class="lbl" x="428" y="153">명령</text>
+        <line class="edge" x1="645" y1="120" x2="645" y2="177" marker-end="url(#a1)"/>
+        <text class="lbl" x="653" y="153">명령</text>
+        <line class="edge" x1="850" y1="120" x2="850" y2="177" marker-end="url(#a1)"/>
+        <text class="lbl" x="858" y="153">undo·순서</text>
+
+        <rect class="box-accent" x="330" y="290" width="300" height="70" rx="8"/>
+        <text class="t" x="480" y="320" text-anchor="middle">문서 모델 · Canvas IR</text>
+        <text class="s" x="480" y="342" text-anchor="middle">페이지 · 노드 · 컴포넌트 · 토큰</text>
+        <rect class="box" x="690" y="290" width="240" height="70" rx="8"/>
+        <text class="t" x="810" y="320" text-anchor="middle">작업 기록</text>
+        <text class="s" x="810" y="342" text-anchor="middle">op → 변경 묶음 → 버전</text>
+
+        <line class="edge" x1="480" y1="230" x2="480" y2="287" marker-end="url(#a1)"/>
+        <text class="lbl" x="488" y="263">op 적용</text>
+        <line class="edge" x1="810" y1="230" x2="810" y2="287" marker-end="url(#a1)"/>
+        <text class="lbl" x="818" y="263">op + 역연산</text>
+        <path class="edge" d="M330,325 H150 V233" marker-end="url(#a1)"/>
+        <text class="lbl" x="240" y="317" text-anchor="middle">변경 구독</text>
+
+        <line class="divider" x1="10" y1="390" x2="950" y2="390"/>
+        <text class="lbl" x="20" y="382">브라우저</text>
+        <text class="lbl" x="20" y="408">서버 · 워커</text>
+
+        <rect class="box" x="30" y="430" width="240" height="70" rx="8"/>
+        <text class="t" x="150" y="460" text-anchor="middle">가져오기 엔진</text>
+        <text class="s" x="150" y="480" text-anchor="middle">TSX · CSS → IR</text>
+        <rect class="box" x="330" y="430" width="300" height="70" rx="8"/>
+        <text class="t" x="480" y="460" text-anchor="middle">코드 생성기</text>
+        <text class="s" x="480" y="480" text-anchor="middle">IR → TSX · CSS Modules · 라우트</text>
+        <rect class="box" x="690" y="430" width="240" height="70" rx="8"/>
+        <text class="t" x="810" y="460" text-anchor="middle">Git 연동</text>
+        <text class="s" x="810" y="480" text-anchor="middle">GitHub App · 커밋 · PR</text>
+
+        <path class="edge" d="M240,430 V345 H327" marker-end="url(#a1)"/>
+        <text class="lbl" x="248" y="372">IR 생성</text>
+        <line class="edge" x1="480" y1="360" x2="480" y2="427" marker-end="url(#a1)"/>
+        <text class="lbl" x="488" y="416">변환</text>
+        <line class="edge-dash" x1="810" y1="360" x2="810" y2="427" marker-end="url(#a1)"/>
+        <text class="lbl" x="818" y="416">버전 = 커밋</text>
+        <line class="edge" x1="630" y1="465" x2="687" y2="465" marker-end="url(#a1)"/>
+        <text class="lbl" x="659" y="457" text-anchor="middle">파일</text>
+
+        <rect class="box-2" x="30" y="540" width="900" height="46" rx="8"/>
+        <text class="t" x="480" y="568" text-anchor="middle">GitHub 레포 (사용자 프로젝트)</text>
+        <line class="edge" x1="150" y1="540" x2="150" y2="503" marker-end="url(#a1)"/>
+        <text class="lbl" x="158" y="526">clone</text>
+        <line class="edge" x1="810" y1="500" x2="810" y2="537" marker-end="url(#a1)"/>
+        <text class="lbl" x="818" y="526">PR · push</text>
+      </svg>
+    </div>
+    <figcaption>점선 위는 브라우저, 아래는 서버에서 돈다. 코드 생성기는 같은 패키지를 브라우저에서도 돌려 '코드 보기' 미리보기를 즉시 보여준다. Git을 연결하지 않은 프로젝트는 생성 결과를 zip으로 받는다.</figcaption>
+  </figure>
+</section>
+
+<section id="editor">
+  <div class="eyebrow">apps/editor</div>
+  <h2>에디터 화면</h2>
+  <p>왼쪽 패널은 <b>도구 · 레이어 · 기록</b> 세 탭을 가진 접이식 패널이다. 가운데는 점 격자 위에 페이지 프레임이 놓인 캔버스, 오른쪽은 선택한 노드의 속성 패널이다. 위쪽 막대에서 Desktop · Tablet · Mobile을 바꾸면 같은 페이지를 그 화면 폭으로 편집한다.</p>
+  <figure>
+    <div class="fig-scroll">
+      <svg class="dg" viewBox="0 0 960 460" role="img" aria-label="에디터 화면 구성: 왼쪽 접이식 도구 모음, 가운데 캔버스에서 선택된 버튼과 리사이즈 핸들, 오른쪽 속성 패널">
+        <defs>
+          <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle class="dot" cx="2" cy="2" r="1"/></pattern>
+        </defs>
+        <rect class="box" x="0.5" y="0.5" width="959" height="459" rx="10"/>
+        <!-- top bar -->
+        <rect class="box-2" x="1" y="1" width="958" height="43"/>
+        <line class="wf-line" x1="0" y1="44" x2="960" y2="44"/>
+        <text class="wf-bold" x="16" y="27">Linkly Canvas</text>
+        <text class="wf-muted" x="122" y="27">UserManagement ▾</text>
+        <rect class="box" x="360" y="10" width="240" height="24" rx="6"/>
+        <rect class="box-accent" x="361" y="11" width="78" height="22" rx="5"/>
+        <text class="wf-text" x="400" y="26" text-anchor="middle">Desktop</text>
+        <text class="wf-text" x="480" y="26" text-anchor="middle">Tablet</text>
+        <text class="wf-text" x="560" y="26" text-anchor="middle">Mobile</text>
+        <line class="wf-line" x1="440" y1="14" x2="440" y2="30"/>
+        <line class="wf-line" x1="520" y1="14" x2="520" y2="30"/>
+        <rect class="box" x="776" y="10" width="84" height="24" rx="6"/>
+        <text class="wf-text" x="818" y="26" text-anchor="middle">코드 보기</text>
+        <rect class="acc-fill" x="868" y="10" width="78" height="24" rx="6"/>
+        <text class="on-acc" x="907" y="26" text-anchor="middle">PR 만들기</text>
+
+        <!-- left panel -->
+        <rect class="surface" x="1" y="45" width="209" height="414"/>
+        <line class="wf-line" x1="210" y1="44" x2="210" y2="460"/>
+        <text class="wf-bold" x="18" y="66">도구</text>
+        <rect class="acc-fill" x="16" y="73" width="28" height="2"/>
+        <text class="wf-muted" x="62" y="66">레이어</text>
+        <text class="wf-muted" x="108" y="66">기록</text>
+        <text class="wf-bold" x="188" y="66">«</text>
+        <line class="wf-line" x1="0" y1="78" x2="210" y2="78"/>
+
+        <text class="lbl" x="16" y="100">레이아웃</text>
+        <rect class="box-2" x="16" y="106" width="56" height="26" rx="5"/><text class="wf-text" x="44" y="123" text-anchor="middle">Frame</text>
+        <rect class="box-2" x="78" y="106" width="56" height="26" rx="5"/><text class="wf-text" x="106" y="123" text-anchor="middle">Stack</text>
+        <rect class="box-2" x="140" y="106" width="56" height="26" rx="5"/><text class="wf-text" x="168" y="123" text-anchor="middle">Grid</text>
+
+        <text class="lbl" x="16" y="160">기본</text>
+        <rect class="box-2" x="16" y="166" width="56" height="26" rx="5"/><text class="wf-text" x="44" y="183" text-anchor="middle">Text</text>
+        <rect class="box-2" x="78" y="166" width="56" height="26" rx="5"/><text class="wf-text" x="106" y="183" text-anchor="middle">Image</text>
+        <rect class="box-2" x="140" y="166" width="56" height="26" rx="5"/><text class="wf-text" x="168" y="183" text-anchor="middle">Button</text>
+
+        <text class="lbl" x="16" y="220">폼</text>
+        <rect class="box-2" x="16" y="226" width="56" height="26" rx="5"/><text class="wf-text" x="44" y="243" text-anchor="middle">Input</text>
+        <rect class="box-2" x="78" y="226" width="56" height="26" rx="5"/><text class="wf-text" x="106" y="243" text-anchor="middle">Select</text>
+        <rect class="box-2" x="140" y="226" width="56" height="26" rx="5"/><text class="wf-text" x="168" y="243" text-anchor="middle">Check</text>
+
+        <text class="lbl" x="16" y="280">데이터</text>
+        <rect class="box-2" x="16" y="286" width="56" height="26" rx="5"/><text class="wf-text" x="44" y="303" text-anchor="middle">Table</text>
+        <rect class="box-2" x="78" y="286" width="56" height="26" rx="5"/><text class="wf-text" x="106" y="303" text-anchor="middle">Card</text>
+        <rect class="box-2" x="140" y="286" width="56" height="26" rx="5"/><text class="wf-text" x="168" y="303" text-anchor="middle">List</text>
+
+        <text class="lbl" x="16" y="340">내 컴포넌트</text>
+        <rect class="box-accent" x="16" y="346" width="56" height="26" rx="5"/><text class="wf-text" x="44" y="363" text-anchor="middle">Header</text>
+        <rect class="box-accent" x="78" y="346" width="56" height="26" rx="5"/><text class="wf-text" x="106" y="363" text-anchor="middle">UserRow</text>
+        <rect class="box-accent" x="140" y="346" width="56" height="26" rx="5"/><text class="wf-text" x="168" y="363" text-anchor="middle">Modal</text>
+        <text class="wf-muted" x="16" y="404">끌어서 캔버스에 놓기</text>
+        <text class="wf-muted" x="16" y="420">선택 후 ⌥⌘K로 컴포넌트화</text>
+
+        <!-- canvas -->
+        <rect fill="url(#dots)" x="211" y="45" width="528" height="414"/>
+        <line class="wf-line" x1="740" y1="44" x2="740" y2="460"/>
+        <text class="acc-text" x="250" y="77">UserManagement · /users · 1440</text>
+        <rect class="box" x="250" y="84" width="450" height="352"/>
+        <rect class="box-2" x="250.5" y="84.5" width="449" height="34"/>
+        <text class="wf-bold" x="266" y="106">관리자</text>
+        <text class="wf-muted" x="684" y="106" text-anchor="end">대시보드   사용자   설정</text>
+        <text class="t" x="270" y="152" style="font-size:16px">사용자 관리</text>
+        <rect class="box" x="270" y="168" width="200" height="32" rx="6"/>
+        <text class="wf-muted" x="282" y="188">이름·이메일 검색</text>
+        <line class="snap" x1="680" y1="140" x2="680" y2="380"/>
+        <rect class="acc-fill" x="560" y="168" width="120" height="32" rx="6"/>
+        <text class="on-acc" x="620" y="188" text-anchor="middle">사용자 추가</text>
+        <rect class="acc-stroke" x="556" y="164" width="128" height="40"/>
+        <rect class="surface acc-stroke" x="552" y="160" width="8" height="8"/>
+        <rect class="surface acc-stroke" x="680" y="160" width="8" height="8"/>
+        <rect class="surface acc-stroke" x="552" y="200" width="8" height="8"/>
+        <rect class="surface acc-stroke" x="680" y="200" width="8" height="8"/>
+        <rect class="acc-fill" x="588" y="212" width="64" height="16" rx="4"/>
+        <text class="on-acc-mono" x="620" y="224" text-anchor="middle">120 × 32</text>
+
+        <rect class="box-2" x="270" y="240" width="410" height="28"/>
+        <text class="wf-bold" x="284" y="258">이름</text>
+        <text class="wf-bold" x="390" y="258">이메일</text>
+        <text class="wf-bold" x="600" y="258">권한</text>
+        <line class="wf-line" x1="270" y1="300" x2="680" y2="300"/>
+        <line class="wf-line" x1="270" y1="332" x2="680" y2="332"/>
+        <line class="wf-line" x1="270" y1="364" x2="680" y2="364"/>
+        <text class="wf-text" x="284" y="289">김하늘</text><text class="wf-text" x="390" y="289">sky@example.com</text><text class="wf-text" x="600" y="289">관리자</text>
+        <text class="wf-text" x="284" y="321">이도윤</text><text class="wf-text" x="390" y="321">doyun@example.com</text><text class="wf-text" x="600" y="321">편집자</text>
+        <text class="wf-text" x="284" y="353">박서연</text><text class="wf-text" x="390" y="353">seoyeon@example.com</text><text class="wf-text" x="600" y="353">뷰어</text>
+        <text class="wf-muted" x="680" y="400" text-anchor="end">1 / 12</text>
+        <text class="acc-text" x="686" y="392">스냅</text>
+
+        <!-- inspector -->
+        <rect class="surface" x="741" y="45" width="218" height="414"/>
+        <text class="wf-bold" x="756" y="68">속성 · Button</text>
+        <line class="wf-line" x1="740" y1="78" x2="960" y2="78"/>
+        <text class="lbl" x="756" y="98">레이아웃</text>
+        <rect class="box-2" x="756" y="106" width="90" height="24" rx="5"/><text class="wf-mono" x="766" y="122">W 120</text>
+        <rect class="box-2" x="856" y="106" width="90" height="24" rx="5"/><text class="wf-mono" x="866" y="122">H 32</text>
+        <rect class="box" x="756" y="138" width="190" height="24" rx="5"/>
+        <rect class="box-accent" x="757" y="139" width="62" height="22" rx="4"/>
+        <text class="wf-text" x="788" y="154" text-anchor="middle">Fixed</text>
+        <text class="wf-text" x="851" y="154" text-anchor="middle">Hug</text>
+        <text class="wf-text" x="914" y="154" text-anchor="middle">Fill</text>
+
+        <text class="lbl" x="756" y="188">스타일</text>
+        <rect class="acc-fill" x="756" y="196" width="14" height="14" rx="3"/>
+        <text class="wf-mono" x="778" y="207">color.primary</text>
+        <text class="wf-muted" x="946" y="207" text-anchor="end">토큰</text>
+        <text class="wf-mono" x="756" y="230">radius.md · 6px</text>
+        <text class="wf-mono" x="756" y="250">font.label · 14/600</text>
+
+        <text class="lbl" x="756" y="280">상태</text>
+        <rect class="box" x="756" y="288" width="190" height="24" rx="5"/>
+        <rect class="box-accent" x="757" y="289" width="62" height="22" rx="4"/>
+        <text class="wf-text" x="788" y="304" text-anchor="middle">기본</text>
+        <text class="wf-text" x="851" y="304" text-anchor="middle">hover</text>
+        <text class="wf-text" x="914" y="304" text-anchor="middle">disabled</text>
+
+        <text class="lbl" x="756" y="338">이벤트</text>
+        <rect class="box-2" x="756" y="346" width="190" height="24" rx="5"/>
+        <text class="wf-mono" x="766" y="362">onClick → onCreate</text>
+        <text class="wf-muted" x="756" y="388">생성 코드에서 prop으로 노출</text>
+
+        <text class="lbl" x="756" y="418">반응형</text>
+        <text class="wf-text" x="756" y="440">Mobile: 너비 Fill</text>
+      </svg>
+    </div>
+    <figcaption>선택한 버튼의 오른쪽 끝이 표 오른쪽 끝(파란 점선)에 맞춰 붙었다. «를 누르면 왼쪽 패널이 48px 아이콘 줄로 접히고 캔버스가 넓어진다. 표의 이름과 이메일은 예시 데이터다.</figcaption>
+  </figure>
+
+  <h3>캔버스가 실제 코드를 렌더하는 방법</h3>
+  <ul>
+    <li><b>iframe 분리</b> — 페이지는 다른 출처(origin)의 sandbox iframe 안에서 렌더한다. 생성될 CSS와 에디터 CSS가 섞이지 않고, 외부 팩 코드가 에디터의 로그인 정보나 저장소에 손댈 수 없다.</li>
+    <li><b>캔버스 런타임</b> — iframe 안에는 <code>canvas-runtime</code>이 돈다. 에디터가 보낸 IR 변경을 받아 렌더하고, 각 요소의 <code>data-lc-id</code>와 <code>getBoundingClientRect()</code> 위치를 <code>postMessage</code>로 돌려보낸다.</li>
+    <li><b>오버레이 분리</b> — 선택 박스, 리사이즈 핸들, 스냅 가이드, 삽입선은 iframe 위에 겹친 에디터 쪽 레이어에 그린다. 런타임이 보낸 위치로 그리므로 iframe 내부를 직접 만지지 않는다.</li>
+    <li><b>컴포넌트 오류 격리</b> — 노드마다 Error Boundary를 둔다. 외부 컴포넌트 하나가 터지면 그 자리에만 오류 상자가 뜨고 캔버스는 계속 동작한다.</li>
+    <li><b>드롭 위치 계산</b> — 자동 레이아웃 컨테이너 위에서는 좌표 대신 '몇 번째 자식'을 계산하고 파란 삽입선을 보여준다. 자유 프레임 위에서만 x·y 좌표를 저장한다.</li>
+  </ul>
+</section>
+
+<section id="ir">
+  <div class="eyebrow">packages/ir</div>
+  <h2>문서 모델 (Canvas IR)</h2>
+  <p>IR은 노드를 id로 찾는 평평한 맵이다. 트리를 통째로 복사하지 않고 바뀐 노드만 갱신할 수 있어서 undo, 협업, 부분 렌더가 쉬워진다. 값 자리에는 고정값 대신 토큰이나 데이터 바인딩이 들어갈 수 있다. 이것이 'CSS 공통 수정'과 '백엔드 연동 지점'의 근거다.</p>
+<pre><span class="c">// packages/ir/src/types.ts — 캔버스·코드 생성·가져오기가 모두 이 타입을 쓴다</span>
+type NodeId = string;
+type Breakpoint = 'desktop' | 'tablet' | 'mobile';
+type State = 'hover' | 'active' | 'focus' | 'disabled';
+
+<span class="c">// 고정값 · 토큰 참조 · 데이터 바인딩 중 하나</span>
+type Value&lt;T&gt; = T | { token: string } | { bind: string };
+
+<span class="c">// 캔버스에서 만든 공통 컴포넌트, 또는 팩(UI 킷 · 기존 레포 · npm · 업로드)의 컴포넌트</span>
+type ComponentRef =
+  | { source: 'local'; id: string }
+  | { source: 'pack'; pack: string; name: string };
+
+interface CanvasNode {
+  id: NodeId;
+  kind: 'frame' | 'text' | 'image' | 'element' | 'instance' | 'code-island';
+  tag?: string;                                   <span class="c">// element: 'button', 'input' …</span>
+  component?: ComponentRef;                       <span class="c">// instance: 어떤 컴포넌트의 인스턴스인가</span>
+  props: Record&lt;string, Value&lt;unknown&gt;&gt;;
+  layout: Layout;
+  style: Style;                                   <span class="c">// desktop 기본값</span>
+  responsive?: Partial&lt;Record&lt;Breakpoint, Partial&lt;Style&gt;&gt;&gt;;
+  states?: Partial&lt;Record&lt;State, Partial&lt;Style&gt;&gt;&gt;;
+  events?: Record&lt;string, string&gt;;               <span class="c">// { onClick: 'onCreate' } → View prop 이름</span>
+  children: NodeId[];
+  source?: { file: string; start: number; end: number }; <span class="c">// 가져온 노드의 원본 위치</span>
+}
+
+type Layout =
+  | { mode: 'stack'; direction: 'row' | 'column'; gap: Value&lt;number&gt;; align: Align; justify: Justify; wrap?: boolean }
+  | { mode: 'grid'; columns: string; gap: Value&lt;number&gt; }
+  | { mode: 'free' };                             <span class="c">// 자식이 x·y로 놓임 → position: absolute</span>
+
+interface CanvasDocument {
+  pages: Record&lt;string, { name: string; route: string; root: NodeId }&gt;;
+  nodes: Record&lt;NodeId, CanvasNode&gt;;
+  components: Record&lt;string, { name: string; root: NodeId; props: PropDef[]; variants: VariantDef[] }&gt;;
+  tokens: Record&lt;string, TokenValue&gt;;             <span class="c">// color.primary, space.4, radius.md …</span>
+}
+
+<span class="c">// 모든 변경은 op로만 일어난다. op마다 역연산이 있어 undo와 기록이 공짜로 따라온다</span>
+type Op =
+  | { t: 'insert'; node: CanvasNode; parent: NodeId; index: number }
+  | { t: 'move'; id: NodeId; parent: NodeId; index: number }
+  | { t: 'remove'; id: NodeId }
+  | { t: 'setStyle'; id: NodeId; bp?: Breakpoint; state?: State; patch: Partial&lt;Style&gt; }
+  | { t: 'setText'; id: NodeId; text: string }
+  | { t: 'setEvent'; id: NodeId; event: string; handler: string }
+  | { t: 'setToken'; name: string; value: TokenValue }
+  | { t: 'extractComponent'; ids: NodeId[]; name: string };</pre>
+</section>
+
+<section id="actions">
+  <div class="eyebrow">캔버스 동작 → op → 코드</div>
+  <h2>그림을 그리면 코드가 이렇게 바뀐다</h2>
+  <p>사용자가 하는 동작마다 정확히 어떤 op가 생기고 생성 코드의 어디가 바뀌는지 미리 정해 둔다. 이 표가 에디터와 코드 생성기 사이의 계약이고, 그대로 테스트 케이스가 된다.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>캔버스에서</th><th>IR op</th><th>생성 코드에서</th></tr></thead>
+      <tbody>
+        <tr><td>팔레트의 Button을 Stack 안 세 번째 자리에 드롭</td><td><code>insert(parent, index: 2)</code></td><td>JSX 세 번째 자식으로 <code>&lt;Button&gt;</code> 추가</td></tr>
+        <tr><td>모서리 핸들로 크기 조절</td><td><code>setStyle({ width: 120 })</code></td><td><code>.button { width: 120px }</code>, 너비 모드가 Fixed로 바뀜</td></tr>
+        <tr><td>텍스트 더블클릭 후 고쳐 쓰기</td><td><code>setText</code></td><td>JSX 안의 문구 변경</td></tr>
+        <tr><td>Mobile 탭에서 Stack 방향을 세로로</td><td><code>setStyle(bp: 'mobile')</code></td><td><code>@media (max-width: 767px) { flex-direction: column }</code></td></tr>
+        <tr><td>hover 탭에서 배경색 변경</td><td><code>setStyle(state: 'hover')</code></td><td><code>.button:hover { … }</code></td></tr>
+        <tr><td>노드 3개 선택 → 컴포넌트로 만들기</td><td><code>extractComponent</code></td><td>새 파일 <code>components/UserRow/</code> + 원래 자리는 <code>&lt;UserRow /&gt;</code></td></tr>
+        <tr><td>토큰 <code>color.primary</code> 값 수정</td><td><code>setToken</code></td><td><code>tokens.css</code> 한 줄만 바뀌고 쓰는 곳 전체에 반영</td></tr>
+        <tr><td>버튼 이벤트에 <code>onCreate</code> 입력</td><td><code>setEvent</code></td><td>View props에 <code>onCreate?: () =&gt; void</code> 추가</td></tr>
+        <tr><td>표 컬럼을 이름·이메일·권한으로 정의</td><td><code>props.columns</code> + <code>bind</code></td><td><code>type UserRow = { name: string; email: string; role: string }</code> 생성</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout"><p><b>공통 컴포넌트와 인스턴스.</b> 컴포넌트로 만든 노드는 원본 1개와 인스턴스 여러 개가 된다. 인스턴스에서 바꾼 값은 '덮어쓰기'로만 저장한다. 그래서 원본을 고치면 덮어쓰지 않은 모든 인스턴스에 반영되고, 기록에는 "인스턴스 14곳에 영향"처럼 범위가 남는다.</p></div>
+</section>
+
+<section id="codegen">
+  <div class="eyebrow">packages/codegen</div>
+  <h2>코드 생성: 화면 파일과 로직 파일을 나눈다</h2>
+  <p>페이지와 공통 컴포넌트마다 파일을 두 종류로 만든다. <span class="badge gen">생성</span> 파일은 캔버스를 고칠 때마다 다시 써지고, <span class="badge own">개발자</span> 파일은 처음 한 번만 만들어진 뒤 빌더가 다시 건드리지 않는다. 개발자는 API, 상태, 인증을 개발자 파일에만 연결하면 된다.</p>
+<pre>src/
+├─ design/
+│  ├─ tokens.css                         <span class="gen">생성</span>  <span class="c">CSS 변수: --color-primary, --space-4 …</span>
+│  └─ components/
+│     ├─ Button/Button.view.tsx           <span class="gen">생성</span>
+│     ├─ Button/Button.module.css         <span class="gen">생성</span>
+│     └─ UserRow/UserRow.view.tsx         <span class="gen">생성</span>
+├─ pages/
+│  └─ UserManagement/
+│     ├─ UserManagement.view.tsx          <span class="gen">생성</span>   <span class="c">화면 구조 · props 타입</span>
+│     ├─ UserManagement.module.css        <span class="gen">생성</span>
+│     └─ UserManagement.tsx               <span class="own">개발자</span> <span class="c">처음 1회만 생성 · 이후 손대지 않음</span>
+├─ routes.tsx                            <span class="gen">생성</span>  <span class="c">pages[].route → React Router</span>
+└─ api/                                  <span class="own">개발자</span></pre>
+
+  <div class="codepair">
+    <div>
+      <div class="filehead">UserManagement.view.tsx <span class="badge gen">생성</span></div>
+<pre><span class="c">// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 9f2c41e0  (손으로 고치면 다음 생성 때 경고)</span>
+import styles from './UserManagement.module.css';
+import { Button } from '@/design/components/Button/Button.view';
+import { SearchInput } from '@/design/components/SearchInput/SearchInput.view';
+import { Table } from '@/design/components/Table/Table.view';
+
+export type UserRow = { id: string; name: string; email: string; role: string };
+
+export interface UserManagementViewProps {
+  users: UserRow[];
+  loading?: boolean;
+  onSearch?: (keyword: string) =&gt; void;
+  onCreate?: () =&gt; void;
+}
+
+export function UserManagementView(props: UserManagementViewProps) {
+  return (
+    &lt;main className={styles.root}&gt;
+      &lt;h1 className={styles.title}&gt;사용자 관리&lt;/h1&gt;
+      &lt;div className={styles.toolbar}&gt;
+        &lt;SearchInput placeholder="이름·이메일 검색" onSubmit={props.onSearch} /&gt;
+        &lt;Button variant="primary" onClick={props.onCreate}&gt;사용자 추가&lt;/Button&gt;
+      &lt;/div&gt;
+      &lt;Table rows={props.users} loading={props.loading} /&gt;
+    &lt;/main&gt;
+  );
+}</pre>
+    </div>
+    <div>
+      <div class="filehead">UserManagement.tsx <span class="badge own">개발자</span></div>
+<pre>import { UserManagementView } from './UserManagement.view';
+import { useUsers } from '@/api/users';
+
+export default function UserManagement() {
+  const { users, loading, search, create } = useUsers();
+
+  return (
+    &lt;UserManagementView
+      users={users}
+      loading={loading}
+      onSearch={search}
+      onCreate={create}
+    /&gt;
+  );
+}</pre>
+      <div class="filehead" style="margin-top:14px">UserManagement.module.css <span class="badge gen">생성</span></div>
+<pre>.toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+@media (max-width: 767px) {
+  .toolbar { flex-direction: column; }
+}</pre>
+    </div>
+  </div>
+  <div class="callout"><p><b>기본 컴포넌트 소스는 프로젝트에 복사한다.</b> 팔레트의 Button, Input, Table 등은 <code>packages/ui-kit</code>에 있고, 캔버스와 생성 코드가 같은 소스를 쓴다. 내보낼 때는 npm 의존성으로 걸지 않고 소스를 <code>src/design/components</code>로 복사한다. 빌더를 그만 써도 코드는 그대로 남는다.</p></div>
+</section>
+
+<section id="packs">
+  <div class="eyebrow">packages/registry · packages/pack-builder</div>
+  <h2>컴포넌트 팩: 어디서 온 컴포넌트든 같은 방식으로</h2>
+  <p>팔레트에 올라가는 모든 컴포넌트는 '팩'에 들어 있다. 팩은 컴포넌트 묶음과 각 컴포넌트의 <b>매니페스트</b>(props 규격, 분류, 기본 크기, import 경로, 스타일 방식)로 이루어진다. 기본 UI 킷도 첫 번째 팩일 뿐이라서, 회사에서 쓰던 공통 컴포넌트나 npm 라이브러리를 붙이는 경로가 기본 컴포넌트와 똑같다.</p>
+  <figure>
+    <div class="fig-scroll">
+      <svg class="dg" viewBox="0 0 960 350" role="img" aria-label="네 가지 출처의 컴포넌트가 팩 빌더를 거쳐 레지스트리에 등록되고, 도구 모음, 속성 패널, 캔버스 iframe, 코드 생성기가 같은 매니페스트를 읽는다">
+        <defs>
+          <marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        </defs>
+        <rect class="box" x="20" y="30" width="180" height="60" rx="8"/>
+        <text class="t" x="110" y="56" text-anchor="middle">기본 UI 킷</text>
+        <text class="s" x="110" y="75" text-anchor="middle">@linkly/ui-kit</text>
+        <rect class="box" x="20" y="110" width="180" height="60" rx="8"/>
+        <text class="t" x="110" y="136" text-anchor="middle">기존 공통 컴포넌트</text>
+        <text class="s" x="110" y="155" text-anchor="middle">내 레포 src/components</text>
+        <rect class="box" x="20" y="190" width="180" height="60" rx="8"/>
+        <text class="t" x="110" y="216" text-anchor="middle">npm 라이브러리</text>
+        <text class="s" x="110" y="235" text-anchor="middle">MUI</text>
+        <rect class="box" x="20" y="270" width="180" height="60" rx="8"/>
+        <text class="t" x="110" y="296" text-anchor="middle">소스 업로드</text>
+        <text class="s" x="110" y="315" text-anchor="middle">zip · shadcn/ui</text>
+
+        <line class="edge" x1="200" y1="60" x2="287" y2="60" marker-end="url(#a5)"/>
+        <text class="lbl" x="244" y="52" text-anchor="middle">작성됨</text>
+        <line class="edge" x1="200" y1="140" x2="287" y2="140" marker-end="url(#a5)"/>
+        <text class="lbl" x="244" y="132" text-anchor="middle">자동 탐지</text>
+        <line class="edge" x1="200" y1="220" x2="287" y2="220" marker-end="url(#a5)"/>
+        <text class="lbl" x="244" y="212" text-anchor="middle">어댑터</text>
+        <line class="edge" x1="200" y1="300" x2="287" y2="300" marker-end="url(#a5)"/>
+        <text class="lbl" x="244" y="292" text-anchor="middle">복사→탐지</text>
+
+        <rect class="box-2" x="290" y="30" width="180" height="300" rx="8"/>
+        <text class="t" x="380" y="58" text-anchor="middle">팩 빌더 (서버)</text>
+        <text class="lbl" x="306" y="100">1 매니페스트 확보</text>
+        <text class="s" x="306" y="118">작성본 또는 props 타입</text>
+        <text class="s" x="306" y="134">자동 추출 → 사용자 확인</text>
+        <text class="lbl" x="306" y="176">2 번들</text>
+        <text class="s" x="306" y="194">esbuild ESM</text>
+        <text class="s" x="306" y="210">react는 외부로 뺌</text>
+        <text class="lbl" x="306" y="252">3 고정</text>
+        <text class="s" x="306" y="270">패키지@버전 + 해시</text>
+        <text class="s" x="306" y="286">linkly.packs.json</text>
+
+        <rect class="box-accent" x="530" y="150" width="170" height="60" rx="8"/>
+        <text class="t" x="615" y="176" text-anchor="middle">컴포넌트 레지스트리</text>
+        <text class="s" x="615" y="195" text-anchor="middle">매니페스트 + 번들</text>
+        <line class="edge" x1="470" y1="180" x2="527" y2="180" marker-end="url(#a5)"/>
+        <text class="lbl" x="499" y="172" text-anchor="middle">등록</text>
+
+        <path class="edge" d="M700,180 H735 V60 H787" marker-end="url(#a5)"/>
+        <path class="edge" d="M735,180 V140 H787" marker-end="url(#a5)"/>
+        <path class="edge" d="M735,180 V220 H787" marker-end="url(#a5)"/>
+        <path class="edge" d="M735,180 V300 H787" marker-end="url(#a5)"/>
+        <text class="lbl" x="762" y="53" text-anchor="middle">목록</text>
+        <text class="lbl" x="762" y="133" text-anchor="middle">스키마</text>
+        <text class="lbl" x="762" y="213" text-anchor="middle">번들</text>
+        <text class="lbl" x="762" y="293" text-anchor="middle">경로</text>
+
+        <rect class="box" x="790" y="30" width="160" height="60" rx="8"/>
+        <text class="t" x="870" y="56" text-anchor="middle">도구 모음</text>
+        <text class="s" x="870" y="75" text-anchor="middle">category로 분류</text>
+        <rect class="box" x="790" y="110" width="160" height="60" rx="8"/>
+        <text class="t" x="870" y="136" text-anchor="middle">속성 패널</text>
+        <text class="s" x="870" y="155" text-anchor="middle">props 규격 → 입력칸</text>
+        <rect class="box" x="790" y="190" width="160" height="60" rx="8"/>
+        <text class="t" x="870" y="216" text-anchor="middle">캔버스 iframe</text>
+        <text class="s" x="870" y="235" text-anchor="middle">import map으로 로드</text>
+        <rect class="box" x="790" y="270" width="160" height="60" rx="8"/>
+        <text class="t" x="870" y="296" text-anchor="middle">코드 생성기</text>
+        <text class="s" x="870" y="315" text-anchor="middle">import 문 · 의존성</text>
+      </svg>
+    </div>
+    <figcaption>출처는 네 가지지만 레지스트리부터 오른쪽은 하나의 경로다. 새 라이브러리를 붙이려면 왼쪽에 어댑터 팩 하나만 추가하면 되고, 에디터와 코드 생성기는 고치지 않는다.</figcaption>
+  </figure>
+
+  <h3>매니페스트</h3>
+  <p>기존 레포에 <code>linkly.components.ts</code>를 두면 그대로 읽는다. 없으면 팩 빌더가 컴포넌트의 props 타입을 읽어 초안을 만들고, 사용자는 '컴포넌트 등록' 화면에서 확인만 한다.</p>
+<pre><span class="c">// linkly.components.ts — 프로젝트 레포에 두면 자동 인식</span>
+import { defineComponent } from '@linkly/registry';
+import { DataGrid } from '@/components/DataGrid';
+
+export default [
+  defineComponent(DataGrid, {
+    name: 'DataGrid',
+    category: '데이터',
+    importPath: '@/components/DataGrid',        <span class="c">// 생성 코드의 import 경로</span>
+    props: {
+      rows:       { type: 'data', shape: 'array' },
+      dense:      { type: 'boolean', default: false },
+      size:       { type: 'enum', options: ['sm', 'md', 'lg'], default: 'md' },
+      onRowClick: { type: 'event', signature: '(row: Row) =&gt; void' },
+    },
+    slots: { toolbar: { allow: ['Button', 'Input'] } },  <span class="c">// 캔버스에서 자식을 드롭할 수 있는 자리</span>
+    style: { target: 'className' },               <span class="c">// 'className' | 'sx' | 'style' | 'wrapper'</span>
+    defaultSize: { width: 'fill', height: 320 },
+  }),
+];</pre>
+
+  <h3>props 타입이 속성 패널이 되는 규칙</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>컴포넌트 props 타입</th><th>매니페스트</th><th>속성 패널</th><th>생성 코드</th></tr></thead>
+      <tbody>
+        <tr><td><code>string</code></td><td>text</td><td>텍스트 입력</td><td><code>label="저장"</code></td></tr>
+        <tr><td><code>'sm' | 'md' | 'lg'</code></td><td>enum</td><td>선택 버튼</td><td><code>size="md"</code></td></tr>
+        <tr><td><code>boolean</code></td><td>boolean</td><td>토글</td><td><code>dense</code></td></tr>
+        <tr><td><code>number</code></td><td>number</td><td>숫자 입력</td><td><code>max={10}</code></td></tr>
+        <tr><td><code>ReactNode</code>, <code>children</code></td><td>slot</td><td>캔버스에 드롭 영역 표시</td><td>JSX 자식</td></tr>
+        <tr><td><code>(…) =&gt; void</code></td><td>event</td><td>핸들러 이름 입력</td><td>View prop <code>onRowClick</code></td></tr>
+        <tr><td>배열, 객체</td><td>data</td><td>예시 데이터 + 바인딩</td><td>View prop + 타입 생성</td></tr>
+        <tr><td>ref, render prop, 제네릭 등</td><td>미지원</td><td>숨김 (기본값 유지)</td><td>생략</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>외부 라이브러리를 붙일 때 생기는 세 가지 문제</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>문제</th><th>해결</th></tr></thead>
+      <tbody>
+        <tr><td class="k">React가 두 벌 로드됨</td><td>팩 번들은 <code>react</code>, <code>react-dom</code>, <code>react/jsx-runtime</code>을 외부로 뺀다. 캔버스 iframe의 import map이 이 셋을 하나의 React로 연결한다. 두 벌이 되면 hooks 호출이 깨진다.</td></tr>
+        <tr><td class="k">라이브러리 테마와 우리 토큰이 따로 놂</td><td>어댑터 팩의 <code>themeBridge(tokens)</code>가 토큰을 라이브러리 테마로 바꾼다(예: <code>color.primary</code> → MUI <code>palette.primary.main</code>). 코드 생성기는 <code>src/design/theme.ts</code>와 앱 루트의 Provider를 같이 만든다.</td></tr>
+        <tr><td class="k">외부 컴포넌트 스타일을 못 바꿈</td><td>매니페스트 <code>style.target</code>을 따른다. <code>className</code>을 받으면 CSS Modules 클래스, <code>sx</code>·<code>style</code>만 받으면 그 prop, 아무것도 없으면 감싸는 <code>div</code>에 크기·여백만 준다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout"><p><b>버전 고정과 업그레이드.</b> 프로젝트의 <code>linkly.packs.json</code>에 팩마다 정확한 버전과 번들 해시를 적는다. 버전을 올리면 새 매니페스트와 이전 매니페스트를 비교해 "사라진 prop <code>variant</code>를 쓰는 노드 6곳"처럼 영향받는 노드를 먼저 보여주고 확인을 받는다.</p></div>
+</section>
+
+<section id="modules">
+  <div class="eyebrow">모노레포 · 확장 지점</div>
+  <h2>모듈 구조</h2>
+  <p>빌더 자체도 교체 가능한 모듈로 나눈다. 패키지마다 의존해도 되는 대상을 정해 두고 lint로 강제한다. 새 라이브러리, 새 프레임워크, 새 스타일 방식은 아래 네 가지 확장 지점에 구현체를 추가해서 붙이고, 코어 패키지는 고치지 않는다.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>패키지</th><th>책임</th><th>의존해도 되는 것</th></tr></thead>
+      <tbody>
+        <tr><td class="k">packages/ir</td><td>IR 타입, op 적용·역연산, 검증</td><td>zod만</td></tr>
+        <tr><td class="k">packages/style</td><td>Style → CSS 문자열. 캔버스와 코드 생성이 같은 함수를 써서 화면과 코드가 일치</td><td>ir</td></tr>
+        <tr><td class="k">packages/registry</td><td>매니페스트 타입, <code>defineComponent</code>, 레지스트리</td><td>ir</td></tr>
+        <tr><td class="k">packages/renderer</td><td>IR → React 트리, 노드 단위 구독</td><td>ir, style, registry</td></tr>
+        <tr><td class="k">packages/canvas-runtime</td><td>iframe 안: 렌더러 실행, 위치·이벤트 postMessage</td><td>renderer</td></tr>
+        <tr><td class="k">packages/codegen</td><td>IR → 파일 목록 (StyleEmitter 사용)</td><td>ir, style, registry</td></tr>
+        <tr><td class="k">packages/importer</td><td>레포 → IR, 컴포넌트 탐지, AST 최소 패치</td><td>ir, registry</td></tr>
+        <tr><td class="k">packages/pack-builder</td><td>팩 설치·번들·해시 (서버에서만)</td><td>registry</td></tr>
+        <tr><td class="k">packages/ui-kit</td><td>기본 컴포넌트 12종 + 매니페스트. 첫 번째 팩</td><td>registry (타입만)</td></tr>
+        <tr><td class="k">apps/editor</td><td>에디터 UI, 커맨드 버스, 오버레이</td><td>ir, style, registry, renderer, codegen</td></tr>
+        <tr><td class="k">apps/server</td><td>API, 작업 큐, 샌드박스, GitHub App</td><td>패키지 전부</td></tr>
+      </tbody>
+    </table>
+  </div>
+<pre><span class="c">// 확장 지점 4개 — 구현체를 추가하면 코어 수정 없이 기능이 늘어난다</span>
+interface ComponentPack {                 <span class="c">// '@linkly/ui-kit', 'project', 'mui' …</span>
+  id: string;
+  version: string;
+  components: ComponentManifest[];
+  providers?: ProviderSpec[];             <span class="c">// 앱 루트에 감쌀 Provider</span>
+  themeBridge?: (tokens: TokenMap) =&gt; Record&lt;string, unknown&gt;;
+  dependencies: Record&lt;string, string&gt;;   <span class="c">// 생성 프로젝트 package.json에 추가</span>
+}
+
+interface StyleEmitter {                  <span class="c">// 코드 생성: 'css-modules' | 'tailwind'</span>
+  id: string;
+  emit(page: PageTree, tokens: TokenMap): { files: OutFile[]; classNames: Record&lt;NodeId, string&gt; };
+}
+
+interface FrameworkAdapter {              <span class="c">// 가져오기·내보내기: 'vite-react' | 'next-app' | 'next-pages'</span>
+  id: string;
+  detect(repo: RepoFS): Promise&lt;boolean&gt;;
+  routes(repo: RepoFS): Promise&lt;RouteEntry[]&gt;;
+  devServerPlugin(): unknown;             <span class="c">// data-lc-id 주입</span>
+  emitRoutes(pages: PageEntry[]): OutFile;
+}
+
+interface StyleParser {                   <span class="c">// 가져오기: 'css' | 'css-modules' | 'tailwind'</span>
+  id: string;
+  parse(file: SourceFile, el: JSXElementRef): Partial&lt;Style&gt; | null;  <span class="c">// null → 코드 섬</span>
+}</pre>
+</section>
+
+<section id="import">
+  <div class="eyebrow">packages/importer · 서버 샌드박스</div>
+  <h2>기존 레포 가져오기</h2>
+  <p>GitHub 주소를 넣으면 서버 샌드박스에서 레포를 받아 라우트별 화면을 찾고, JSX와 CSS를 파싱해 IR로 바꾼다. 캔버스는 그 레포의 개발 서버를 그대로 띄워 실제 컴포넌트로 렌더한다. 수정 결과는 원본 파일에 <b>바뀐 줄만</b> 패치해 PR로 돌려준다. 레포 안의 공통 컴포넌트는 같은 과정에서 '프로젝트 팩'으로 자동 등록되어 팔레트에 바로 나타난다.</p>
+  <figure>
+    <div class="fig-scroll">
+      <svg class="dg" viewBox="0 0 960 240" role="img" aria-label="가져오기: URL 입력, 샌드박스 준비, 구조 탐지, AST 파싱, IR 매핑, 화면 대조. 되돌려 쓰기: 캔버스 수정, 변경 노드 추적, AST 최소 패치, 타입·빌드 검사, PR 생성, 리뷰·머지">
+        <defs>
+          <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+        </defs>
+        <text class="lbl" x="20" y="26">가져오기</text>
+        <rect class="box" x="20" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="85" y="66" text-anchor="middle">레포 URL 입력</text>
+        <text class="s" x="85" y="85" text-anchor="middle">GitHub · zip</text>
+        <rect class="box" x="176" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="241" y="66" text-anchor="middle">샌드박스 준비</text>
+        <text class="s" x="241" y="85" text-anchor="middle">clone · install</text>
+        <rect class="box" x="332" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="397" y="66" text-anchor="middle">구조 탐지</text>
+        <text class="s" x="397" y="85" text-anchor="middle">프레임워크 · 라우트</text>
+        <rect class="box" x="488" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="553" y="66" text-anchor="middle">AST 파싱</text>
+        <text class="s" x="553" y="85" text-anchor="middle">JSX · CSS · 토큰 후보</text>
+        <rect class="box-accent" x="644" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="709" y="66" text-anchor="middle">IR 매핑</text>
+        <text class="s" x="709" y="85" text-anchor="middle">편집 노드 · 코드 섬</text>
+        <rect class="box" x="800" y="40" width="130" height="60" rx="8"/>
+        <text class="t" x="865" y="66" text-anchor="middle">화면 대조</text>
+        <text class="s" x="865" y="85" text-anchor="middle">스크린샷 diff</text>
+        <line class="edge" x1="150" y1="70" x2="174" y2="70" marker-end="url(#a3)"/>
+        <line class="edge" x1="306" y1="70" x2="330" y2="70" marker-end="url(#a3)"/>
+        <line class="edge" x1="462" y1="70" x2="486" y2="70" marker-end="url(#a3)"/>
+        <line class="edge" x1="618" y1="70" x2="642" y2="70" marker-end="url(#a3)"/>
+        <line class="edge" x1="774" y1="70" x2="798" y2="70" marker-end="url(#a3)"/>
+
+        <line class="edge" x1="865" y1="100" x2="865" y2="157" marker-end="url(#a3)"/>
+        <text class="lbl" x="873" y="134">편집 시작</text>
+        <text class="lbl" x="20" y="146">되돌려 쓰기</text>
+
+        <rect class="box" x="800" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="865" y="186" text-anchor="middle">캔버스에서 수정</text>
+        <text class="s" x="865" y="205" text-anchor="middle">HMR로 즉시 반영</text>
+        <rect class="box" x="644" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="709" y="186" text-anchor="middle">변경 노드 추적</text>
+        <text class="s" x="709" y="205" text-anchor="middle">data-lc-id → 원본 위치</text>
+        <rect class="box-accent" x="488" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="553" y="186" text-anchor="middle">AST 최소 패치</text>
+        <text class="s" x="553" y="205" text-anchor="middle">recast · 포맷 유지</text>
+        <rect class="box" x="332" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="397" y="186" text-anchor="middle">타입·빌드 검사</text>
+        <text class="s" x="397" y="205" text-anchor="middle">tsc · 기존 테스트</text>
+        <rect class="box" x="176" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="241" y="186" text-anchor="middle">PR 생성</text>
+        <text class="s" x="241" y="205" text-anchor="middle">변경 묶음 = 커밋</text>
+        <rect class="box-2" x="20" y="160" width="130" height="60" rx="8"/>
+        <text class="t" x="85" y="186" text-anchor="middle">리뷰 · 머지</text>
+        <text class="s" x="85" y="205" text-anchor="middle">개발자</text>
+        <line class="edge" x1="800" y1="190" x2="776" y2="190" marker-end="url(#a3)"/>
+        <line class="edge" x1="644" y1="190" x2="620" y2="190" marker-end="url(#a3)"/>
+        <line class="edge" x1="488" y1="190" x2="464" y2="190" marker-end="url(#a3)"/>
+        <line class="edge" x1="332" y1="190" x2="308" y2="190" marker-end="url(#a3)"/>
+        <line class="edge" x1="176" y1="190" x2="152" y2="190" marker-end="url(#a3)"/>
+      </svg>
+    </div>
+    <figcaption>위 줄은 레포를 IR로 바꾸는 과정, 아래 줄은 캔버스에서 고친 내용을 원본 레포로 돌려보내는 과정이다. 파란 칸 두 곳이 가장 어려운 부분이다.</figcaption>
+  </figure>
+
+  <h3>원본 위치를 잃지 않는 방법</h3>
+  <p>샌드박스의 개발 서버(Vite 또는 Next.js)에 빌드 플러그인을 하나 끼운다. 이 플러그인은 모든 JSX 요소에 <code>data-lc-id="파일:시작위치"</code>를 붙인다. 캔버스에서 요소를 클릭하면 이 값으로 원본 파일의 정확한 JSX 위치를 찾고, 수정은 그 위치의 AST만 고친다. 원본 레포에는 이 속성이 남지 않는다.</p>
+
+  <h3>무엇을 편집할 수 있는가</h3>
+  <p>임의의 React 코드를 100% 캔버스 노드로 바꾸는 것은 불가능하다. 바꿀 수 없는 부분은 '코드 섬'으로 두고, 화면에는 보이며 통째로 옮길 수는 있지만 안쪽은 편집하지 않는다.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>원본 코드</th><th>캔버스에서</th><th>처음 지원 범위</th></tr></thead>
+      <tbody>
+        <tr><td>정적 JSX + 리터럴 props</td><td>완전 편집</td><td>M5</td></tr>
+        <tr><td>CSS, CSS Modules, Tailwind 클래스</td><td>스타일 편집. 원래 쓰던 방식으로 다시 씀</td><td>M5</td></tr>
+        <tr><td><code>cond &amp;&amp; &lt;X/&gt;</code>, <code>items.map(…)</code></td><td>조건·반복 블록. 안쪽 템플릿 한 벌만 편집</td><td>M5</td></tr>
+        <tr><td>hooks, 상태, API 호출</td><td>건드리지 않음 (개발자 로직)</td><td>해당 없음</td></tr>
+        <tr><td>styled-components, emotion</td><td>코드 섬</td><td>이후</td></tr>
+        <tr><td>라우트</td><td>React Router 설정, Next.js <code>app/</code>·<code>pages/</code> 폴더 탐지</td><td>M5</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="callout"><p><b>보안.</b> 외부 레포의 <code>npm install</code>은 남의 스크립트를 실행한다. 레포마다 새 컨테이너를 쓰고, <code>--ignore-scripts</code>로 설치하고, 외부 네트워크는 패키지 레지스트리만 허용한다.</p></div>
+</section>
+
+<section id="history">
+  <div class="eyebrow">작업 기록</div>
+  <h2>변경 기록은 세 겹으로 남긴다</h2>
+  <p>캔버스의 작은 조작부터 공통 컴포넌트화, 토큰 수정, 배포 버전까지 한 줄의 타임라인에 쌓인다. 아래로 내려갈수록 사람이 읽기 좋은 단위다.</p>
+  <figure>
+    <div class="fig-scroll">
+      <svg class="dg" viewBox="0 0 960 240" role="img" aria-label="작업 op 25개가 네 개의 변경 묶음으로 묶이고, 변경 묶음 두 개가 끝날 때마다 버전이 Git 커밋으로 남는다">
+        <text class="lane" x="20" y="57">작업 (op)</text>
+        <text class="lane" x="20" y="127">변경 묶음</text>
+        <text class="lane" x="20" y="204">버전</text>
+        <line class="divider" x1="20" y1="86" x2="940" y2="86"/>
+        <line class="divider" x1="20" y1="160" x2="940" y2="160"/>
+        <g>
+          <line class="tick" x1="140" y1="42" x2="140" y2="62"/><line class="tick" x1="172" y1="42" x2="172" y2="62"/><line class="tick" x1="204" y1="42" x2="204" y2="62"/><line class="tick" x1="236" y1="42" x2="236" y2="62"/><line class="tick" x1="268" y1="42" x2="268" y2="62"/><line class="tick" x1="300" y1="42" x2="300" y2="62"/><line class="tick" x1="332" y1="42" x2="332" y2="62"/>
+          <line class="tick" x1="364" y1="42" x2="364" y2="62"/><line class="tick" x1="396" y1="42" x2="396" y2="62"/><line class="tick" x1="428" y1="42" x2="428" y2="62"/><line class="tick" x1="460" y1="42" x2="460" y2="62"/><line class="tick" x1="492" y1="42" x2="492" y2="62"/><line class="tick" x1="524" y1="42" x2="524" y2="62"/>
+          <line class="tick" x1="556" y1="42" x2="556" y2="62"/><line class="tick" x1="588" y1="42" x2="588" y2="62"/><line class="tick" x1="620" y1="42" x2="620" y2="62"/><line class="tick" x1="652" y1="42" x2="652" y2="62"/><line class="tick" x1="684" y1="42" x2="684" y2="62"/><line class="tick" x1="716" y1="42" x2="716" y2="62"/>
+          <line class="tick" x1="748" y1="42" x2="748" y2="62"/><line class="tick" x1="780" y1="42" x2="780" y2="62"/><line class="tick" x1="812" y1="42" x2="812" y2="62"/><line class="tick" x1="844" y1="42" x2="844" y2="62"/><line class="tick" x1="876" y1="42" x2="876" y2="62"/><line class="tick" x1="908" y1="42" x2="908" y2="62"/>
+        </g>
+        <text class="lbl" x="140" y="78">insert</text>
+        <text class="lbl" x="364" y="78">extractComponent</text>
+        <text class="lbl" x="556" y="78">setToken</text>
+        <text class="lbl" x="748" y="78">setStyle(bp: mobile)</text>
+
+        <rect class="box" x="132" y="100" width="208" height="46" rx="6"/>
+        <text class="t" x="236" y="120" text-anchor="middle">헤더 배치</text>
+        <text class="s" x="236" y="137" text-anchor="middle">op 7개</text>
+        <rect class="box-accent" x="356" y="100" width="176" height="46" rx="6"/>
+        <text class="t" x="444" y="120" text-anchor="middle">Button 공통화</text>
+        <text class="s" x="444" y="137" text-anchor="middle">인스턴스 14곳에 영향</text>
+        <rect class="box-accent" x="548" y="100" width="176" height="46" rx="6"/>
+        <text class="t" x="636" y="120" text-anchor="middle">color.primary 변경</text>
+        <text class="s" x="636" y="137" text-anchor="middle">노드 37곳 · CSS 1줄</text>
+        <rect class="box" x="740" y="100" width="176" height="46" rx="6"/>
+        <text class="t" x="828" y="120" text-anchor="middle">모바일 레이아웃</text>
+        <text class="s" x="828" y="137" text-anchor="middle">op 6개</text>
+
+        <line class="edge" x1="140" y1="200" x2="930" y2="200"/>
+        <line class="edge-dash" x1="540" y1="146" x2="540" y2="193"/>
+        <line class="edge-dash" x1="924" y1="146" x2="924" y2="193"/>
+        <circle class="acc-fill" cx="540" cy="200" r="6"/>
+        <circle class="acc-fill" cx="924" cy="200" r="6"/>
+        <text class="lbl" x="540" y="226" text-anchor="middle">v1 · 커밋 3fa91c2</text>
+        <text class="lbl" x="930" y="226" text-anchor="end">v2 · 커밋 7d1e0b4</text>
+      </svg>
+    </div>
+    <figcaption>파란 묶음은 구조를 바꾸는 op(컴포넌트화, 토큰 수정)라서 자동으로 따로 묶이고 영향 범위가 함께 남는다. 커밋 해시는 예시 값이다.</figcaption>
+  </figure>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>층</th><th>무엇을 남기나</th><th>어디에 쓰나</th></tr></thead>
+      <tbody>
+        <tr><td class="k">작업 (op)</td><td>op와 역연산 쌍. 드래그 중의 연속 이동은 손을 뗄 때 op 하나로 합친다</td><td>Undo · Redo, 실시간 협업 동기화</td></tr>
+        <tr><td class="k">변경 묶음</td><td>이름, 포함 op, 영향받은 노드·컴포넌트·토큰 목록, 생성 코드 diff</td><td>"무엇을 왜 바꿨나" 보기, 특정 묶음만 되돌리기</td></tr>
+        <tr><td class="k">버전</td><td>IR 스냅샷 + Git 커밋 해시. 변경 묶음 이름이 커밋 메시지가 된다</td><td>과거 화면 열어 보기, PR 리뷰, 배포 기준점</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>중간 묶음 하나만 되돌릴 때는 그 묶음의 역연산을 현재 상태에 적용한다. 이후 묶음이 같은 노드를 고쳤다면 되돌리기 전에 충돌 노드를 보여주고 확인을 받는다.</p>
+</section>
+
+<section id="stack">
+  <div class="eyebrow">기술 스택 (제안)</div>
+  <h2>기술 스택</h2>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>영역</th><th>선택</th><th>이유</th></tr></thead>
+      <tbody>
+        <tr><td class="k">레포 구조</td><td>pnpm 워크스페이스 모노레포</td><td><code>ir</code>, <code>renderer</code>, <code>codegen</code>, <code>importer</code>, <code>ui-kit</code>를 에디터와 서버가 같이 쓴다</td></tr>
+        <tr><td class="k">에디터</td><td>React + TypeScript + Vite</td><td>만드는 결과물과 같은 기술이라 렌더러를 그대로 재사용</td></tr>
+        <tr><td class="k">IR 상태</td><td>Zustand + Immer 패치</td><td><code>produceWithPatches</code>가 op와 역연산을 함께 준다</td></tr>
+        <tr><td class="k">드래그</td><td>dnd-kit (팔레트 → 캔버스)<br>포인터 이벤트 직접 구현 (이동·리사이즈)</td><td>스냅·삽입선 계산은 직접 제어해야 정확하다</td></tr>
+        <tr><td class="k">입력 검증</td><td>zod</td><td>op와 가져온 IR을 적용 전에 검사</td></tr>
+        <tr><td class="k">팩 번들</td><td>esbuild + 브라우저 import map</td><td>팩을 ESM으로 묶고 React 한 벌을 공유</td></tr>
+        <tr><td class="k">경계 강제</td><td>dependency-cruiser</td><td>위 모듈 표의 '의존해도 되는 것'을 CI에서 검사</td></tr>
+        <tr><td class="k">코드 생성</td><td>TypeScript AST 출력 + Prettier</td><td>문자열 템플릿보다 문법 오류가 안 난다</td></tr>
+        <tr><td class="k">가져오기</td><td>Babel parser · ts-morph, recast, PostCSS</td><td>recast는 바꾸지 않은 코드의 포맷을 그대로 둔다</td></tr>
+        <tr><td class="k">서버</td><td>Node (Fastify), PostgreSQL, Redis + BullMQ</td><td>프로젝트·op·버전 저장, 가져오기·생성 작업 큐</td></tr>
+        <tr><td class="k">샌드박스</td><td>레포당 Docker 컨테이너</td><td>외부 레포 설치·개발 서버를 격리</td></tr>
+        <tr><td class="k">화면 대조</td><td>Playwright + pixelmatch</td><td>가져오기 전후 화면이 같은지 픽셀로 확인</td></tr>
+        <tr><td class="k">Git</td><td>GitHub App</td><td>레포 단위 권한으로 clone · 브랜치 · PR</td></tr>
+        <tr><td class="k">협업 (나중)</td><td>Yjs</td><td>op 구조를 그대로 CRDT 문서로 옮길 수 있다</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="roadmap">
+  <div class="eyebrow">개발 순서</div>
+  <h2>개발 순서와 완료 기준</h2>
+  <p>레지스트리는 M1부터 만들고 기본 UI 킷을 첫 번째 팩으로 올린다. 그래야 외부 팩을 붙이는 M4에서 규격을 고칠 일이 없다. 레포 가져오기는 IR, 코드 생성, 컴포넌트 탐지, AST 패치가 모두 있어야 가능하므로 뒤에 둔다. 작업 단위와 테스트는 <code>docs/implementation-plan.md</code>에 있다.</p>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>단계</th><th>범위</th><th>완료 기준</th></tr></thead>
+      <tbody>
+        <tr><td class="k">M0 기반</td><td>모노레포, 패키지 골격, 테스트·lint·의존 경계 검사, CI</td><td>CI에서 typecheck · test · build · 경계 검사 통과, 금지된 import 하나를 넣으면 CI 실패</td></tr>
+        <tr><td class="k">M1 캔버스 코어</td><td>IR · op · undo, 레지스트리 + UI 킷 팩, 렌더러, 캔버스 런타임, 접이식 도구 모음, 드롭 · 이동 · 리사이즈 · 텍스트 편집, 저장</td><td>로그인 화면을 마우스로 그리고, 새로고침 뒤에도 그대로, undo 50회 왕복 후 IR이 처음과 같음</td></tr>
+        <tr><td class="k">M2 코드 생성</td><td>view / 개발자 파일 분리, CSS Modules, 라우트, zip 내보내기, 코드 보기</td><td>생성 프로젝트가 <code>tsc --noEmit</code>과 <code>vite build</code>를 통과하고, 다시 생성해도 개발자 파일 diff가 0줄</td></tr>
+        <tr><td class="k">M3 공통화</td><td>컴포넌트 추출 · 인스턴스 덮어쓰기, 디자인 토큰, 브레이크포인트, 상태, 이벤트 · 데이터 바인딩</td><td>토큰 하나를 바꾸면 <code>tokens.css</code>만 바뀌고 모든 인스턴스가 캔버스에 반영</td></tr>
+        <tr><td class="k">M4 컴포넌트 팩</td><td>팩 빌더, 기존 레포 컴포넌트 자동 탐지, npm 어댑터 팩 1종, 소스 업로드, 버전 고정 · 업그레이드 비교</td><td>내 레포의 <code>DataGrid</code>와 MUI <code>Button</code>을 한 페이지에 놓고 생성한 프로젝트가 빌드되며, import 문이 원래 경로를 가리킴</td></tr>
+        <tr><td class="k">M5 기록 · Git</td><td>변경 묶음, 버전 타임라인, GitHub App 연결, PR 내보내기</td><td>변경 묶음 하나를 되돌리면 해당 op의 역연산만 적용되고, PR에 묶음 이름이 커밋 메시지로 남음</td></tr>
+        <tr><td class="k">M6 레포 가져오기</td><td>Vite + React + TS 레포부터. 라우트 탐지, IR 매핑, 코드 섬, AST 최소 패치</td><td>샘플 레포 3개를 가져와 버튼 문구 하나를 고치면 PR diff가 그 한 줄뿐</td></tr>
+        <tr><td class="k">M7 협업</td><td>Yjs 동기화, 동시 커서, 댓글</td><td>두 브라우저에서 같은 노드를 동시에 고쳐도 IR이 같은 상태로 수렴</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="risks">
+  <div class="eyebrow">위험과 대응</div>
+  <h2>위험</h2>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>위험</th><th>대응</th></tr></thead>
+      <tbody>
+        <tr><td class="k">좌표 배치가 반응형을 깨뜨림</td><td>기본은 자동 레이아웃. 좌표 배치는 자유 프레임 안에서만 허용하고, Mobile 탭에서 "세로로 쌓기"를 한 번에 제안</td></tr>
+        <tr><td class="k">개발자가 생성 파일을 손으로 고침</td><td>생성 파일 머리의 <code>lc-hash</code>와 실제 내용이 다르면 덮어쓰지 않고 diff를 보여준 뒤 선택을 받음</td></tr>
+        <tr><td class="k">가져온 코드의 변환 정확도</td><td>변환 못 하는 부분은 코드 섬으로 남기고, 가져오기 직후 스크린샷 diff로 원본 화면과 비교해 결과를 보여줌</td></tr>
+        <tr><td class="k">노드 수천 개일 때 캔버스가 느려짐</td><td>노드 단위 구독으로 바뀐 노드만 다시 렌더, 오버레이는 iframe 밖에서 별도로 그림</td></tr>
+        <tr><td class="k">외부 레포 실행 보안</td><td>레포당 새 컨테이너, 설치 스크립트 차단, 네트워크 제한, 작업이 끝나면 컨테이너 삭제</td></tr>
+        <tr><td class="k">외부 팩 코드가 에디터를 공격</td><td>캔버스는 다른 출처의 sandbox iframe에서만 실행. 에디터와는 정해진 형식의 postMessage만 주고받고, 받은 메시지는 zod로 검증</td></tr>
+        <tr><td class="k">자동 탐지한 props가 틀림</td><td>초안 매니페스트는 바로 쓰지 않고 '컴포넌트 등록' 화면에서 확인을 받음. 해석 못 한 prop은 숨기고 이유를 표시</td></tr>
+        <tr><td class="k">팩 버전 업그레이드로 화면이 깨짐</td><td>버전 고정, 업그레이드 전 매니페스트 비교로 영향 노드 목록 제시, 업그레이드 자체를 변경 묶음으로 기록해 한 번에 되돌림</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="open">
+  <div class="eyebrow">결정이 필요한 것</div>
+  <h2>정해야 할 것</h2>
+  <ul class="open-q">
+    <li><b>배치 방식</b>이 문서는 혼합형(자동 레이아웃 기본 + 자유 프레임)을 가정했다. 순수 좌표 배치를 원하면 IR의 <code>Layout</code>과 코드 생성 규칙이 크게 바뀐다.</li>
+    <li><b>스타일 출력</b>CSS Modules(가정) 또는 Tailwind. 생성 코드를 받을 팀이 이미 쓰는 쪽을 고르는 것이 좋다.</li>
+    <li><b>혼자 쓰는가, 팀이 쓰는가</b>팀이 쓰면 M6 협업과 권한 관리가 앞당겨지고, 서버 저장 구조도 처음부터 다중 사용자로 잡아야 한다.</li>
+  </ul>
+</section>
+
+</main>
+<footer class="wrap">linkly-web-canvas 설계 초안 v2. 레포에 아직 코드는 없고, 이 문서와 <code>docs/implementation-plan.md</code>가 첫 설계 기준이다.</footer>
