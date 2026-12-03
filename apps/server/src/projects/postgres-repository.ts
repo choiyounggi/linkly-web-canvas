@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   checkBatchShape,
   replay,
+  sameBatchContent,
   SNAPSHOT_INTERVAL,
   tryApply,
   type AppendResult,
@@ -71,12 +72,20 @@ export class PostgresProjectRepository implements ProjectRepository {
       const row = locked.rows[0];
       if (row === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
 
-      const previous = await client.query<{ version: string | null }>(
-        'SELECT max(seq) AS version FROM ops WHERE project_id = $1 AND batch_id = $2',
+      // Read under the row lock above, so no batch can be added while comparing.
+      const previous = await client.query<{ seq: string; op: Op; inverse: Op }>(
+        'SELECT seq, op, inverse FROM ops WHERE project_id = $1 AND batch_id = $2 ORDER BY seq',
         [id, batch.batchId],
       );
-      const previousVersion = previous.rows[0]?.version ?? null;
-      if (previousVersion !== null) return { ok: true, version: Number(previousVersion) };
+      const last = previous.rows.at(-1);
+      if (last !== undefined) {
+        const stored = {
+          ops: previous.rows.map((r) => r.op),
+          inverses: previous.rows.map((r) => r.inverse),
+        };
+        if (!sameBatchContent(stored, batch)) return { ok: false, error: 'BATCH_ID_REUSED' };
+        return { ok: true, version: Number(last.seq) };
+      }
 
       const version = Number(row.version);
       if (batch.baseVersion !== version) {

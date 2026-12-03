@@ -3,6 +3,7 @@ import { createEmptyDocument, type CanvasDocument, type Op } from '@linkly/ir';
 import {
   checkBatchShape,
   replay,
+  sameBatchContent,
   SNAPSHOT_INTERVAL,
   tryApply,
   type AppendResult,
@@ -55,7 +56,15 @@ export class InMemoryProjectRepository implements ProjectRepository {
     if (project === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
 
     const previous = project.batches.get(batch.batchId);
-    if (previous !== undefined) return { ok: true, version: previous };
+    if (previous !== undefined) {
+      const rows = project.ops.filter((row) => row.batchId === batch.batchId);
+      const stored = {
+        ops: rows.map((row) => JSON.parse(row.op) as unknown),
+        inverses: rows.map((row) => JSON.parse(row.inverse) as unknown),
+      };
+      if (!sameBatchContent(stored, batch)) return { ok: false, error: 'BATCH_ID_REUSED' };
+      return { ok: true, version: previous };
+    }
     if (batch.baseVersion !== project.version) {
       return { ok: false, error: 'VERSION_CONFLICT', currentVersion: project.version };
     }

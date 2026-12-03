@@ -29,6 +29,7 @@ export type AppendResult =
   | { ok: false; error: 'PROJECT_NOT_FOUND' }
   | { ok: false; error: 'INVALID_BATCH'; message: string }
   | { ok: false; error: 'VERSION_CONFLICT'; currentVersion: number }
+  | { ok: false; error: 'BATCH_ID_REUSED' }
   | { ok: false; error: 'INVALID_OP'; code: OpErrorCode };
 
 /** Routes only know this interface; Postgres and in-memory stores both implement it. */
@@ -39,7 +40,8 @@ export interface ProjectRepository {
   /**
    * Appends a batch if `baseVersion` is the current version, all or nothing.
    * A batchId already stored for this project returns that batch's version
-   * again without writing (a retry), whatever its baseVersion.
+   * again without writing (a retry), whatever its baseVersion — but only if
+   * ops and inverses match what was stored; otherwise BATCH_ID_REUSED.
    */
   appendOps(id: string, batch: OpBatch): Promise<AppendResult>;
   close(): Promise<void>;
@@ -52,6 +54,17 @@ export function checkBatchShape(batch: OpBatch): string | null {
     return `ops (${batch.ops.length}) and inverses (${batch.inverses.length}) must have the same length`;
   }
   return null;
+}
+
+/** True when a stored batch holds exactly `batch`'s ops and inverses, in order. */
+export function sameBatchContent(
+  stored: { ops: readonly unknown[]; inverses: readonly unknown[] },
+  batch: OpBatch,
+): boolean {
+  return (
+    JSON.stringify(stored.ops) === JSON.stringify(batch.ops) &&
+    JSON.stringify(stored.inverses) === JSON.stringify(batch.inverses)
+  );
 }
 
 /** Runs the ops on `doc`; an OpError becomes a result, anything else is rethrown. */

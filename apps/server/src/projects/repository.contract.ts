@@ -162,6 +162,48 @@ export function describeRepositoryContract(
       );
     });
 
+    it('answers 409 BATCH_ID_REUSED for a stored batchId with different ops or inverses, and writes nothing', async () => {
+      const { id, doc } = await createProject();
+      const batchId = randomUUID();
+      const original = tokenOps(2);
+      expect((await append(id, { baseVersion: 0, batchId, ...original })).json()).toEqual({
+        version: 2,
+      });
+      const before = await getProject(id);
+
+      const otherOps = await append(id, { baseVersion: 2, batchId, ...tokenOps(2, 50) });
+      expect(otherOps.statusCode).toBe(409);
+      expect(otherOps.json()).toEqual({ error: 'BATCH_ID_REUSED' });
+
+      // Same ops, one inverse changed: still not a retry.
+      const otherInverses = await append(id, {
+        baseVersion: 0,
+        batchId,
+        ops: original.ops,
+        inverses: [original.inverses[0] as Op, setToken('other', 1).inverse],
+      });
+      expect(otherInverses.statusCode).toBe(409);
+      expect(otherInverses.json()).toEqual({ error: 'BATCH_ID_REUSED' });
+
+      // A shorter batch that is a prefix of the stored one is not a retry either.
+      const prefix = await append(id, {
+        baseVersion: 0,
+        batchId,
+        ops: original.ops.slice(0, 1),
+        inverses: original.inverses.slice(0, 1),
+      });
+      expect(prefix.statusCode).toBe(409);
+
+      const after = await getProject(id);
+      expect(after.version).toBe(2);
+      expect(JSON.stringify(after.document)).toBe(JSON.stringify(before.document));
+      expect(after.document).toEqual(applyOps(doc, original.ops).doc);
+      // The genuine retry still answers with the stored version.
+      expect((await append(id, { baseVersion: 0, batchId, ...original })).json()).toEqual({
+        version: 2,
+      });
+    });
+
     it('answers 422 with the OpError code for an op that cannot apply, and keeps the version', async () => {
       const { id } = await createProject();
       await append(id, { baseVersion: 0, ...tokenOps(1) });

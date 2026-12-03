@@ -141,7 +141,45 @@ describe('project routes (in-memory)', () => {
     expect(res.json()).toEqual({ error: 'PAYLOAD_TOO_LARGE' });
   });
 
-  it('a body that is not valid JSON → 400 INVALID_REQUEST', async () => {
+  it("a valid body between Fastify's 1 MiB default and the 2 MiB limit → 200", async () => {
+    const root = (await app.inject({ method: 'GET', url: `/projects/${projectId}` })).json<{
+      document: { pages: Record<string, { root: string }> };
+    }>().document.pages;
+    const rootId = Object.values(root)[0]?.root as string;
+    const text = 'x'.repeat(1.5 * 1024 * 1024);
+    const payload = validBatch({
+      ops: [
+        {
+          t: 'insert',
+          parent: rootId,
+          index: 0,
+          nodes: [
+            {
+              id: 'long',
+              kind: 'text',
+              props: {},
+              layout: { mode: 'none' },
+              style: {},
+              children: [],
+            },
+          ],
+        },
+        { t: 'setText', id: 'long', text },
+      ],
+      inverses: [
+        { t: 'remove', id: 'long' },
+        { t: 'setText', id: 'long', text: null },
+      ],
+    });
+    const size = Buffer.byteLength(JSON.stringify(payload));
+    expect(size).toBeGreaterThan(1024 * 1024);
+    expect(size).toBeLessThan(BODY_LIMIT_BYTES);
+    const res = await postOps(payload);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ version: 2 });
+  });
+
+  it("a body that is not valid JSON → 400 BAD_REQUEST without Fastify's message", async () => {
     const res = await app.inject({
       method: 'POST',
       url: `/projects/${projectId}/ops`,
@@ -149,7 +187,19 @@ describe('project routes (in-memory)', () => {
       payload: '{"baseVersion":',
     });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toMatchObject({ error: 'INVALID_REQUEST' });
+    expect(res.json()).toEqual({ error: 'BAD_REQUEST' });
+    expect(res.body).not.toMatch(/json|unexpected|body/i);
+  });
+
+  it('an unsupported content type → 415 UNSUPPORTED_MEDIA_TYPE', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/projects/${projectId}/ops`,
+      headers: { 'content-type': 'text/xml' },
+      payload: '<ops/>',
+    });
+    expect(res.statusCode).toBe(415);
+    expect(res.json()).toEqual({ error: 'UNSUPPORTED_MEDIA_TYPE' });
   });
 
   it('a repository failure → 500 INTERNAL_ERROR without details', async () => {

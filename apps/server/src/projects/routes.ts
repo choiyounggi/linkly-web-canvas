@@ -81,6 +81,8 @@ export function registerProjectRoutes(app: FastifyInstance, repository: ProjectR
         return reply
           .code(409)
           .send({ error: 'VERSION_CONFLICT', currentVersion: result.currentVersion });
+      case 'BATCH_ID_REUSED':
+        return reply.code(409).send({ error: 'BATCH_ID_REUSED' });
       case 'INVALID_OP':
         return reply.code(422).send({ error: 'INVALID_OP', code: result.code });
     }
