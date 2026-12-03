@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OpError, type OpErrorCode } from './errors';
 import { applyOp, applyOps } from './ops';
-import { deepFreeze, node, sampleDocument } from './test-helpers';
+import { deepFreeze, node, sampleDocument, STACK } from './test-helpers';
 import type { CanvasDocument, Op } from './types';
 import { validateDocument } from './validate';
 
@@ -618,5 +618,200 @@ describe('applyOp reserved names', () => {
       expectOpError(() => applyOp(doc, op), 'INVALID_OP');
       expect(Object.getPrototypeOf(doc.nodes)).toBe(Object.prototype);
     });
+  });
+});
+
+describe('applyOp no-ops return the input document itself', () => {
+  /** The op changes nothing: same document back, and its inverse changes nothing too. */
+  const expectNoOp = (doc: CanvasDocument, op: Op): void => {
+    const { doc: next, inverse } = applyOp(doc, op);
+    expect(next).toBe(doc);
+    expect(applyOp(doc, inverse).doc).toBe(doc);
+  };
+
+  it.each<[string, Op]>([
+    ['setStyle base, same value', { t: 'setStyle', id: 'hero', patch: { width: 'fill' } }],
+    [
+      'setStyle base, equal token ref in a new object',
+      { t: 'setStyle', id: 'hero', patch: { paddingTop: { token: 'space.4' } } },
+    ],
+    ['setStyle base, delete a missing key', { t: 'setStyle', id: 'hero', patch: { height: null } }],
+    [
+      'setStyle bp, same value',
+      { t: 'setStyle', id: 'hero', bp: 'tablet', patch: { width: '50%' } },
+    ],
+    [
+      'setStyle bp, delete from a breakpoint that does not exist',
+      { t: 'setStyle', id: 'caption', bp: 'mobile', patch: { width: null } },
+    ],
+    [
+      'setStyle state, same token value',
+      {
+        t: 'setStyle',
+        id: 'hero',
+        state: 'hover',
+        patch: { background: { token: 'color.primary' } },
+      },
+    ],
+    [
+      'setStyle state, delete from a state that does not exist',
+      { t: 'setStyle', id: 'caption', state: 'focus', patch: { opacity: null } },
+    ],
+    [
+      'setLayout, equal layout in a new object',
+      { t: 'setLayout', id: 'hero', layout: { ...STACK, gap: { token: 'space.4' } } },
+    ],
+    ['setText, same text', { t: 'setText', id: 'title', text: 'Hello' }],
+    ['setProps, same string', { t: 'setProps', id: 'cta', patch: { label: 'Start' } }],
+    [
+      'setProps, equal bind object',
+      { t: 'setProps', id: 'cta', patch: { variant: { bind: 'user.plan' } } },
+    ],
+    ['setProps, delete a missing key', { t: 'setProps', id: 'cta', patch: { nope: null } }],
+    ['setProps, empty patch', { t: 'setProps', id: 'cta', patch: {} }],
+    [
+      'setEvent, same handler',
+      { t: 'setEvent', id: 'title', event: 'onClick', handler: 'onTitleClick' },
+    ],
+    [
+      'setEvent, delete on a node without events',
+      { t: 'setEvent', id: 'cta', event: 'onClick', handler: null },
+    ],
+    ['setMeta, same name', { t: 'setMeta', id: 'hero', patch: { name: 'Hero' } }],
+    [
+      'setMeta, delete on a node without meta',
+      { t: 'setMeta', id: 'caption', patch: { locked: null } },
+    ],
+    [
+      'setToken, equal value',
+      { t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#3366ff' } },
+    ],
+    ['move to the index it already has', { t: 'move', id: 'free', parent: 'root', index: 1 }],
+  ])('%s', (_name, op) => {
+    expectNoOp(deepFreeze(sampleDocument()), op);
+  });
+
+  it('setText null on a text node without text', () => {
+    const { doc } = applyOp(sampleDocument(), { t: 'setText', id: 'title', text: null });
+    expectNoOp(doc, { t: 'setText', id: 'title', text: null });
+  });
+
+  it('setProps with an equal array value', () => {
+    const op: Op = { t: 'setProps', id: 'cta', patch: { items: [1, { a: 'b' }] } };
+    const { doc } = applyOp(sampleDocument(), op);
+    expectNoOp(doc, { t: 'setProps', id: 'cta', patch: { items: [1, { a: 'b' }] } });
+  });
+
+  it.each<[string, Op]>([
+    [
+      'one key of the patch changes',
+      { t: 'setProps', id: 'cta', patch: { label: 'Start', size: 'lg' } },
+    ],
+    ['an array differs in one item', { t: 'setProps', id: 'cta', patch: { label: ['Start'] } }],
+    [
+      'a token ref replaces a number',
+      { t: 'setStyle', id: 'title', patch: { fontSize: { token: 'space.4' } } },
+    ],
+  ])('is not a no-op when %s', (_name, op) => {
+    const doc = sampleDocument();
+    expect(roundTrip(doc, op)).not.toBe(doc);
+  });
+});
+
+describe('applyOp setStyle writes into the scope it names', () => {
+  it('bp writes responsive[bp] and leaves the base style and other breakpoints alone', () => {
+    const doc = sampleDocument();
+    const before = doc.nodes.hero;
+    const { doc: next } = applyOp(doc, {
+      t: 'setStyle',
+      id: 'hero',
+      bp: 'mobile',
+      patch: { width: 40, background: '#000' },
+    });
+    expect(next.nodes.hero?.responsive).toStrictEqual({
+      tablet: { width: '50%' },
+      mobile: { width: 40, background: '#000' },
+    });
+    expect(next.nodes.hero?.style).toBe(before?.style);
+    expect(next.nodes.hero?.states).toBe(before?.states);
+  });
+
+  it('bp adds to an existing breakpoint without touching the base style', () => {
+    const doc = sampleDocument();
+    const { doc: next } = applyOp(doc, {
+      t: 'setStyle',
+      id: 'hero',
+      bp: 'tablet',
+      patch: { height: 10 },
+    });
+    expect(next.nodes.hero?.responsive?.tablet).toStrictEqual({ width: '50%', height: 10 });
+    expect(next.nodes.hero?.style).toStrictEqual(sampleDocument().nodes.hero?.style);
+  });
+
+  it('state writes states[state] and leaves the base style and responsive alone', () => {
+    const doc = sampleDocument();
+    const before = doc.nodes.caption;
+    const { doc: next } = applyOp(doc, {
+      t: 'setStyle',
+      id: 'caption',
+      state: 'disabled',
+      patch: { opacity: 0.5 },
+    });
+    expect(next.nodes.caption?.states).toStrictEqual({ disabled: { opacity: 0.5 } });
+    expect(next.nodes.caption?.style).toBe(before?.style);
+    expect(next.nodes.caption?.responsive).toBeUndefined();
+  });
+
+  it('state replaces a value in an existing state without touching the base style', () => {
+    const { doc: next } = applyOp(sampleDocument(), {
+      t: 'setStyle',
+      id: 'hero',
+      state: 'hover',
+      patch: { background: '#111' },
+    });
+    expect(next.nodes.hero?.states).toStrictEqual({ hover: { background: '#111' } });
+    expect(next.nodes.hero?.style.background).toBe('#fff');
+  });
+
+  it('a bp delete of the last key removes the breakpoint, not a base key of the same name', () => {
+    const { doc: next } = applyOp(sampleDocument(), {
+      t: 'setStyle',
+      id: 'hero',
+      bp: 'tablet',
+      patch: { width: null },
+    });
+    expect(next.nodes.hero?.responsive).toBeUndefined();
+    expect(next.nodes.hero?.style.width).toBe('fill');
+  });
+});
+
+describe('applyOp new subtrees may not reuse existing ids below the root', () => {
+  it('insert with a new root whose child id already exists → DUPLICATE_ID', () => {
+    const doc = deepFreeze(sampleDocument());
+    expectOpError(
+      () =>
+        applyOp(doc, {
+          t: 'insert',
+          parent: 'free',
+          index: 0,
+          nodes: [node('fresh', { children: ['title'] }), node('title')],
+        }),
+      'DUPLICATE_ID',
+    );
+    expect(doc).toStrictEqual(sampleDocument());
+  });
+
+  it('addPage with a new root whose child id already exists → DUPLICATE_ID', () => {
+    const doc = deepFreeze(sampleDocument());
+    expectOpError(
+      () =>
+        applyOp(doc, {
+          t: 'addPage',
+          page: { id: 'page_2', name: 'Two', route: '/two', root: 'r2' },
+          nodes: [node('r2', { children: ['caption'] }), node('caption', { kind: 'text' })],
+        }),
+      'DUPLICATE_ID',
+    );
+    expect(doc).toStrictEqual(sampleDocument());
   });
 });

@@ -1,3 +1,5 @@
+// findParent scans every node (O(N)) on remove and move; a parent index is planned for
+// the T1.8 store.
 import {
   collectSubtree,
   findParent,
@@ -44,8 +46,9 @@ export interface ApplyManyResult {
 
 /**
  * Applies one op without mutating `doc`. Nodes the op does not touch keep
- * their object identity in the result. Throws OpError and leaves `doc` as is
- * when the op cannot be applied.
+ * their object identity in the result, and an op that changes nothing returns
+ * `doc` itself (with an inverse that also changes nothing). Throws OpError and
+ * leaves `doc` as is when the op cannot be applied.
  */
 export function applyOp(doc: CanvasDocument, op: Op): ApplyResult {
   const parsed = opSchema.safeParse(op);
@@ -131,22 +134,47 @@ const omit = <T extends object, K extends keyof T>(record: T, key: K): T => {
   return copy;
 };
 
+/** Deep equality for JSON values (documents hold nothing else). */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const aKeys = Object.keys(a);
+  return (
+    aKeys.length === Object.keys(b).length &&
+    aKeys.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        sameJson((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+    )
+  );
+}
+
 /**
- * Applies a patch where `null` deletes; returns the new record and the patch
- * that undoes it (keys that did not exist come back as `null`).
+ * Applies a patch where `null` deletes; returns the new record, the patch
+ * that undoes it (keys that did not exist come back as `null`) and whether
+ * any key actually changed.
  */
 function patchRecord<T extends object>(
   record: T,
   patch: Record<string, unknown>,
-): { next: T; undo: Record<string, unknown> } {
-  const next: Record<string, unknown> = { ...(record as Record<string, unknown>) };
+): { next: T; undo: Record<string, unknown>; changed: boolean } {
+  const current = record as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...current };
   const undo: Record<string, unknown> = {};
+  let changed = false;
   for (const [key, value] of Object.entries(patch)) {
-    undo[key] = Object.hasOwn(record, key) ? (record as Record<string, unknown>)[key] : null;
-    if (value === null) delete next[key];
-    else next[key] = value;
+    const exists = Object.hasOwn(current, key);
+    undo[key] = exists ? current[key] : null;
+    if (value === null) {
+      changed ||= exists;
+      delete next[key];
+    } else {
+      changed ||= !exists || !sameJson(current[key], value);
+      next[key] = value;
+    }
   }
-  return { next: next as T, undo };
+  return { next: next as T, undo, changed };
 }
 
 const isEmpty = (record: object): boolean => Object.keys(record).length === 0;
@@ -278,6 +306,8 @@ function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
     throw new OpError('CYCLE', `cannot move ${op.id} under itself or its descendant ${op.parent}`);
   }
   const { parent: from, index: fromIndex } = locate(doc, op.id);
+  const inverse: MoveOp = { t: 'move', id: op.id, parent: from.id, index: fromIndex };
+  if (from.id === target.id && op.index === fromIndex) return { doc, inverse };
   const fromChildren = from.children.filter((c) => c !== op.id);
   const nodes = { ...doc.nodes };
   if (from.id === target.id) {
@@ -288,10 +318,7 @@ function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
     nodes[from.id] = { ...from, children: fromChildren };
     nodes[target.id] = { ...target, children: inserted(target.children, op.index, op.id) };
   }
-  return {
-    doc: withNodes(doc, nodes),
-    inverse: { t: 'move', id: op.id, parent: from.id, index: fromIndex },
-  };
+  return { doc: withNodes(doc, nodes), inverse };
 }
 
 function setStyle(doc: CanvasDocument, op: SetStyleOp): ApplyResult {
@@ -302,64 +329,59 @@ function setStyle(doc: CanvasDocument, op: SetStyleOp): ApplyResult {
   checkTokens(doc, op.patch, `setStyle ${op.id}`);
   const scope =
     op.bp !== undefined ? { bp: op.bp } : op.state !== undefined ? { state: op.state } : {};
-  if (isEmpty(op.patch)) return { doc, inverse: { t: 'setStyle', id: op.id, ...scope, patch: {} } };
+  const target =
+    op.bp !== undefined
+      ? node.responsive?.[op.bp]
+      : op.state !== undefined
+        ? node.states?.[op.state]
+        : node.style;
+  const result = patchRecord<Style>(target ?? {}, op.patch);
+  const inverse: SetStyleOp = { t: 'setStyle', id: op.id, ...scope, patch: result.undo };
+  if (!result.changed) return { doc, inverse };
 
   let next: CanvasNode;
-  let undo: Record<string, unknown>;
   if (op.bp !== undefined) {
     const responsive = node.responsive ?? {};
-    const result = patchRecord<Style>(responsive[op.bp] ?? {}, op.patch);
-    undo = result.undo;
     const nextResponsive = isEmpty(result.next)
       ? omit(responsive, op.bp)
       : { ...responsive, [op.bp]: result.next };
     next = setOptional(node, 'responsive', nextResponsive);
   } else if (op.state !== undefined) {
     const states = node.states ?? {};
-    const result = patchRecord<Style>(states[op.state] ?? {}, op.patch);
-    undo = result.undo;
     const nextStates = isEmpty(result.next)
       ? omit(states, op.state)
       : { ...states, [op.state]: result.next };
     next = setOptional(node, 'states', nextStates);
   } else {
-    const result = patchRecord(node.style, op.patch);
-    undo = result.undo;
     next = { ...node, style: result.next };
   }
-  return {
-    doc: replaceNode(doc, next),
-    inverse: { t: 'setStyle', id: op.id, ...scope, patch: undo },
-  };
+  return { doc: replaceNode(doc, next), inverse };
 }
 
 function setLayout(doc: CanvasDocument, op: SetLayoutOp): ApplyResult {
   const node = getNode(doc, op.id);
   checkTokens(doc, op.layout, `setLayout ${op.id}`);
-  return {
-    doc: replaceNode(doc, { ...node, layout: op.layout }),
-    inverse: { t: 'setLayout', id: op.id, layout: node.layout },
-  };
+  const inverse: SetLayoutOp = { t: 'setLayout', id: op.id, layout: node.layout };
+  if (sameJson(node.layout, op.layout)) return { doc, inverse };
+  return { doc: replaceNode(doc, { ...node, layout: op.layout }), inverse };
 }
 
 function setText(doc: CanvasDocument, op: SetTextOp): ApplyResult {
   const node = getNode(doc, op.id);
   if (node.kind !== 'text') throw new OpError('INVALID_OP', `node ${op.id} is not a text node`);
+  const inverse: SetTextOp = { t: 'setText', id: op.id, text: node.text ?? null };
+  if (op.text === inverse.text) return { doc, inverse };
   const next = op.text === null ? omit(node, 'text') : { ...node, text: op.text };
-  return {
-    doc: replaceNode(doc, next),
-    inverse: { t: 'setText', id: op.id, text: node.text ?? null },
-  };
+  return { doc: replaceNode(doc, next), inverse };
 }
 
 function setProps(doc: CanvasDocument, op: SetPropsOp): ApplyResult {
   const node = getNode(doc, op.id);
   checkTokens(doc, op.patch, `setProps ${op.id}`);
-  const { next, undo } = patchRecord(node.props, op.patch);
-  return {
-    doc: replaceNode(doc, { ...node, props: next }),
-    inverse: { t: 'setProps', id: op.id, patch: undo },
-  };
+  const { next, undo, changed } = patchRecord(node.props, op.patch);
+  const inverse: SetPropsOp = { t: 'setProps', id: op.id, patch: undo };
+  if (!changed) return { doc, inverse };
+  return { doc: replaceNode(doc, { ...node, props: next }), inverse };
 }
 
 function setEvent(doc: CanvasDocument, op: SetEventOp): ApplyResult {
@@ -367,25 +389,23 @@ function setEvent(doc: CanvasDocument, op: SetEventOp): ApplyResult {
   if (op.handler !== null && !isValidHandlerName(op.handler)) {
     throw new OpError('INVALID_OP', `handler ${JSON.stringify(op.handler)} is not a JS identifier`);
   }
-  const { next, undo } = patchRecord(node.events ?? {}, { [op.event]: op.handler });
-  return {
-    doc: replaceNode(doc, setOptional(node, 'events', next)),
-    inverse: {
-      t: 'setEvent',
-      id: op.id,
-      event: op.event,
-      handler: undo[op.event] as string | null,
-    },
+  const { next, undo, changed } = patchRecord(node.events ?? {}, { [op.event]: op.handler });
+  const inverse: SetEventOp = {
+    t: 'setEvent',
+    id: op.id,
+    event: op.event,
+    handler: undo[op.event] as string | null,
   };
+  if (!changed) return { doc, inverse };
+  return { doc: replaceNode(doc, setOptional(node, 'events', next)), inverse };
 }
 
 function setMeta(doc: CanvasDocument, op: SetMetaOp): ApplyResult {
   const node = getNode(doc, op.id);
-  const { next, undo } = patchRecord(node.meta ?? {}, op.patch);
-  return {
-    doc: replaceNode(doc, setOptional(node, 'meta', next)),
-    inverse: { t: 'setMeta', id: op.id, patch: undo },
-  };
+  const { next, undo, changed } = patchRecord(node.meta ?? {}, op.patch);
+  const inverse: SetMetaOp = { t: 'setMeta', id: op.id, patch: undo };
+  if (!changed) return { doc, inverse };
+  return { doc: replaceNode(doc, setOptional(node, 'meta', next)), inverse };
 }
 
 function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
@@ -398,9 +418,11 @@ function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
       throw new OpError('TOKEN_IN_USE', `token ${op.name} is used by ${where}`);
     }
   }
+  const inverse: SetTokenOp = { t: 'setToken', name: op.name, value: previous };
+  if (sameJson(previous, op.value)) return { doc, inverse };
   const tokens =
     op.value === null ? omit(doc.tokens, op.name) : { ...doc.tokens, [op.name]: op.value };
-  return { doc: { ...doc, tokens }, inverse: { t: 'setToken', name: op.name, value: previous } };
+  return { doc: { ...doc, tokens }, inverse };
 }
 
 function addPage(doc: CanvasDocument, op: AddPageOp): ApplyResult {
