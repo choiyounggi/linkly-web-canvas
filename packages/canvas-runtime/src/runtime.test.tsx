@@ -1,0 +1,369 @@
+// @vitest-environment jsdom
+import type { CanvasNode, Op } from '@linkly/ir';
+import { createRegistry } from '@linkly/registry';
+import { UI_KIT_CSS, uiKitPack } from '@linkly/ui-kit';
+import { act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { message, type EditorMessageBody, type RuntimeMessage } from './protocol';
+import { hitTest, startRuntime, type Runtime } from './runtime';
+
+const EDITOR = 'http://editor.test';
+
+const STACK = {
+  mode: 'stack',
+  direction: 'column',
+  gap: 0,
+  align: 'stretch',
+  justify: 'start',
+  wrap: false,
+} as const;
+
+const frame = (id: string, children: string[] = []): CanvasNode => ({
+  id,
+  kind: 'frame',
+  props: {},
+  layout: STACK,
+  style: {},
+  children,
+});
+
+const button = (id: string, label: string): CanvasNode => ({
+  id,
+  kind: 'instance',
+  component: { source: 'pack', pack: '@linkly/ui-kit', name: 'Button' },
+  props: { label },
+  layout: { mode: 'none' },
+  style: { width: 120 },
+  children: [],
+});
+
+const docOf = (nodes: CanvasNode[]) => ({
+  schemaVersion: 1 as const,
+  pages: { home: { id: 'home', name: 'Home', route: '/', root: nodes[0]!.id } },
+  nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
+  components: {},
+  tokens: {},
+});
+
+// jsdom has no layout: a node's box is its computed width (from the renderer's
+// <style>) and a fixed height, stacked by document order.
+function fakeLayout() {
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const all = [...document.querySelectorAll('[data-lc-id]')];
+    const index = Math.max(0, all.indexOf(this));
+    const width = parseFloat(getComputedStyle(this).width) || 0;
+    return new DOMRect(0, index * 40, width, 32);
+  });
+}
+
+let frames: FrameRequestCallback[] = [];
+let runtime: Runtime | null = null;
+
+beforeEach(() => {
+  frames = [];
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    frames.push(cb);
+    return frames.length;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+  fakeLayout();
+});
+
+afterEach(() => {
+  act(() => runtime?.dispose());
+  runtime = null;
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+function setup() {
+  const posted: RuntimeMessage[] = [];
+  const parent = {
+    postMessage: vi.fn((data: RuntimeMessage, origin: string) => {
+      expect(origin).toBe(EDITOR);
+      posted.push(data);
+    }),
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const registry = createRegistry();
+  registry.registerPack(uiKitPack);
+  act(() => {
+    runtime = startRuntime({
+      win: window,
+      parent,
+      editorOrigin: EDITOR,
+      container,
+      registry,
+      extraCss: UI_KIT_CSS,
+    });
+  });
+
+  /** Delivers `data` as a message event (default: from the editor). */
+  const deliver = (data: unknown, from: { origin?: string; source?: unknown } = {}) => {
+    const event = new MessageEvent('message', { data, origin: from.origin ?? EDITOR });
+    Object.defineProperty(event, 'source', { value: from.source ?? parent });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+  };
+  const send = (body: EditorMessageBody) => deliver(message(body));
+
+  /** Lets observers fire, then runs every pending animation frame. */
+  const flushFrames = async () => {
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const pending = frames;
+    frames = [];
+    act(() => {
+      for (const cb of pending) cb(0);
+    });
+  };
+
+  const ofType = <T extends RuntimeMessage['type']>(type: T) =>
+    posted.filter((m): m is Extract<RuntimeMessage, { type: T }> => m.type === type);
+
+  return { posted, parent, container, send, deliver, flushFrames, ofType };
+}
+
+const insert = (parent: string, index: number, node: CanvasNode): Op => ({
+  t: 'insert',
+  parent,
+  index,
+  nodes: [node],
+});
+
+describe('startRuntime', () => {
+  it('sends ready with the ui-kit palette first', () => {
+    const { posted } = setup();
+    expect(posted[0]?.type).toBe('ready');
+    if (posted[0]?.type !== 'ready') return;
+    expect(posted[0].palette.map((entry) => entry.name)).toContain('Button');
+    expect(posted[0]).toMatchObject({ channel: 'linkly-canvas', v: 1 });
+  });
+
+  it('renders a loaded document and reports every rect with full: true', async () => {
+    const { send, flushFrames, ofType, container } = setup();
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
+      rootId: 'root',
+      docVersion: 4,
+    });
+    expect(container.querySelector('[data-lc-id="b1"]')?.textContent).toBe('Hi');
+    await flushFrames();
+    const rects = ofType('rects');
+    expect(rects).toHaveLength(1);
+    expect(rects[0]).toMatchObject({ full: true, docVersion: 4, removed: [] });
+    expect(Object.keys(rects[0]!.rects).sort()).toEqual(['b1', 'root']);
+    expect(rects[0]!.rects['b1']).toEqual({ x: 0, y: 40, width: 120, height: 32 });
+    expect(rects[0]!.contentHeight).toBeGreaterThanOrEqual(72);
+  });
+
+  it('reports rects for a document whose root has no children', async () => {
+    const { send, flushFrames, ofType } = setup();
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    await flushFrames();
+    expect(ofType('rects')).toEqual([
+      expect.objectContaining({ full: true, rects: { root: expect.any(Object) } }),
+    ]);
+  });
+
+  it('draws nothing for a null root and still reports (empty)', async () => {
+    const { send, flushFrames, ofType, container } = setup();
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: null, docVersion: 0 });
+    await flushFrames();
+    expect(container.querySelector('[data-lc-id]')).toBeNull();
+    expect(ofType('rects')).toEqual([expect.objectContaining({ full: true, rects: {} })]);
+  });
+
+  it('applies ops and reports only the node that changed', async () => {
+    const { send, flushFrames, ofType, container } = setup();
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
+      rootId: 'root',
+      docVersion: 0,
+    });
+    await flushFrames();
+
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setStyle', id: 'b1', patch: { width: 200 } }],
+      docVersion: 1,
+    });
+    await flushFrames();
+    const rects = ofType('rects');
+    expect(rects).toHaveLength(2);
+    expect(rects[1]).toMatchObject({ full: false, docVersion: 1, removed: [] });
+    expect(rects[1]!.rects).toEqual({ b1: { x: 0, y: 40, width: 200, height: 32 } });
+
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setProps', id: 'b1', patch: { label: 'Bye' } }],
+      docVersion: 2,
+    });
+    expect(container.querySelector('[data-lc-id="b1"]')?.textContent).toBe('Bye');
+  });
+
+  it('reports a removed node in removed', async () => {
+    const { send, flushFrames, ofType } = setup();
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
+      rootId: 'root',
+      docVersion: 0,
+    });
+    await flushFrames();
+    send({ type: 'applyOps', ops: [{ t: 'remove', id: 'b1' }], docVersion: 1 });
+    await flushFrames();
+    expect(ofType('rects').at(-1)).toMatchObject({ full: false, removed: ['b1'] });
+  });
+
+  it('answers an op that does not apply with error (op, code) and needLoad', async () => {
+    const { send, ofType, container } = setup();
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'applyOps', ops: [{ t: 'remove', id: 'ghost' }], docVersion: 1 });
+    expect(ofType('error')).toEqual([
+      expect.objectContaining({ scope: 'op', code: 'NODE_NOT_FOUND' }),
+    ]);
+    expect(ofType('needLoad')).toHaveLength(1);
+    expect(container.querySelector('[data-lc-id="root"]')).not.toBeNull();
+  });
+
+  it('asks for a load once when a docVersion is skipped, and drops ops until it comes', () => {
+    const { send, ofType, container } = setup();
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'applyOps', ops: [insert('root', 0, button('b1', 'A'))], docVersion: 2 });
+    send({ type: 'applyOps', ops: [insert('root', 0, button('b2', 'B'))], docVersion: 3 });
+    expect(ofType('needLoad')).toHaveLength(1);
+    expect(container.querySelector('[data-lc-id="b1"]')).toBeNull();
+
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'A')]),
+      rootId: 'root',
+      docVersion: 3,
+    });
+    send({ type: 'applyOps', ops: [insert('root', 1, button('b2', 'B'))], docVersion: 4 });
+    expect(container.querySelector('[data-lc-id="b2"]')?.textContent).toBe('B');
+    expect(ofType('needLoad')).toHaveLength(1);
+  });
+
+  it('asks for a load when ops arrive before any document, or repeat a version', () => {
+    const { send, ofType } = setup();
+    send({ type: 'applyOps', ops: [{ t: 'remove', id: 'x' }], docVersion: 1 });
+    expect(ofType('needLoad')).toHaveLength(1);
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 5 });
+    send({ type: 'applyOps', ops: [insert('root', 0, button('b1', 'A'))], docVersion: 5 });
+    expect(ofType('needLoad')).toHaveLength(2);
+  });
+
+  it('ignores messages from another origin or another window, without a reply', () => {
+    const { deliver, posted, container } = setup();
+    const load = message({
+      type: 'load',
+      doc: docOf([frame('root')]),
+      rootId: 'root',
+      docVersion: 0,
+    });
+    const before = posted.length;
+    deliver(load, { origin: 'http://evil.test' });
+    deliver(load, { source: window });
+    deliver(load, { origin: 'null' });
+    expect(posted.length).toBe(before);
+    expect(container.querySelector('[data-lc-id]')).toBeNull();
+  });
+
+  it('warns once and reports error (message) for a message outside the schema, then keeps working', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { deliver, send, ofType, container } = setup();
+    deliver({ channel: 'linkly-canvas', v: 1, type: 'bogus' });
+    deliver({ channel: 'linkly-canvas', v: 2, type: 'setRoot', rootId: 'root' });
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[0]?.[0]).toMatch(/^\[canvas-runtime\] ignored a message/);
+    expect(ofType('error').map((e) => e.scope)).toEqual(['message', 'message']);
+
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    expect(container.querySelector('[data-lc-id="root"]')).not.toBeNull();
+  });
+
+  it('reports a render error with the node id', () => {
+    const { send, ofType } = setup();
+    // The root lists a child the document does not have.
+    send({ type: 'load', doc: docOf([frame('root', ['ghost'])]), rootId: 'root', docVersion: 0 });
+    expect(ofType('error')).toEqual([
+      expect.objectContaining({
+        scope: 'render',
+        nodeId: 'ghost',
+        message: 'node ghost does not exist',
+      }),
+    ]);
+  });
+
+  it('reports every rect again after setRoot', async () => {
+    const doc = docOf([frame('root', ['b1']), button('b1', 'A'), frame('other')]);
+    const { send, flushFrames, ofType } = setup();
+    send({ type: 'load', doc, rootId: 'root', docVersion: 0 });
+    await flushFrames();
+    send({ type: 'setRoot', rootId: 'other' });
+    await flushFrames();
+    expect(ofType('rects').at(-1)).toMatchObject({
+      full: true,
+      rects: { other: expect.any(Object) },
+    });
+    expect(Object.keys(ofType('rects').at(-1)!.rects)).toEqual(['other']);
+  });
+
+  it('answers hitTest with node ids, innermost first', () => {
+    const { send, ofType, container } = setup();
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'A')]),
+      rootId: 'root',
+      docVersion: 0,
+    });
+    const buttonEl = container.querySelector('[data-lc-id="b1"]')!;
+    const rootEl = container.querySelector('[data-lc-id="root"]')!;
+    document.elementsFromPoint = vi.fn(() => [buttonEl, rootEl, container, document.body]);
+    send({ type: 'hitTest', requestId: 7, x: 5, y: 45 });
+    expect(document.elementsFromPoint).toHaveBeenCalledWith(5, 45);
+    expect(ofType('hit')).toEqual([
+      expect.objectContaining({ requestId: 7, nodeIds: ['b1', 'root'] }),
+    ]);
+  });
+
+  it('stops listening after dispose', () => {
+    const { send, posted } = setup();
+    act(() => runtime?.dispose());
+    runtime = null;
+    const before = posted.length;
+    send({ type: 'hitTest', requestId: 1, x: 0, y: 0 });
+    expect(posted.length).toBe(before);
+  });
+});
+
+describe('hitTest', () => {
+  it('maps an inner element without data-lc-id to its node, each id once', () => {
+    document.body.innerHTML =
+      '<div data-lc-id="outer"><button data-lc-id="inner"><span id="label">x</span></button></div>';
+    const label = document.getElementById('label')!;
+    const inner = document.querySelector('[data-lc-id="inner"]')!;
+    const outer = document.querySelector('[data-lc-id="outer"]')!;
+    document.elementsFromPoint = () => [label, inner, outer, document.body];
+    expect(hitTest(document, 1, 1)).toEqual(['inner', 'outer']);
+  });
+
+  it('is empty over a point with no node', () => {
+    document.elementsFromPoint = () => [document.body];
+    expect(hitTest(document, 0, 0)).toEqual([]);
+  });
+
+  it('is empty when the document cannot hit-test', () => {
+    const fake = {} as Document;
+    expect(hitTest(fake, 0, 0)).toEqual([]);
+  });
+});

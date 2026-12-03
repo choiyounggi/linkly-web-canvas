@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,10 +23,11 @@ interface Boundaries {
   PACKAGES: string[];
   APP_ALLOWED: Record<string, string[]>;
   APPS: string[];
+  CANVAS_RUNTIME_PROTOCOL: { file: string; specifier: string };
 }
-const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS } = createRequire(import.meta.url)(
-  '../module-boundaries.cjs',
-) as Boundaries;
+const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS, CANVAS_RUNTIME_PROTOCOL } = createRequire(
+  import.meta.url,
+)('../module-boundaries.cjs') as Boundaries;
 
 interface CruiseOutcome {
   violations: IViolation[];
@@ -48,13 +57,28 @@ function topLevelDirs(dir: string): string[] {
 const dirOf = (name: string): string => (APPS.includes(name) ? `apps/${name}` : `packages/${name}`);
 const entryOf = (name: string): string => `${dirOf(name)}/src/index.ts`;
 const WORKSPACE = '@linkly/';
+/** `@linkly/x/sub` → `@linkly/x`; an npm name stays as it is. */
+const packageOf = (specifier: string): string =>
+  specifier.startsWith(WORKSPACE) ? specifier.split('/').slice(0, 2).join('/') : specifier;
+/** How `from` imports workspace member `to`: the editor reaches canvas-runtime through /protocol. */
+const specifierOf = (from: string, to: string): string =>
+  from === 'editor' && to === 'canvas-runtime'
+    ? CANVAS_RUNTIME_PROTOCOL.specifier
+    : `${WORKSPACE}${to}`;
+/** The file a workspace specifier resolves to. */
+const resolvedOf = (specifier: string): string =>
+  specifier === CANVAS_RUNTIME_PROTOCOL.specifier
+    ? CANVAS_RUNTIME_PROTOCOL.file
+    : entryOf(specifier.slice(WORKSPACE.length));
 
 /**
  * Writes a pnpm-shaped workspace with every package and app: each member has a
  * package.json, a src/index.ts that imports `imports[member]` by bare
  * specifier, a `workspace:*` dependency per `@linkly/x` import, and the
- * node_modules/@linkly/x symlink pnpm would create. Any other specifier gets a
- * stub package in the root node_modules whose entry file is `stubMain`.
+ * node_modules/@linkly/x symlink pnpm would create. canvas-runtime also
+ * exports `./protocol` (src/protocol.ts, importing nothing). Any other
+ * specifier gets a stub package in the root node_modules whose entry file is
+ * `stubMain`.
  */
 function writeWorkspace(
   baseDir: string,
@@ -68,17 +92,22 @@ function writeWorkspace(
   for (const name of [...PACKAGES, ...APPS]) {
     const specifiers = imports[name] ?? [];
     const dependencies = Object.fromEntries(
-      specifiers.map((s) => [s, s.startsWith(WORKSPACE) ? 'workspace:*' : '1.0.0']),
+      specifiers.map((s) => [packageOf(s), s.startsWith(WORKSPACE) ? 'workspace:*' : '1.0.0']),
     );
+    const isRuntime = name === 'canvas-runtime';
     write(
       `${dirOf(name)}/package.json`,
       JSON.stringify({
         name: `${WORKSPACE}${name}`,
         type: 'module',
-        exports: { '.': './src/index.ts' },
+        exports: {
+          '.': './src/index.ts',
+          ...(isRuntime && { './protocol': './src/protocol.ts' }),
+        },
         dependencies,
       }),
     );
+    if (isRuntime) write(CANVAS_RUNTIME_PROTOCOL.file, "export const CHANNEL = 'linkly-canvas';\n");
     write(
       entryOf(name),
       [
@@ -94,9 +123,14 @@ function writeWorkspace(
     );
     for (const s of specifiers) {
       if (s.startsWith(WORKSPACE)) {
-        const link = join(baseDir, dirOf(name), 'node_modules', s);
+        const pkg = packageOf(s);
+        const link = join(baseDir, dirOf(name), 'node_modules', pkg);
+        if (existsSync(link)) continue;
         mkdirSync(dirname(link), { recursive: true });
-        symlinkSync(relative(dirname(link), join(baseDir, dirOf(s.slice(WORKSPACE.length)))), link);
+        symlinkSync(
+          relative(dirname(link), join(baseDir, dirOf(pkg.slice(WORKSPACE.length)))),
+          link,
+        );
       } else {
         write(`node_modules/${s}/package.json`, JSON.stringify({ name: s, main: stubMain }));
         write(`node_modules/${s}/${stubMain}`, 'module.exports = {};\n');
@@ -118,6 +152,8 @@ const FAIL_CASES: Record<string, string> = {
   'ui-kit-component-imports-workspace': 'ui-kit-components-standalone',
   'ui-kit-registry-value-reexport': 'ui-kit-registry-type-only',
   'ui-kit-component-dynamic-import': 'ui-kit-components-standalone',
+  'editor-imports-canvas-runtime-root': 'editor-canvas-runtime-protocol-only',
+  'canvas-runtime-protocol-imports-renderer': 'canvas-runtime-protocol-only-zod-and-ir',
 };
 
 /**
@@ -162,8 +198,9 @@ describe('dependency boundaries', () => {
   it('pass fixture (every allowed edge, incl. intra-package) has 0 violations', async () => {
     const baseDir = join(FIXTURES, 'pass');
     const { violations, modulesCruised } = await cruiseAt(baseDir, ['packages', 'apps']);
-    // 11 workspace entries + packages/ir/src/node.ts: proves the cruise selected the tree.
-    expect(modulesCruised).toBe(12);
+    // 11 workspace entries + packages/ir/src/node.ts + packages/canvas-runtime/src/protocol.ts:
+    // proves the cruise selected the tree.
+    expect(modulesCruised).toBe(13);
     expect(violations).toEqual([]);
   });
 
@@ -211,9 +248,22 @@ describe('dependency boundaries', () => {
       'packages/ui-kit/src/components/Card.ts',
       'packages/ui-kit/src/components/Button.ts',
     ],
+    [
+      'editor-imports-canvas-runtime-root',
+      'editor-canvas-runtime-protocol-only',
+      'apps/editor/src/main.ts',
+      'packages/canvas-runtime/src/index.ts',
+    ],
+    [
+      // renderer is an allowed dependency of canvas-runtime, just not of protocol.ts.
+      'canvas-runtime-protocol-imports-renderer',
+      'canvas-runtime-protocol-only-zod-and-ir',
+      'packages/canvas-runtime/src/protocol.ts',
+      'packages/renderer/src/index.ts',
+    ],
   ])('fail fixture "%s" reports only %s, on %s → %s', async (fixture, rule, from, to) => {
     const baseDir = join(FIXTURES, 'fail', fixture);
-    const { violations } = await cruiseAt(baseDir, ['packages']);
+    const { violations } = await cruiseAt(baseDir, topLevelDirs(baseDir));
     expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([[rule, from, to]]);
   });
 
@@ -263,7 +313,7 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
   it('every allowed edge resolves to packages/<x>/src and has 0 violations', async () => {
     const allowed = { ...PACKAGE_ALLOWED, ...APP_ALLOWED };
     const imports = Object.fromEntries(
-      Object.entries(allowed).map(([from, to]) => [from, to.map((t) => `${WORKSPACE}${t}`)]),
+      Object.entries(allowed).map(([from, to]) => [from, to.map((t) => specifierOf(from, t))]),
     );
     const { violations, modules } = await cruiseAt(workspace(imports), ['packages', 'apps']);
     expect(violations).toEqual([]);
@@ -272,10 +322,26 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
       m.dependencies.map((d) => [m.source, d.module, d.resolved, d.couldNotResolve]),
     );
     const expected = Object.entries(allowed).flatMap(([from, to]) =>
-      to.map((t) => [entryOf(from), `${WORKSPACE}${t}`, entryOf(t), false]),
+      to.map((t) => [entryOf(from), specifierOf(from, t), resolvedOf(specifierOf(from, t)), false]),
     );
     expect(expected.length).toBeGreaterThan(0);
+    expect(expected).toContainEqual([
+      entryOf('editor'),
+      '@linkly/canvas-runtime/protocol',
+      'packages/canvas-runtime/src/protocol.ts',
+      false,
+    ]);
     expect(edges.sort()).toEqual(expected.sort());
+  });
+
+  it('the editor importing @linkly/canvas-runtime itself is reported by editor-canvas-runtime-protocol-only', async () => {
+    const { violations } = await cruiseAt(workspace({ editor: ['@linkly/canvas-runtime'] }), [
+      'packages',
+      'apps',
+    ]);
+    expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+      ['editor-canvas-runtime-protocol-only', entryOf('editor'), entryOf('canvas-runtime')],
+    ]);
   });
 
   it.each(ROW_CASES.map((c) => [c.from, c.forbidden.length, c] as const))(

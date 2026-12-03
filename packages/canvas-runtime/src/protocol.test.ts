@@ -1,0 +1,227 @@
+import { createEmptyDocument, createSequentialIdGenerator } from '@linkly/ir';
+import { createRegistry, type PropSpec } from '@linkly/registry';
+import { uiKitPack } from '@linkly/ui-kit';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import { buildPalette } from './palette';
+import {
+  CHANNEL,
+  describeIssue,
+  editorMessageSchema,
+  message,
+  paletteEntrySchema,
+  PROTOCOL_VERSION,
+  runtimeMessageSchema,
+  type PalettePropSpec,
+} from './protocol';
+
+const doc = createEmptyDocument({ idGenerator: createSequentialIdGenerator() });
+const rootId = Object.values(doc.pages)[0]!.root;
+const ENVELOPE = { channel: CHANNEL, v: PROTOCOL_VERSION };
+
+const PALETTE_ENTRY = {
+  pack: '@linkly/ui-kit',
+  name: 'Button',
+  label: '버튼',
+  category: '기본',
+  defaultSize: { width: 'hug', height: 'hug' },
+  canHaveChildren: false,
+  props: { label: { type: 'text', default: '버튼' } },
+};
+
+/** One valid message of every type, and the field each one cannot do without. */
+const EDITOR_CASES = [
+  [{ type: 'load', doc, rootId, docVersion: 0 }, 'doc'],
+  [{ type: 'applyOps', ops: [{ t: 'remove', id: 'n1' }], docVersion: 1 }, 'ops'],
+  [{ type: 'setRoot', rootId }, 'rootId'],
+  [{ type: 'hitTest', requestId: 1, x: 10, y: 20 }, 'x'],
+] as const;
+
+const RUNTIME_CASES = [
+  [{ type: 'ready', palette: [PALETTE_ENTRY] }, 'palette'],
+  [
+    {
+      type: 'rects',
+      docVersion: 3,
+      full: false,
+      rects: { n1: { x: 0, y: 10, width: 100, height: 32 } },
+      removed: ['n2'],
+      contentHeight: 600,
+    },
+    'contentHeight',
+  ],
+  [{ type: 'hit', requestId: 1, nodeIds: ['inner', 'outer'] }, 'nodeIds'],
+  [{ type: 'error', scope: 'op', code: 'NODE_NOT_FOUND', message: 'no n1' }, 'scope'],
+  [{ type: 'needLoad' }, 'type'],
+] as const;
+
+const without = (body: object, key: string) =>
+  Object.fromEntries(Object.entries(body).filter(([k]) => k !== key));
+
+describe('editor → runtime messages', () => {
+  it.each(EDITOR_CASES)('accepts a valid %o', (body) => {
+    expect(editorMessageSchema.safeParse({ ...ENVELOPE, ...body }).success).toBe(true);
+    // runtime messages are a different union
+    expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body }).success).toBe(false);
+  });
+
+  it.each(EDITOR_CASES)(
+    'rejects %o with the wrong channel, version or a missing field',
+    (body, key) => {
+      expect(
+        editorMessageSchema.safeParse({ ...ENVELOPE, ...body, channel: 'other' }).success,
+      ).toBe(false);
+      expect(editorMessageSchema.safeParse({ ...ENVELOPE, ...body, v: 2 }).success).toBe(false);
+      expect(editorMessageSchema.safeParse(body).success).toBe(false);
+      expect(editorMessageSchema.safeParse({ ...ENVELOPE, ...without(body, key) }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it('rejects a document that breaks the IR schema and an empty op list', () => {
+    const broken = { ...doc, schemaVersion: 2 };
+    expect(
+      editorMessageSchema.safeParse(
+        message({ type: 'load', doc: broken, rootId, docVersion: 0 } as never),
+      ).success,
+    ).toBe(false);
+    expect(
+      editorMessageSchema.safeParse(message({ type: 'applyOps', ops: [], docVersion: 1 })).success,
+    ).toBe(false);
+  });
+
+  it('accepts a null root (no page) and rejects non-finite coordinates', () => {
+    expect(editorMessageSchema.safeParse(message({ type: 'setRoot', rootId: null })).success).toBe(
+      true,
+    );
+    expect(
+      editorMessageSchema.safeParse(message({ type: 'hitTest', requestId: 0, x: Infinity, y: 0 }))
+        .success,
+    ).toBe(false);
+    expect(
+      editorMessageSchema.safeParse(message({ type: 'hitTest', requestId: 0, x: Number.NaN, y: 0 }))
+        .success,
+    ).toBe(false);
+  });
+
+  it('rejects null, a string and an unknown type', () => {
+    for (const data of [null, 'load', { ...ENVELOPE, type: 'bogus' }]) {
+      expect(editorMessageSchema.safeParse(data).success).toBe(false);
+    }
+  });
+});
+
+describe('runtime → editor messages', () => {
+  it.each(RUNTIME_CASES)('accepts a valid %o', (body) => {
+    expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body }).success).toBe(true);
+  });
+
+  it.each(RUNTIME_CASES)(
+    'rejects %o with the wrong channel, version or a missing field',
+    (body, key) => {
+      expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body, channel: 'x' }).success).toBe(
+        false,
+      );
+      expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body, v: 0 }).success).toBe(false);
+      expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...without(body, key) }).success).toBe(
+        false,
+      );
+    },
+  );
+
+  it('rejects a negative rect size, an unknown error scope and extra fields', () => {
+    const rects = { type: 'rects', docVersion: 0, full: true, removed: [], contentHeight: 0 };
+    expect(
+      runtimeMessageSchema.safeParse(
+        message({ ...rects, rects: { n1: { x: 0, y: 0, width: -1, height: 1 } } } as never),
+      ).success,
+    ).toBe(false);
+    expect(
+      runtimeMessageSchema.safeParse(message({ type: 'error', scope: 'x', message: '' } as never))
+        .success,
+    ).toBe(false);
+    expect(
+      runtimeMessageSchema.safeParse(message({ type: 'needLoad', extra: 1 } as never)).success,
+    ).toBe(false);
+  });
+
+  it('accepts an empty rect report (a page with no nodes drawn)', () => {
+    const report = message({
+      type: 'rects',
+      docVersion: 0,
+      full: true,
+      rects: {},
+      removed: [],
+      contentHeight: 0,
+    });
+    expect(runtimeMessageSchema.parse(report)).toEqual(report);
+  });
+});
+
+describe('palette entries', () => {
+  const registry = createRegistry();
+  registry.registerPack(uiKitPack);
+  const palette = buildPalette(registry);
+
+  const functionsIn = (value: unknown, path = '$'): string[] => {
+    if (typeof value === 'function') return [path];
+    if (typeof value !== 'object' || value === null) return [];
+    return Object.entries(value).flatMap(([key, inner]) => functionsIn(inner, `${path}.${key}`));
+  };
+
+  it('holds every ui-kit component, with no function anywhere, and survives JSON', () => {
+    expect(palette.map((entry) => entry.name).sort()).toEqual(
+      uiKitPack.components.map((c) => c.manifest.name).sort(),
+    );
+    expect(functionsIn(palette)).toEqual([]);
+    expect(JSON.parse(JSON.stringify(palette))).toEqual(palette);
+    for (const entry of palette) expect(paletteEntrySchema.parse(entry)).toEqual(entry);
+    expect(palette.find((entry) => entry.name === 'Button')).toMatchObject({
+      pack: '@linkly/ui-kit',
+      label: '버튼',
+      category: '기본',
+    });
+  });
+
+  it('leaves out component, style target and import path', () => {
+    for (const entry of palette) {
+      expect(Object.keys(entry)).not.toContain('component');
+      expect(Object.keys(entry)).not.toContain('importPath');
+      expect(Object.keys(entry)).not.toContain('style');
+    }
+  });
+
+  it('rejects an entry carrying a function or an unknown prop type', () => {
+    expect(paletteEntrySchema.safeParse({ ...PALETTE_ENTRY, component: () => null }).success).toBe(
+      false,
+    );
+    expect(
+      paletteEntrySchema.safeParse({ ...PALETTE_ENTRY, props: { x: { type: 'color' } } }).success,
+    ).toBe(false);
+  });
+
+  it('is an empty list when no pack is registered', () => {
+    expect(buildPalette(createRegistry())).toEqual([]);
+  });
+
+  it("keeps PalettePropSpec in step with the registry's PropSpec", () => {
+    expectTypeOf<PropSpec>().toEqualTypeOf<PalettePropSpec>();
+    expect(palette.length).toBeGreaterThan(0);
+  });
+});
+
+describe('describeIssue', () => {
+  it('names the path and the problem of the first issue', () => {
+    const result = editorMessageSchema.safeParse(
+      message({ type: 'hitTest', requestId: 0, x: 'a', y: 0 } as never),
+    );
+    expect(result.success).toBe(false);
+    if (!result.success) expect(describeIssue(result.error)).toMatch(/^x: /);
+  });
+
+  it('says (root) for a message that is not an object', () => {
+    const result = editorMessageSchema.safeParse(42);
+    expect(result.success).toBe(false);
+    if (!result.success) expect(describeIssue(result.error)).toMatch(/^\(root\): /);
+  });
+});

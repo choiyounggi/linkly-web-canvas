@@ -9,7 +9,7 @@ const PACKAGE_ALLOWED = {
   style: ['ir'],
   registry: ['ir'],
   renderer: ['ir', 'style', 'registry'],
-  'canvas-runtime': ['renderer', 'ir', 'style', 'registry'],
+  'canvas-runtime': ['renderer', 'ir', 'style', 'registry', 'ui-kit'],
   codegen: ['ir', 'style', 'registry'],
   importer: ['ir', 'registry'],
   'pack-builder': ['registry'],
@@ -17,11 +17,21 @@ const PACKAGE_ALLOWED = {
 };
 const PACKAGES = Object.keys(PACKAGE_ALLOWED);
 
-/** Workspace packages each app may import. */
+/**
+ * Workspace packages each app may import. The editor reaches canvas-runtime
+ * through `@linkly/canvas-runtime/protocol` only (rule
+ * editor-canvas-runtime-protocol-only): the runtime itself runs in the iframe.
+ */
 const APP_ALLOWED = {
-  editor: ['ir', 'style', 'registry', 'renderer', 'codegen'],
+  editor: ['ir', 'style', 'registry', 'renderer', 'codegen', 'canvas-runtime'],
   server: PACKAGES,
 };
 const APPS = Object.keys(APP_ALLOWED);
 
-module.exports = { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS };
+/** The one canvas-runtime file the editor may import, and its package subpath. */
+const CANVAS_RUNTIME_PROTOCOL = {
+  file: 'packages/canvas-runtime/src/protocol.ts',
+  specifier: '@linkly/canvas-runtime/protocol',
+};
+
+module.exports = { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS, CANVAS_RUNTIME_PROTOCOL };
