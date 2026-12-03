@@ -4,6 +4,8 @@ const port = 5173;
 // Not 3000: another app on this machine may hold that port, and the editor's dev proxy
 // would then talk to it. Both servers are always started fresh for the same reason.
 const apiPort = 3100;
+// The canvas runtime iframe (packages/canvas-runtime); the editor loads it from here.
+const runtimePort = 5174;
 
 export default defineConfig({
   testDir: './e2e',
@@ -27,7 +29,17 @@ export default defineConfig({
       command: `pnpm exec vite --port ${port} --strictPort`,
       url: `http://localhost:${port}`,
       // A dev server started elsewhere would proxy /api to port 3000, not to apiPort.
-      env: { LINKLY_API_TARGET: `http://localhost:${apiPort}` },
+      env: {
+        LINKLY_API_TARGET: `http://localhost:${apiPort}`,
+        VITE_CANVAS_RUNTIME_URL: `http://localhost:${runtimePort}/`,
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      // Started fresh like the others: a stale runtime build would answer the editor.
+      command: `pnpm --filter @linkly/canvas-runtime exec vite --port ${runtimePort} --strictPort`,
+      url: `http://localhost:${runtimePort}`,
       reuseExistingServer: false,
       timeout: 60_000,
     },
