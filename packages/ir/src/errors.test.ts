@@ -1,0 +1,39 @@
+import { describe, expect, it } from 'vitest';
+import { OP_ERROR_CODES, OpError } from './errors';
+
+describe('OpError', () => {
+  it('is an Error with a code, a name and the code in its message', () => {
+    const error = new OpError('CYCLE', 'a under b');
+    expect(error).toBeInstanceOf(Error);
+    expect(error).toBeInstanceOf(OpError);
+    expect(error.code).toBe('CYCLE');
+    expect(error.name).toBe('OpError');
+    expect(error.message).toBe('CYCLE: a under b');
+  });
+
+  it('can be thrown and caught by code', () => {
+    expect(() => {
+      throw new OpError('TOKEN_IN_USE', 'color.primary');
+    }).toThrow(expect.objectContaining({ code: 'TOKEN_IN_USE' }));
+  });
+
+  it('accepts an empty message', () => {
+    expect(new OpError('INVALID_OP', '').message).toBe('INVALID_OP: ');
+  });
+
+  it('lists exactly the nine codes from the plan', () => {
+    expect([...OP_ERROR_CODES].sort()).toEqual(
+      [
+        'NODE_NOT_FOUND',
+        'PARENT_NOT_FOUND',
+        'CYCLE',
+        'INDEX_OUT_OF_RANGE',
+        'DUPLICATE_ID',
+        'ROOT_REMOVAL',
+        'TOKEN_NOT_FOUND',
+        'TOKEN_IN_USE',
+        'INVALID_OP',
+      ].sort(),
+    );
+  });
+});

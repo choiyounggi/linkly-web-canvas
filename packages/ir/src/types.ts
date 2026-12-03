@@ -1,0 +1,165 @@
+// Canvas IR: the document model every editor action, codegen run and import
+// goes through. schema.ts holds the matching zod schemas and fails typecheck
+// when the two drift apart.
+
+export type NodeId = string;
+export type Breakpoint = 'desktop' | 'tablet' | 'mobile';
+export type ResponsiveBreakpoint = Exclude<Breakpoint, 'desktop'>;
+export type InteractionState = 'hover' | 'active' | 'focus' | 'disabled';
+
+export type TokenRef = { token: string };
+export type BindRef = { bind: string };
+/** A fixed value, a design-token reference, or a data binding. */
+export type Value<T> = T | TokenRef | BindRef;
+
+export type ComponentRef =
+  { source: 'local'; id: string } | { source: 'pack'; pack: string; name: string };
+
+/** A number is px. */
+export type Size = number | 'fill' | 'hug' | `${number}%`;
+export type Align = 'start' | 'center' | 'end' | 'stretch';
+export type Justify = 'start' | 'center' | 'end' | 'space-between';
+
+export type Layout =
+  | {
+      mode: 'stack';
+      direction: 'row' | 'column';
+      gap: Value<number>;
+      align: Align;
+      justify: Justify;
+      wrap: boolean;
+    }
+  | { mode: 'grid'; columns: string; rowGap: Value<number>; columnGap: Value<number> }
+  /** Children are placed by style.x / style.y. */
+  | { mode: 'free' }
+  /** A node without children (text, image, …). */
+  | { mode: 'none' };
+
+export interface Style {
+  width?: Size;
+  height?: Size;
+  minWidth?: Size;
+  maxWidth?: Size;
+  minHeight?: Size;
+  maxHeight?: Size;
+  /** Only meaningful when the parent's layout is free. */
+  x?: number;
+  y?: number;
+  paddingTop?: Value<number>;
+  paddingRight?: Value<number>;
+  paddingBottom?: Value<number>;
+  paddingLeft?: Value<number>;
+  background?: Value<string>;
+  color?: Value<string>;
+  borderColor?: Value<string>;
+  borderWidth?: Value<number>;
+  borderRadius?: Value<number>;
+  borderStyle?: 'none' | 'solid' | 'dashed';
+  /** 0..1 */
+  opacity?: number;
+  shadow?: Value<string>;
+  fontFamily?: Value<string>;
+  fontSize?: Value<number>;
+  lineHeight?: Value<number>;
+  letterSpacing?: Value<number>;
+  fontWeight?: Value<number>;
+  textAlign?: 'left' | 'center' | 'right';
+  overflow?: 'visible' | 'hidden' | 'auto';
+  zIndex?: number;
+}
+
+export type NodeKind = 'frame' | 'text' | 'image' | 'element' | 'instance' | 'code-island';
+
+export interface NodeMeta {
+  name?: string;
+  locked?: boolean;
+  hidden?: boolean;
+}
+
+export interface CanvasNode {
+  id: NodeId;
+  kind: NodeKind;
+  tag?: string;
+  /** Required when kind === 'instance'. */
+  component?: ComponentRef;
+  /** Used when kind === 'text'. */
+  text?: string;
+  props: Record<string, Value<unknown>>;
+  layout: Layout;
+  style: Style;
+  responsive?: Partial<Record<ResponsiveBreakpoint, Style>>;
+  states?: Partial<Record<InteractionState, Style>>;
+  /** Event name → JS identifier, e.g. { onClick: 'onCreate' }. */
+  events?: Record<string, string>;
+  children: NodeId[];
+  meta?: NodeMeta;
+  source?: { file: string; start: number; end: number };
+}
+
+export type TokenValue =
+  | { type: 'color'; value: string }
+  | { type: 'number'; value: number; unit: 'px' | 'none' }
+  | { type: 'string'; value: string };
+
+export interface Page {
+  id: string;
+  name: string;
+  route: string;
+  root: NodeId;
+}
+
+export interface ComponentDef {
+  id: string;
+  name: string;
+  root: NodeId;
+}
+
+export interface CanvasDocument {
+  schemaVersion: 1;
+  pages: Record<string, Page>;
+  nodes: Record<NodeId, CanvasNode>;
+  /** Extended in M3. May be empty in M1. */
+  components: Record<string, ComponentDef>;
+  /** Keys such as 'color.primary', 'space.4'. */
+  tokens: Record<string, TokenValue>;
+}
+
+/** A partial update where `null` deletes the key. */
+export type Patch<T> = { [K in keyof T]?: T[K] | null };
+
+export type InsertOp = { t: 'insert'; parent: NodeId; index: number; nodes: CanvasNode[] };
+export type RemoveOp = { t: 'remove'; id: NodeId };
+export type MoveOp = { t: 'move'; id: NodeId; parent: NodeId; index: number };
+export type SetStyleOp = {
+  t: 'setStyle';
+  id: NodeId;
+  bp?: ResponsiveBreakpoint;
+  state?: InteractionState;
+  patch: Patch<Style>;
+};
+export type SetLayoutOp = { t: 'setLayout'; id: NodeId; layout: Layout };
+/** `null` removes the text. */
+export type SetTextOp = { t: 'setText'; id: NodeId; text: string | null };
+export type SetPropsOp = { t: 'setProps'; id: NodeId; patch: Record<string, unknown> };
+export type SetEventOp = { t: 'setEvent'; id: NodeId; event: string; handler: string | null };
+export type SetMetaOp = { t: 'setMeta'; id: NodeId; patch: Patch<NodeMeta> };
+export type SetTokenOp = { t: 'setToken'; name: string; value: TokenValue | null };
+/** nodes[0] is the page root; the rest are all of its descendants. */
+export type AddPageOp = { t: 'addPage'; page: Page; nodes: CanvasNode[] };
+export type RemovePageOp = { t: 'removePage'; id: string };
+
+export type Op =
+  | InsertOp
+  | RemoveOp
+  | MoveOp
+  | SetStyleOp
+  | SetLayoutOp
+  | SetTextOp
+  | SetPropsOp
+  | SetEventOp
+  | SetMetaOp
+  | SetTokenOp
+  | AddPageOp
+  | RemovePageOp;
+
+export type OpType = Op['t'];
