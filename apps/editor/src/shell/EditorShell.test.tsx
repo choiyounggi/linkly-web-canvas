@@ -93,6 +93,7 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     },
     start: vi.fn(async () => {}),
     reload: vi.fn(async () => {}),
+    retry: vi.fn(),
     hasUnsavedChanges: () => false,
     dispose: () => {},
   };
@@ -147,13 +148,32 @@ describe('EditorShell with persistence', () => {
     expect(persistence.reload).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a failed load with a retry button that starts loading again', async () => {
+  it('offers 다시 시도 only after a save error, and it calls retry', async () => {
     const user = userEvent.setup();
-    const { persistence } = fakePersistence({ phase: 'failed', status: 'error' });
+    const { persistence, set } = fakePersistence({ status: 'offline' });
+    renderWith(persistence);
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+
+    set({ status: 'error' });
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(persistence.retry).toHaveBeenCalledTimes(1);
+    expect(persistence.reload).not.toHaveBeenCalled();
+  });
+
+  it('hides the canvas after a failed load and 다시 불러오기 starts loading again', async () => {
+    const user = userEvent.setup();
+    const { persistence, set } = fakePersistence({ phase: 'failed', status: 'error' });
     renderWith(persistence);
     expect(screen.getByRole('alert').textContent).toContain('문서를 불러오지 못했습니다.');
-    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    // Nothing to edit: the canvas is gone and the save error button belongs to a loaded project.
+    expect(screen.queryByTestId('canvas-empty')).toBeNull();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
     expect(persistence.start).toHaveBeenCalledTimes(1);
+
+    set({ phase: 'ready', status: 'saved' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('canvas-empty')).toBeTruthy();
   });
 
   it('shows the notice line when there is one, and none when it is null', () => {

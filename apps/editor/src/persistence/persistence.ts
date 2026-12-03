@@ -8,6 +8,13 @@ import type { EditorStore, OpEvent } from '../store';
 export const DEBOUNCE_MS = 1000;
 /** The server's limit per request; longer queues go out as several batches. */
 export const MAX_BATCH_OPS = 500;
+/**
+ * Most bytes of JSON one request may carry. The server refuses bodies over 2 MiB,
+ * so a batch is cut before it reaches this; a single larger op still goes alone.
+ */
+export const MAX_BATCH_BYTES = 1.5 * 1024 * 1024;
+/** A request with no answer by then counts as a network failure. */
+export const REQUEST_TIMEOUT_MS = 15_000;
 /** Wait before retry n (1-based); the last value repeats. */
 export const RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 4000, 8000, 16000, 30000];
 export const NEW_PROJECT_NAME = '제목 없음';
@@ -16,9 +23,9 @@ export const RELOAD_FAILED_NOTICE = '다시 불러오지 못했습니다. 잠시
 
 /**
  * saved: nothing waiting. saving: ops queued or on the way. offline: a send
- * failed (network or 5xx) and is being retried. error: the server refused a
- * batch; nothing more is sent. conflict: the project changed elsewhere;
- * nothing more is sent until reload().
+ * failed (network, timeout, 408, 429 or 5xx) and is being retried. error: the
+ * server refused a batch; nothing more is sent until retry(). conflict: the
+ * project changed elsewhere; nothing more is sent until reload().
  */
 export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error' | 'conflict';
 export type LoadPhase = 'loading' | 'ready' | 'failed';
@@ -69,6 +76,8 @@ export interface Persistence {
   start: () => Promise<void>;
   /** Only in a conflict: replaces the document with the server's and drops unsent ops. */
   reload: () => Promise<void>;
+  /** Only after a save error: sends the kept ops again, as new batches. */
+  retry: () => void;
   /** True while some edit has not been confirmed by the server. */
   hasUnsavedChanges: () => boolean;
   dispose: () => void;
@@ -123,6 +132,15 @@ class HttpError extends Error {
     super(`The server answered ${status}.`);
   }
 }
+
+/** Answers worth sending the same batch again for: the server may take it later. */
+const isRetryable = (status: number): boolean => status === 408 || status === 429 || status >= 500;
+
+const utf8 = new TextEncoder();
+/** Bytes `value` adds to a request body as JSON. */
+const jsonBytes = (value: unknown): number => utf8.encode(JSON.stringify(value)).length;
+/** Room for everything in an ops request besides the two arrays: ids, keys, version. */
+const ENVELOPE_BYTES = 1024;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -193,18 +211,20 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     retryTimer = clearTimer(retryTimer);
   };
 
-  const requestJson = async (
+  const fetchJson = async (
     path: string,
+    signal: AbortSignal,
     init?: { method: string; body: unknown },
   ): Promise<{ status: number; ok: boolean; body: unknown }> => {
     const response = await options.fetch(
       `${baseUrl}${path}`,
       init === undefined
-        ? undefined
+        ? { signal }
         : {
             method: init.method,
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify(init.body),
+            signal,
           },
     );
     let body: unknown = null;
@@ -215,6 +235,29 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     }
     return { status: response.status, ok: response.ok, body };
   };
+
+  /** fetchJson that gives up (and aborts) after REQUEST_TIMEOUT_MS. */
+  const requestJson = (
+    path: string,
+    init?: { method: string; body: unknown },
+  ): Promise<{ status: number; ok: boolean; body: unknown }> =>
+    new Promise((resolve, reject) => {
+      const controller = new AbortController();
+      const timer = timers.setTimeout(() => {
+        controller.abort();
+        reject(new Error(`No answer from ${path} in ${REQUEST_TIMEOUT_MS} ms.`));
+      }, REQUEST_TIMEOUT_MS);
+      fetchJson(path, controller.signal, init).then(
+        (result) => {
+          timers.clearTimeout(timer);
+          resolve(result);
+        },
+        (error: unknown) => {
+          timers.clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
 
   const fetchProject = async (id: string): Promise<LoadedProject | 'not-found'> => {
     const { status, ok, body } = await requestJson(`/projects/${id}`);
@@ -320,7 +363,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       pump();
       return;
     }
-    if (status >= 500) {
+    if (isRetryable(status)) {
       scheduleRetry();
       return;
     }
@@ -329,20 +372,34 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     setState({ status: conflict ? 'conflict' : 'error' });
   };
 
+  /** How many queued ops fit in one batch: at least one, then up to the op and byte limits. */
+  const batchSize = (): number => {
+    let bytes = ENVELOPE_BYTES;
+    let count = 0;
+    while (count < pendingOps.length && count < MAX_BATCH_OPS) {
+      // Each array element also costs a comma.
+      bytes += jsonBytes(pendingOps[count]) + jsonBytes(pendingInverses[count]) + 2;
+      if (count > 0 && bytes > MAX_BATCH_BYTES) break;
+      count += 1;
+    }
+    return count;
+  };
+
   /** Sends the next batch if nothing blocks it. */
   function pump(): void {
     if (disposed || state.phase !== 'ready' || sending || retryTimer !== null) return;
     if (state.status === 'error' || state.status === 'conflict') return;
     if (inflight === null) {
       if (!due || pendingOps.length === 0) return;
+      const size = batchSize();
       inflight = {
         batchId: newBatchId(),
         baseVersion: version,
-        ops: pendingOps.slice(0, MAX_BATCH_OPS),
-        inverses: pendingInverses.slice(0, MAX_BATCH_OPS),
+        ops: pendingOps.slice(0, size),
+        inverses: pendingInverses.slice(0, size),
       };
-      pendingOps = pendingOps.slice(MAX_BATCH_OPS);
-      pendingInverses = pendingInverses.slice(MAX_BATCH_OPS);
+      pendingOps = pendingOps.slice(size);
+      pendingInverses = pendingInverses.slice(size);
     }
     void send(inflight);
   }
@@ -399,6 +456,20 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
         console.error('Could not reload the project:', error);
         setState({ notice: RELOAD_FAILED_NOTICE });
       }
+    },
+    retry: () => {
+      if (disposed || state.phase !== 'ready' || state.status !== 'error') return;
+      // The refused batch goes back to the front of the queue, to be cut again
+      // under today's limits and sent with a new batchId.
+      if (inflight !== null) {
+        pendingOps = [...inflight.ops, ...pendingOps];
+        pendingInverses = [...inflight.inverses, ...pendingInverses];
+        inflight = null;
+      }
+      retryAttempt = 0;
+      due = true;
+      setState({ status: pendingOps.length === 0 ? 'saved' : 'saving' });
+      pump();
     },
     hasUnsavedChanges: () => pendingOps.length > 0 || inflight !== null,
     dispose: () => {

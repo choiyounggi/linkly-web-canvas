@@ -57,6 +57,7 @@ describe('App with an injected store and persistence', () => {
       subscribe: () => () => {},
       start: async () => {},
       reload: async () => {},
+      retry: () => {},
       hasUnsavedChanges: () => true,
       dispose: () => {},
     };

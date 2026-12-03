@@ -18,7 +18,7 @@ export function CanvasLoadState({ phase, onRetry }: CanvasLoadStateProps) {
         <div className={styles.box} data-testid="canvas-load-failed" role="alert">
           <p>문서를 불러오지 못했습니다.</p>
           <button type="button" className={styles.retry} onClick={onRetry}>
-            다시 시도
+            다시 불러오기
           </button>
         </div>
       )}

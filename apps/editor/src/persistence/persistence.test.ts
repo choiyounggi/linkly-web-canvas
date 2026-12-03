@@ -4,12 +4,14 @@ import { createEditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
 import {
   createPersistence,
+  MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
   NEW_PROJECT_NAME,
   NOT_FOUND_NOTICE,
   pairOps,
   readProjectId,
   RELOAD_FAILED_NOTICE,
+  REQUEST_TIMEOUT_MS,
   withProjectId,
   type FetchLike,
 } from './persistence';
@@ -21,6 +23,9 @@ const START_VERSION = 7;
 interface SentRequest {
   url: string;
   method: string;
+  /** UTF-8 size of the JSON body. */
+  bytes: number;
+  signal: AbortSignal | null | undefined;
   body: {
     baseVersion: number;
     clientId: string;
@@ -42,7 +47,7 @@ function fakeServer() {
   const requests: SentRequest[] = [];
   const known = new Set([PROJECT]);
   const opsReplies: OpsReply[] = [];
-  const getReplies: (Reply | 'network')[] = [];
+  const getReplies: (Reply | 'network' | 'hang')[] = [];
   const state = { version: START_VERSION, document: smallDocument() as unknown };
 
   const answer = async (request: SentRequest): Promise<Reply> => {
@@ -60,6 +65,7 @@ function fakeServer() {
     }
     const next = getReplies.shift();
     if (next === 'network') throw new TypeError('Failed to fetch');
+    if (next === 'hang') return new Promise<Reply>(() => {});
     if (next !== undefined) return next;
     const id = request.url.split('/').at(-1) ?? '';
     if (!known.has(id)) return { status: 404, body: { error: 'PROJECT_NOT_FOUND' } };
@@ -73,6 +79,8 @@ function fakeServer() {
     const request: SentRequest = {
       url,
       method: init?.method ?? 'GET',
+      bytes: new TextEncoder().encode(String(init?.body ?? '')).length,
+      signal: init?.signal,
       body: init?.body === undefined ? ({} as SentRequest['body']) : JSON.parse(String(init.body)),
     };
     requests.push(request);
@@ -238,6 +246,45 @@ describe('sending ops', () => {
     expect(sent[0]?.batchId).not.toBe(sent[1]?.batchId);
   });
 
+  it('cuts at exactly 500 ops: op 501 goes alone in the second request', async () => {
+    const { state, server } = await setup();
+    expect(MAX_BATCH_OPS).toBe(500);
+    state().dispatch(Array.from({ length: 501 }, (_, i) => setText('label', `n${i}`)));
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests().map((r) => r.body);
+    expect(sent.map((b) => b.ops.length)).toEqual([500, 1]);
+    expect(sent.map((b) => b.inverses.length)).toEqual([500, 1]);
+    expect(sent[1]?.ops).toEqual([setText('label', 'n500')]);
+  });
+
+  it('cuts a batch before its body passes 1.5 MiB, counting UTF-8 bytes', async () => {
+    const { state, server } = await setup();
+    expect(MAX_BATCH_BYTES).toBe(1.5 * 1024 * 1024);
+    // 100 000 Hangul syllables: 100 kB as characters, 300 kB as UTF-8. With its inverse (the
+    // text before) an op costs 600 kB, the first only 300 kB ('Hello' before it): 300 + 600 +
+    // 600 kB fit under 1 572 864 bytes, a fourth op would not. Counting characters instead
+    // of bytes would put all five in one 2.7 MB request.
+    const ops = ['가', '나', '다', '라', '마'].map((c) => setText('label', c.repeat(100_000)));
+    for (const op of ops) state().dispatch(op);
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests();
+    expect(sent.map((r) => r.body.ops.length)).toEqual([3, 2]);
+    for (const request of sent) expect(request.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+    expect(sent.flatMap((r) => r.body.ops)).toEqual(ops);
+    expect(server.state.version).toBe(START_VERSION + ops.length);
+  });
+
+  it('sends an op larger than the byte limit alone, then the rest', async () => {
+    const { state, server, persistence } = await setup();
+    const huge = setText('label', 'x'.repeat(MAX_BATCH_BYTES + 1));
+    const small = setText('label', 'small');
+    state().dispatch(huge);
+    state().dispatch(small);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(server.opsRequests().map((r) => r.body.ops)).toEqual([[huge], [small]]);
+    expect(persistence.getState().status).toBe('saved');
+  });
+
   it('sends an op made during a request in the next batch, based on that response', async () => {
     const { state, server, persistence } = await setup();
     let release: (reply: Reply) => void = () => {};
@@ -299,6 +346,91 @@ describe('failures', () => {
       ops: [setText('label', 'y')],
     });
     expect(persistence.getState().status).toBe('saved');
+  });
+
+  it.each([408, 429])('retries a %i with the same batch after 1 s', async (status) => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push({ status, body: { error: 'TRY_LATER' } });
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(persistence.getState().status).toBe('offline');
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.body.batchId).toBe(sent[0]?.body.batchId);
+    expect(persistence.getState().status).toBe('saved');
+  });
+
+  it('gives up on a request with no answer after 15 s and retries the same batch', async () => {
+    const { state, server, persistence } = await setup();
+    expect(REQUEST_TIMEOUT_MS).toBe(15_000);
+    server.opsReplies.push(() => new Promise<Reply>(() => {}));
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    const first = server.opsRequests()[0];
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(persistence.getState().status).toBe('saving');
+    expect(first?.signal?.aborted).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(persistence.getState().status).toBe('offline');
+    expect(first?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.body.batchId).toBe(first?.body.batchId);
+    expect(persistence.getState().status).toBe('saved');
+  });
+
+  it('retry() after a 422 sends the kept ops again, joined with later ones', async () => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push({ status: 422, body: { error: 'INVALID_OP', code: 'NODE_NOT_FOUND' } });
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(persistence.getState().status).toBe('error');
+    state().dispatch(setText('label', 'y'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(server.opsRequests()).toHaveLength(1);
+
+    persistence.retry();
+    expect(persistence.getState().status).toBe('saving');
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = server.opsRequests();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.body).toMatchObject({
+      baseVersion: START_VERSION,
+      ops: [setText('label', 'x'), setText('label', 'y')],
+      inverses: [setText('label', 'Hello'), setText('label', 'x')],
+    });
+    expect(sent[1]?.body.batchId).not.toBe(sent[0]?.body.batchId);
+    expect(persistence.getState().status).toBe('saved');
+    expect(persistence.hasUnsavedChanges()).toBe(false);
+  });
+
+  it('retry() cuts a refused oversized batch again under the byte limit', async () => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push({ status: 413, body: { error: 'PAYLOAD_TOO_LARGE' } });
+    // Refused while the queue held one small op; by the retry a big one waits behind it.
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    state().dispatch(setText('label', 'y'.repeat(MAX_BATCH_BYTES)));
+    persistence.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = server.opsRequests().slice(1);
+    expect(sent.map((r) => r.body.ops.length)).toEqual([1, 1]);
+    expect(persistence.getState().status).toBe('saved');
+  });
+
+  it('ignores retry() unless the save failed', async () => {
+    const { state, server, persistence } = await setup();
+    persistence.retry();
+    server.opsReplies.push({ status: 409, body: { error: 'VERSION_CONFLICT', currentVersion: 9 } });
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    persistence.retry();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(server.opsRequests()).toHaveLength(1);
+    expect(persistence.getState().status).toBe('conflict');
   });
 
   it('retries a 5xx and stretches the wait to 30 s at most', async () => {
@@ -455,6 +587,23 @@ describe('start', () => {
     expect(persistence.getState()).toMatchObject({ phase: 'failed', status: 'error' });
     await persistence.start();
     expect(persistence.getState()).toMatchObject({ phase: 'ready', status: 'saved' });
+  });
+
+  it('fails the load when the server does not answer in 15 s', async () => {
+    const store = createEditorStore();
+    const server = fakeServer();
+    server.getReplies.push('hang');
+    const persistence = createPersistence({
+      store,
+      fetch: server.fetch,
+      baseUrl: '/api',
+      url: { get: () => `http://localhost/?project=${PROJECT}`, replace: () => {} },
+    });
+    void persistence.start();
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS - 1);
+    expect(persistence.getState().phase).toBe('loading');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(persistence.getState()).toMatchObject({ phase: 'failed', status: 'error' });
   });
 
   it('fails the load when the server sends an invalid document', async () => {

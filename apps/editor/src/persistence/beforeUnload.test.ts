@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { warnBeforeUnload } from './beforeUnload';
 
 const fire = (target: EventTarget) => {
@@ -12,6 +12,15 @@ describe('warnBeforeUnload', () => {
     const target = new EventTarget() as Window;
     warnBeforeUnload(target, { hasUnsavedChanges: () => true });
     expect(fire(target).defaultPrevented).toBe(true);
+  });
+
+  it('calls preventDefault itself, not only returnValue', () => {
+    const target = new EventTarget() as Window;
+    warnBeforeUnload(target, { hasUnsavedChanges: () => true });
+    const event = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
+    const preventDefault = vi.spyOn(event, 'preventDefault');
+    target.dispatchEvent(event);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
   });
 
   it('lets the page go when everything is saved', () => {

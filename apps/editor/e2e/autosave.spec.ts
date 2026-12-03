@@ -131,3 +131,39 @@ test('keeps every top bar control on screen in a conflict at 768px', async ({ pa
   expect(outside).toEqual([]);
   await expect(page.getByRole('button', { name: '다시 불러오기' })).toBeVisible();
 });
+
+test('sends the kept edits again with 다시 시도 after the server refused them', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const status = page.getByTestId('save-status');
+  await expect(status).toHaveText('저장됨');
+  await page.route('**/api/projects/*/ops', (route) =>
+    route.fulfill({ status: 422, json: { error: 'INVALID_OP', code: 'NODE_NOT_FOUND' } }),
+  );
+  expect(await insertText(page, 'n_e2eretry01', 'kept')).toBe(true);
+  await expect(status).toHaveText('저장 실패', { timeout: 5000 });
+
+  await page.unroute('**/api/projects/*/ops');
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect(status).toHaveText('저장됨');
+  await expect(page.getByRole('button', { name: '다시 시도' })).toHaveCount(0);
+  await page.reload();
+  await expect(status).toHaveText('저장됨');
+  expect(await textOf(page, 'n_e2eretry01')).toBe('kept');
+});
+
+test('hides the canvas after a failed load and recovers with 다시 불러오기', async ({ page }) => {
+  // The first project creation fails; the next one goes through.
+  await page.route('**/api/projects', (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto('/');
+  await expect(page.getByTestId('canvas-load-failed')).toContainText('문서를 불러오지 못했습니다.');
+  await expect(page.getByTestId('canvas-empty')).toHaveCount(0);
+
+  await page.unroute('**/api/projects');
+  await page.getByRole('button', { name: '다시 불러오기' }).click();
+  await expect(page.getByTestId('save-status')).toHaveText('저장됨');
+  await expect(page.getByTestId('canvas-load-failed')).toHaveCount(0);
+  await expect(page.getByTestId('canvas-empty')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`\\?project=${UUID}$`));
+});

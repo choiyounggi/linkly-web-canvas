@@ -33,7 +33,11 @@ export function EditorShell({
         status={
           save !== null &&
           persistence !== undefined && (
-            <SaveStatus state={save} onReload={() => void persistence.reload()} />
+            <SaveStatus
+              state={save}
+              onReload={() => void persistence.reload()}
+              onRetry={() => persistence.retry()}
+            />
           )
         }
         message={save !== null && <SaveMessages state={save} />}

@@ -1,11 +1,13 @@
 export {
   createPersistence,
   DEBOUNCE_MS,
+  MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
   NEW_PROJECT_NAME,
   NOT_FOUND_NOTICE,
   pairOps,
   readProjectId,
+  REQUEST_TIMEOUT_MS,
   RETRY_DELAYS_MS,
   withProjectId,
   type CreatePersistenceOptions,
