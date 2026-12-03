@@ -1,4 +1,4 @@
-import type { Op } from '@linkly/ir';
+import { applyOps, type Op } from '@linkly/ir';
 import { describe, expect, it } from 'vitest';
 import { createEditorStore, selectCanRedo, selectCanUndo, type OpEvent } from './editorStore';
 import { smallDocument, wideDocument } from './testDocument';
@@ -69,6 +69,47 @@ describe('transactions', () => {
     expect(cancel?.source).toBe('cancel');
     expect(cancel?.ops).toHaveLength(5);
     expect(cancel?.docVersion).toBe(state().docVersion);
+  });
+
+  it('commit reports the whole transaction once as a commit event, inverses in undo order', () => {
+    const { state, events } = setup();
+    const start = state().doc;
+    state().beginTransaction('drag');
+    for (let i = 0; i < 5; i++) state().dispatch(dragStep(i));
+    const end = state().doc;
+    const versionBefore = state().docVersion;
+    expect(state().commitTransaction()).toEqual({ ok: true });
+
+    const commits = events.filter((e) => e.source === 'commit');
+    expect(commits).toHaveLength(1);
+    const [commit] = commits;
+    expect(events.at(-1)).toBe(commit);
+    expect(commit?.ops).toEqual([0, 1, 2, 3, 4].map(dragStep));
+    expect(commit?.inverses).toEqual(state().undoStack[0]?.inverses);
+    expect(commit?.docVersion).toBe(versionBefore);
+    expect(state().docVersion).toBe(versionBefore);
+    // Applied in the given order, the inverses take the doc back to where the drag started.
+    expect(applyOps(end, commit?.inverses ?? []).doc).toEqual(start);
+  });
+
+  it('commit with nothing recorded reports no event', () => {
+    const { state, events } = setup();
+    state().beginTransaction('drag');
+    state().dispatch({ t: 'move', id: 'label', parent: 'root', index: 2 });
+    expect(state().commitTransaction()).toEqual({ ok: true });
+    expect(events).toEqual([]);
+  });
+
+  it('a commit event listener cannot corrupt the history by mutating the event', () => {
+    const { state, events } = setup();
+    state().beginTransaction('drag');
+    state().dispatch(dragStep(0));
+    state().commitTransaction();
+    const commit = events.at(-1);
+    commit?.ops.pop();
+    commit?.inverses.pop();
+    expect(state().undoStack[0]?.ops).toHaveLength(1);
+    expect(state().undoStack[0]?.inverses).toHaveLength(1);
   });
 
   it('commit clears the redo stack', () => {

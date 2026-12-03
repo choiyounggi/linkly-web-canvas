@@ -32,7 +32,11 @@ export type StoreErrorCode =
 
 export type StoreResult = { ok: true } | { ok: false; error: OpError | StoreErrorCode };
 
-export type OpSource = 'dispatch' | 'undo' | 'redo' | 'cancel';
+/**
+ * 'commit' repeats a transaction's ops as one event when it is committed (the
+ * doc does not change then: each op already went out as a 'dispatch' event).
+ */
+export type OpSource = 'dispatch' | 'undo' | 'redo' | 'cancel' | 'commit';
 
 export interface OpEvent {
   /** The ops that were applied, in order. */
@@ -40,7 +44,7 @@ export interface OpEvent {
   /** Already reversed: applying them in order undoes `ops`. */
   inverses: Op[];
   source: OpSource;
-  /** docVersion after the ops were applied. */
+  /** docVersion after the ops were applied (for 'commit', the current one). */
   docVersion: number;
 }
 
@@ -193,6 +197,12 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
           return ok;
         }
         set({ transaction: null, undoStack: pushBounded(undoStack, transaction), redoStack: [] });
+        notify({
+          ops: [...transaction.ops],
+          inverses: [...transaction.inverses],
+          source: 'commit',
+          docVersion: get().docVersion,
+        });
         return ok;
       },
 
