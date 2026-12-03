@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createRegistry } from '@linkly/registry';
-import { act, cleanup, fireEvent } from '@testing-library/react';
+import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { StrictMode } from 'react';
+import { CanvasRenderer, createDocumentSource } from './index';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderProbe } from './node-view';
 import { documentOf, node, pack, renderCanvas, testPack } from './test-helpers';
@@ -52,6 +54,44 @@ describe('node kinds', () => {
     expect(el('ok')?.getAttribute('alt')).toBe('그림');
     expect(el('bad')?.hasAttribute('src')).toBe(false);
     expect(el('bad')?.getAttribute('alt')).toBe('');
+  });
+
+  it('resolves an image token src and bound alt, and follows token changes', () => {
+    const doc = documentOf(
+      [
+        node('root', { children: ['img'] }),
+        node('img', { kind: 'image', props: { src: { token: 'hero' }, alt: { bind: 'title' } } }),
+      ],
+      { tokens: { hero: { type: 'string', value: 'https://example.test/hero.png' } } },
+    );
+    const resolveBinding = vi.fn((name: string) => (name === 'title' ? '대표 그림' : undefined));
+    const { apply, el } = renderCanvas(doc, { resolveBinding });
+    expect(el('img')?.getAttribute('src')).toBe('https://example.test/hero.png');
+    expect(el('img')?.getAttribute('alt')).toBe('대표 그림');
+    expect(resolveBinding).toHaveBeenCalledWith('title');
+
+    apply([
+      {
+        t: 'setToken',
+        name: 'hero',
+        value: { type: 'string', value: 'https://example.test/b.png' },
+      },
+    ]);
+    expect(el('img')?.getAttribute('src')).toBe('https://example.test/b.png');
+  });
+
+  it('gives an image an empty src and alt when a token is missing or not a string', () => {
+    const doc = documentOf(
+      [
+        node('root', { children: ['img'] }),
+        node('img', { kind: 'image', props: { src: { token: 'size' }, alt: { token: 'gone' } } }),
+      ],
+      { tokens: { size: { type: 'number', value: 4, unit: 'px' } } },
+    );
+    const { el } = renderCanvas(doc, { resolveBinding: () => 42 });
+    expect(el('img')?.tagName).toBe('IMG');
+    expect(el('img')?.hasAttribute('src')).toBe(false);
+    expect(el('img')?.getAttribute('alt')).toBe('');
   });
 
   it('draws an element with its allowed tag and children', () => {
@@ -143,6 +183,26 @@ describe('tags', () => {
       expect(view.container.querySelector('script, iframe, object, embed')).toBeNull();
     },
   );
+
+  // An allowed name in other letter case or with spaces is not the allowed tag.
+  it.each([
+    ['Div', 'DIV'],
+    ['Section', 'DIV'],
+    ['H1', 'DIV'],
+    ['ScRiPt', 'DIV'],
+    [' p', 'DIV'],
+    ['p ', 'DIV'],
+  ])('matches tag %j exactly and draws %s', (tag, expected) => {
+    const doc = documentOf([
+      node('root', { children: ['x', 'y'] }),
+      node('x', { kind: 'element', tag, layout: { mode: 'none' } }),
+      node('y', { kind: 'text', tag, text: 't' }),
+    ]);
+    const { el, view } = renderCanvas(doc);
+    expect(el('x')?.tagName).toBe(expected);
+    expect(el('y')?.tagName).toBe(expected);
+    expect(view.container.querySelector('script')).toBeNull();
+  });
 
   it('gives a void tag no children instead of crashing', () => {
     const onNodeError = vi.fn();
@@ -344,6 +404,64 @@ describe('errors', () => {
     expect(onNodeError).toHaveBeenCalledTimes(1);
   });
 
+  it('tries a failed node again when the tokens object changes', () => {
+    const onNodeError = vi.fn();
+    const doc = documentOf(
+      [
+        node('root', { children: ['boom'] }),
+        node('boom', {
+          kind: 'instance',
+          component: pack('Boom'),
+          props: { fail: { token: 'flag' }, message: 'token says no' },
+        }),
+      ],
+      { tokens: { flag: { type: 'number', value: 1, unit: 'none' } } },
+    );
+    const { apply, el } = renderCanvas(doc, { onNodeError });
+    expect(el('boom')?.textContent).toBe('렌더 오류: token says no');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+
+    apply([{ t: 'setToken', name: 'flag', value: { type: 'number', value: 0, unit: 'none' } }]);
+    expect(el('boom')?.hasAttribute('data-lc-error')).toBe(false);
+    expect(el('boom')?.textContent).toBe('ok');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the error box when the document changes but the tokens object does not', () => {
+    const onNodeError = vi.fn();
+    const { apply, el } = renderCanvas(withBoom(true), { onNodeError });
+    apply([{ t: 'setText', id: 'before', text: '앞2' }]);
+    expect(el('before')?.textContent).toBe('앞2');
+    expect(el('boom')?.textContent).toBe('렌더 오류: kaboom');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries a failed node again when the registry changes', () => {
+    const onNodeError = vi.fn();
+    const registry = createRegistry();
+    const broken = testPack();
+    const AlwaysThrows = () => {
+      throw new Error('old pack');
+    };
+    registry.registerPack({
+      ...broken,
+      components: broken.components.map((entry) =>
+        entry.manifest.name === 'Boom' ? { ...entry, component: AlwaysThrows } : entry,
+      ),
+    });
+    const { el } = renderCanvas(withBoom(false), { registry, onNodeError });
+    expect(el('boom')?.textContent).toBe('렌더 오류: old pack');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      registry.unregisterPack('test');
+      registry.registerPack(testPack());
+    });
+    expect(el('boom')?.hasAttribute('data-lc-error')).toBe(false);
+    expect(el('boom')?.textContent).toBe('ok');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+  });
+
   it('cuts the error message to 120 characters', () => {
     const { el } = renderCanvas(withBoom(true, 'x'.repeat(500)));
     expect(el('boom')?.textContent).toBe(`렌더 오류: ${'x'.repeat(120)}`);
@@ -427,6 +545,32 @@ describe('boundaries', () => {
     expect(view.container.querySelector('[data-lc-id]')).toBeNull();
     expect(onNodeError).toHaveBeenCalledTimes(1);
     expect(onNodeError).toHaveBeenCalledWith({ nodeId: 'nope', error: expect.any(Error) });
+  });
+
+  it('reports a missing root once under StrictMode, and again after it comes back and goes', () => {
+    const onNodeError = vi.fn();
+    const source = createDocumentSource(documentOf([node('root')]));
+    const registry = createRegistry();
+    const { container } = render(
+      <StrictMode>
+        <CanvasRenderer
+          source={source}
+          registry={registry}
+          rootId="nope"
+          onNodeError={onNodeError}
+        />
+      </StrictMode>,
+    );
+    expect(container.querySelector('[data-lc-id]')).toBeNull();
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+    expect(onNodeError).toHaveBeenCalledWith({ nodeId: 'nope', error: expect.any(Error) });
+
+    const without = source.getSnapshot();
+    act(() => source.setDocument({ ...without, nodes: { ...without.nodes, nope: node('nope') } }));
+    expect(container.querySelector('[data-lc-id="nope"]')).not.toBeNull();
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+    act(() => source.setDocument(without));
+    expect(onNodeError).toHaveBeenCalledTimes(2);
   });
 
   it('draws only the stylesheet for a document with no nodes', () => {

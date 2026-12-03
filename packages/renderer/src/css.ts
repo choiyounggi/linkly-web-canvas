@@ -1,5 +1,5 @@
 import type { CanvasDocument, CanvasNode, Layout, NodeId } from '@linkly/ir';
-import { BASE_CSS, compileNodeCss, tokensToCss } from '@linkly/style';
+import { BASE_CSS, compileNodeCss, StyleError, tokensToCss } from '@linkly/style';
 import { lookup } from './values';
 
 /** A node that could not be drawn or styled; `nodeId` is null for the document tokens. */
@@ -22,6 +22,9 @@ interface Entry {
   error: NodeError | undefined;
 }
 
+const isNameCollision = (entry: NodeError | undefined): boolean =>
+  entry?.error instanceof StyleError && entry.error.code === 'TOKEN_NAME_COLLISION';
+
 export const nodeClassName = (id: NodeId): string => `lc-${id}`;
 
 /**
@@ -29,7 +32,9 @@ export const nodeClassName = (id: NodeId): string => `lc-${id}`;
  * each node reachable from the root in tree order (a local instance's
  * component subtree right after the instance). A node's CSS is reused while
  * its node object, its parent's layout object and the tokens object are the
- * same; entries for nodes no longer reached are dropped.
+ * same; entries for nodes no longer reached are dropped. When two token
+ * names collide, no node CSS is compiled at all and only that token error is
+ * returned, since every node would fail with it.
  */
 export function createCssCache() {
   let entries = new Map<NodeId, Entry>();
@@ -64,6 +69,11 @@ export function createCssCache() {
       }
       const errors: NodeError[] = tokenEntry.error ? [tokenEntry.error] : [];
       const parts = [BASE_CSS, extraCss, tokenEntry.css];
+      // compileNodeCss would throw the same collision for every node.
+      if (isNameCollision(tokenEntry.error)) {
+        entries = new Map();
+        return { css: parts.filter((part) => part !== '').join('\n'), errors };
+      }
 
       const next = new Map<NodeId, Entry>();
       const stack: { id: NodeId; parentLayout: Layout | undefined }[] = [

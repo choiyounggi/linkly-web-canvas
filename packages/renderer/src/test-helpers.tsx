@@ -83,8 +83,9 @@ export const Field = (props: AnyProps) => (
   />
 );
 
+/** Throws while `fail` is truthy, so a number token (1 or 0) can switch it. */
 export const Boom = (props: AnyProps) => {
-  if (props['fail'] === true) throw new Error(String(props['message'] ?? 'kaboom'));
+  if (props['fail']) throw new Error(String(props['message'] ?? 'kaboom'));
   return (
     <b className={props.className} data-lc-id={props['data-lc-id'] as string}>
       ok

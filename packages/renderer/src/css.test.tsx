@@ -115,6 +115,41 @@ describe('stylesheet', () => {
     expect(onNodeError).toHaveBeenCalledWith({ nodeId: null, error: expect.any(StyleError) });
   });
 
+  it('skips node CSS and reports nodeId null once when two token names collide', () => {
+    const onNodeError = vi.fn();
+    const ids = Array.from({ length: 49 }, (_, i) => `n${i}`);
+    const doc = documentOf(
+      [
+        node('root', { children: ids, style: { paddingTop: 8 } }),
+        ...ids.map((id) => node(id, { kind: 'text', text: id, style: { paddingTop: 2 } })),
+      ],
+      {
+        tokens: {
+          'a.b': { type: 'color', value: '#000000' },
+          'a-b': { type: 'color', value: '#ffffff' },
+        },
+      },
+    );
+    const { styleText, apply } = renderCanvas(doc, {
+      onNodeError,
+      extraCss: '.kit { color: red; }',
+    });
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+    const [[reported]] = onNodeError.mock.calls as [[{ nodeId: unknown; error: StyleError }]];
+    expect(reported.nodeId).toBeNull();
+    expect(reported.error.code).toBe('TOKEN_NAME_COLLISION');
+    expect(compileSpy.calls).toEqual([]);
+    expect(styleText()).toContain(BASE_CSS.trim());
+    expect(styleText()).toContain('.kit { color: red; }');
+    expect(styleText()).not.toContain('.lc-');
+
+    apply([{ t: 'setStyle', id: 'n0', patch: { opacity: 0.5 } }]);
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+    apply([{ t: 'setToken', name: 'a-b', value: null }]);
+    expect(styleText()).toContain('.lc-n48');
+    expect(onNodeError).toHaveBeenCalledTimes(1);
+  });
+
   it('includes a local component subtree once, even when it is used twice', () => {
     const doc = documentOf(
       [

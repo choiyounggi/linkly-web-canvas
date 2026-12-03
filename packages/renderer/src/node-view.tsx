@@ -6,6 +6,8 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
+  useState,
   useSyncExternalStore,
   type ElementType,
   type ReactNode,
@@ -43,12 +45,47 @@ interface BoundaryState {
   error: unknown;
 }
 
-/** Swaps a node that throws for an error box; a new node object tries again. */
+/**
+ * The error box. Its node tries again when the registry changes or the
+ * document's tokens object is replaced, since either can fix what threw.
+ */
+function ErrorBox({ id, error, retry }: { id: NodeId; error: unknown; retry(): void }) {
+  const { subscribe, getDocument, subscribeRegistry } = useRenderer();
+  // The tokens the node failed with.
+  const [tokens] = useState(() => getDocument().tokens);
+  useEffect(() => {
+    const retryIfTokensChanged = () => {
+      if (getDocument().tokens !== tokens) retry();
+    };
+    const stopDocument = subscribe(retryIfTokensChanged);
+    const stopRegistry = subscribeRegistry(retry);
+    // A change between this box's render and this effect.
+    retryIfTokensChanged();
+    return () => {
+      stopDocument();
+      stopRegistry();
+    };
+  }, [subscribe, getDocument, subscribeRegistry, tokens, retry]);
+  return (
+    <div data-lc-error="" {...rootAttrs(id)}>
+      렌더 오류: {errorMessage(error).slice(0, ERROR_TEXT_LIMIT)}
+    </div>
+  );
+}
+
+/**
+ * Swaps a node that throws for an error box. A new node object, a registry
+ * change or a new tokens object tries again.
+ */
 class NodeBoundary extends Component<BoundaryProps, BoundaryState> {
   constructor(props: BoundaryProps) {
     super(props);
     this.state = { node: props.node, failed: false, error: undefined };
   }
+
+  private readonly retry = (): void => {
+    this.setState({ failed: false, error: undefined });
+  };
 
   static getDerivedStateFromProps(
     props: BoundaryProps,
@@ -67,12 +104,7 @@ class NodeBoundary extends Component<BoundaryProps, BoundaryState> {
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    const { id } = this.props.node;
-    return (
-      <div data-lc-error="" {...rootAttrs(id)}>
-        렌더 오류: {errorMessage(this.state.error).slice(0, ERROR_TEXT_LIMIT)}
-      </div>
-    );
+    return <ErrorBox id={this.props.node.id} error={this.state.error} retry={this.retry} />;
   }
 }
 
@@ -120,6 +152,22 @@ function PackInstance({ node, pack, name }: { node: CanvasNode; pack: string; na
   return wrapped ? <div {...rootAttrs(node.id)}>{element}</div> : element;
 }
 
+/** `src` and `alt` resolved like pack props; anything but a string becomes ''. */
+function ImageNode({ node }: { node: CanvasNode }) {
+  const { subscribe, getDocument } = useRenderer();
+  const resolveBinding = useContext(BindingContext);
+  const getTokens = () => getDocument().tokens;
+  const tokens = useSyncExternalStore(subscribe, getTokens, getTokens);
+  const text = (key: string): string => {
+    if (!Object.hasOwn(node.props, key)) return '';
+    const value = resolveValue(node.props[key], tokens, resolveBinding);
+    return typeof value === 'string' ? value : '';
+  };
+  const src = text('src');
+  // React drops an empty src (with a warning), so leave it out instead.
+  return <img {...rootAttrs(node.id)} src={src === '' ? undefined : src} alt={text('alt')} />;
+}
+
 function LocalInstance({ node, componentId }: { node: CanvasNode; componentId: string }) {
   const { subscribe, getDocument } = useRenderer();
   const stack = useContext(LocalStackContext);
@@ -155,17 +203,8 @@ function NodeBody({ node }: { node: CanvasNode }): ReactNode {
         ? createElement(tag, attrs)
         : createElement(tag, attrs, node.text ?? '');
     }
-    case 'image': {
-      const { src, alt } = node.props;
-      // React drops an empty src (with a warning), so leave it out instead.
-      return (
-        <img
-          {...attrs}
-          src={typeof src === 'string' && src !== '' ? src : undefined}
-          alt={typeof alt === 'string' ? alt : ''}
-        />
-      );
-    }
+    case 'image':
+      return <ImageNode node={node} />;
     case 'code-island':
       return (
         <div {...attrs} data-lc-placeholder="code-island">
@@ -196,8 +235,16 @@ export const NodeView = memo(function NodeView({ id }: { id: NodeId }) {
   const node = useSyncExternalStore(subscribe, getNode, getNode);
   renderProbe.onNodeRender?.(id);
   const missing = node === undefined;
+  // The id last reported missing, so StrictMode's second effect run stays quiet.
+  const reportedMissing = useRef<NodeId | null>(null);
   useEffect(() => {
-    if (missing) report(id, new Error(`node ${id} does not exist`));
+    if (!missing) {
+      reportedMissing.current = null;
+      return;
+    }
+    if (reportedMissing.current === id) return;
+    reportedMissing.current = id;
+    report(id, new Error(`node ${id} does not exist`));
   }, [missing, id, report]);
 
   if (node === undefined || node.meta?.hidden === true) return null;
