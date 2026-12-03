@@ -14,6 +14,8 @@ const EXCLUSIVE = [
   [testId('layers-empty'), testId('layer-row')],
   [testId('history-empty'), testId('history-row')],
   [testId('canvas-empty'), testId('canvas-node')],
+  [testId('canvas-loading'), testId('canvas-empty')],
+  [testId('canvas-load-failed'), testId('canvas-empty')],
   [testId('inspector-empty'), testId('inspector-field')],
   [testId('small-screen-notice'), testId('editor-shell')],
   [testId('editor-shell'), testId('small-screen-notice')],

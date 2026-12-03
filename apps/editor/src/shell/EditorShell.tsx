@@ -1,32 +1,54 @@
 import { staticPaletteSource, type PaletteSource } from '../palette/paletteSource';
-import { EditorStoreProvider, useEditorStore } from '../store';
+import {
+  CanvasLoadState,
+  SaveMessages,
+  SaveStatus,
+  usePersistenceState,
+  type Persistence,
+} from '../persistence';
+import { useEditorStore } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { Inspector } from './Inspector';
 import { LeftPanel } from './LeftPanel';
 import { TopBar } from './TopBar';
 import styles from './EditorShell.module.css';
 
+/** Needs an <EditorStoreProvider> above it. */
 export function EditorShell({
   paletteSource = staticPaletteSource,
+  persistence,
 }: {
   paletteSource?: PaletteSource;
+  /** Shows the save status and holds the canvas until the project is loaded. */
+  persistence?: Persistence | undefined;
 }) {
-  return (
-    <EditorStoreProvider>
-      <ShellLayout paletteSource={paletteSource} />
-    </EditorStoreProvider>
-  );
-}
-
-function ShellLayout({ paletteSource }: { paletteSource: PaletteSource }) {
   const breakpoint = useEditorStore((state) => state.breakpoint);
   const setBreakpoint = useEditorStore((state) => state.setBreakpoint);
+  const save = usePersistenceState(persistence);
   return (
     <div className={styles.shell} data-testid="editor-shell">
-      <TopBar breakpoint={breakpoint} onBreakpointChange={setBreakpoint} />
+      <TopBar
+        breakpoint={breakpoint}
+        onBreakpointChange={setBreakpoint}
+        status={
+          save !== null &&
+          persistence !== undefined && (
+            <SaveStatus
+              state={save}
+              onReload={() => void persistence.reload()}
+              onRetry={() => persistence.retry()}
+            />
+          )
+        }
+        message={save !== null && <SaveMessages state={save} />}
+      />
       <div className={styles.body}>
         <LeftPanel paletteSource={paletteSource} />
-        <CanvasArea breakpoint={breakpoint} />
+        {save === null || save.phase === 'ready' ? (
+          <CanvasArea breakpoint={breakpoint} />
+        ) : (
+          <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
+        )}
         <Inspector />
       </div>
     </div>
