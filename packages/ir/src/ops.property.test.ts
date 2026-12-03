@@ -6,7 +6,7 @@ import { applyOp, applyOps } from './ops';
 import { documentSchema } from './schema';
 import { deepFreeze, node, sampleDocument } from './test-helpers';
 import type { CanvasDocument, CanvasNode, Op, Style, TokenValue, Value } from './types';
-import { validateDocument } from './validate';
+import { parseDocument, validateDocument } from './validate';
 
 const OP_COUNT = 200;
 const OP_KINDS = 12;
@@ -40,6 +40,15 @@ const STYLE_KEYS = [
   'color',
   'paddingTop',
 ] as const;
+type StyleKey = (typeof STYLE_KEYS)[number];
+/** Values the generator sets per key (color and paddingTop also use token refs). */
+const SET_VALUES: Record<Exclude<StyleKey, 'color' | 'paddingTop'>, Style[StyleKey][]> = {
+  width: [120, 'fill', '25%'],
+  height: ['hug', 40],
+  minWidth: ['50%', 10],
+  opacity: [0.5, 1, 0],
+  zIndex: [2, 0, -1],
+};
 const TOKEN_VALUES: TokenValue[] = [
   { type: 'color', value: '#123456' },
   { type: 'number', value: 4, unit: 'px' },
@@ -47,6 +56,25 @@ const TOKEN_VALUES: TokenValue[] = [
 ];
 const BPS = ['tablet', 'mobile'] as const;
 const STATES = ['hover', 'active', 'focus', 'disabled'] as const;
+
+type StyleScope = { bp: (typeof BPS)[number] } | { state: (typeof STATES)[number] } | object;
+
+/** Every style key set anywhere in the document: base, responsive and states. */
+function styleKeys(doc: CanvasDocument): { id: string; scope: StyleScope; key: string }[] {
+  const out: { id: string; scope: StyleScope; key: string }[] = [];
+  for (const n of Object.values(doc.nodes)) {
+    for (const key of Object.keys(n.style)) out.push({ id: n.id, scope: {}, key });
+    for (const bp of BPS) {
+      for (const key of Object.keys(n.responsive?.[bp] ?? {}))
+        out.push({ id: n.id, scope: { bp }, key });
+    }
+    for (const state of STATES) {
+      for (const key of Object.keys(n.states?.[state] ?? {}))
+        out.push({ id: n.id, scope: { state }, key });
+    }
+  }
+  return out;
+}
 
 /** Turns `choice` into an op that is valid for `doc`. */
 function makeOp(doc: CanvasDocument, choice: Choice, nextId: () => string): Op {
@@ -100,23 +128,30 @@ function makeOp(doc: CanvasDocument, choice: Choice, nextId: () => string): Op {
       return { t: 'move', id, parent: target.id, index: choice.c % (size + 1) };
     }
     case 3: {
+      // About 40% delete a key some style really has; the rest set a value.
       if (ids.length === 0) return insertOp();
-      const key = pick(STYLE_KEYS, choice.b);
-      const value =
-        choice.c % 4 === 0
-          ? null
-          : key === 'color'
-            ? colorRef(choice.c)
-            : key === 'paddingTop'
-              ? numRef(choice.c)
-              : (pick(STYLE_VALUES, choice.c)[key as keyof Style] ?? null);
+      const which = Math.floor(choice.c / 5);
+      if (choice.c % 5 < 2) {
+        const present = styleKeys(doc);
+        if (present.length > 0) {
+          const { id, scope, key } = pick(present, choice.a);
+          return { t: 'setStyle', id, ...scope, patch: { [key]: null } };
+        }
+      }
       const scope =
-        choice.c % 3 === 0
-          ? { bp: pick(BPS, choice.a) }
-          : choice.c % 3 === 1
-            ? { state: pick(STATES, choice.a) }
+        choice.b % 3 === 0
+          ? { bp: pick(BPS, which) }
+          : choice.b % 3 === 1
+            ? { state: pick(STATES, which) }
             : {};
-      const patch = choice.flag ? { ...pick(STYLE_VALUES, choice.c) } : { [key]: value };
+      const key = pick(STYLE_KEYS, Math.floor(choice.b / 3));
+      const value =
+        key === 'color'
+          ? colorRef(which)
+          : key === 'paddingTop'
+            ? numRef(which)
+            : pick(SET_VALUES[key], which);
+      const patch = choice.flag ? { ...pick(STYLE_VALUES, which) } : { [key]: value };
       return { t: 'setStyle', id: pick(ids, choice.a), ...scope, patch };
     }
     case 4: {
@@ -207,39 +242,88 @@ function makeOp(doc: CanvasDocument, choice: Choice, nextId: () => string): Op {
   }
 }
 
+const SAMPLE_IDS = Object.keys(sampleDocument().nodes);
+
+/** Per sample node: extra props and empty containers the op engine never produces. */
+const nodeExtrasArb = fc.record({
+  props: fc.dictionary(
+    fc.constantFrom('label', 'href', 'items', 'extra'),
+    fc.constantFrom<unknown>('a', 0, true, [1, 'x'], { bind: 'row.id' }, { token: 'space.4' }),
+    { maxKeys: 3 },
+  ),
+  meta: fc.boolean(),
+  events: fc.boolean(),
+  responsive: fc.constantFrom(undefined, {}, { tablet: {} }, { mobile: {} }),
+  states: fc.constantFrom(undefined, {}, { hover: {} }, { focus: {} }),
+});
+
+/** sampleDocument mixed with nodeExtrasArb, as JSON, then through parseDocument. */
+const startDocArb = fc
+  .array(nodeExtrasArb, { minLength: SAMPLE_IDS.length, maxLength: SAMPLE_IDS.length })
+  .map((extras) => {
+    const json = JSON.parse(JSON.stringify(sampleDocument()));
+    SAMPLE_IDS.forEach((id, i) => {
+      const extra = extras[i] as (typeof extras)[number];
+      const n = json.nodes[id];
+      n.props = { ...n.props, ...extra.props };
+      if (extra.meta) n.meta ??= {};
+      if (extra.events) n.events ??= {};
+      if (extra.responsive) n.responsive = { ...extra.responsive, ...n.responsive };
+      if (extra.states) n.states = { ...extra.states, ...n.states };
+    });
+    const parsed = parseDocument(json);
+    if (!parsed.ok) throw new Error(`start document is invalid: ${JSON.stringify(parsed.issues)}`);
+    return parsed.doc;
+  });
+
 describe('applyOp properties (fast-check)', () => {
   it(`${OP_COUNT} random valid ops keep the document valid and undo back to the start`, () => {
+    const setStyle = { total: 0, sets: 0, deletes: 0 };
     fc.assert(
-      fc.property(fc.array(choiceArb, { minLength: OP_COUNT, maxLength: OP_COUNT }), (choices) => {
-        const start = deepFreeze(sampleDocument());
-        let counter = 0;
-        const nextId = () => `g${counter++}`;
-        let doc = start;
-        const ops: Op[] = [];
-        const inverses: Op[] = [];
-        for (const choice of choices) {
-          const op = makeOp(doc, choice, nextId);
-          const result = applyOp(doc, op);
-          doc = deepFreeze(result.doc);
-          ops.push(op);
-          inverses.push(result.inverse);
-          expect(validateDocument(doc)).toEqual([]);
-        }
-        expect(documentSchema.safeParse(doc).success).toBe(true);
+      fc.property(
+        startDocArb,
+        fc.array(choiceArb, { minLength: OP_COUNT, maxLength: OP_COUNT }),
+        (parsed, choices) => {
+          const start = deepFreeze(parsed);
+          let counter = 0;
+          const nextId = () => `g${counter++}`;
+          let doc = start;
+          const ops: Op[] = [];
+          const inverses: Op[] = [];
+          for (const choice of choices) {
+            const op = makeOp(doc, choice, nextId);
+            const result = applyOp(doc, op);
+            if (op.t === 'setStyle') {
+              setStyle.total++;
+              // Only ops that changed the document count as a real set or delete.
+              const sets = Object.values(op.patch).some((value) => value !== null);
+              if (result.doc !== doc) setStyle[sets ? 'sets' : 'deletes']++;
+            }
+            doc = deepFreeze(result.doc);
+            ops.push(op);
+            inverses.push(result.inverse);
+            expect(validateDocument(doc)).toEqual([]);
+          }
+          expect(documentSchema.safeParse(doc).success).toBe(true);
 
-        let undone = doc;
-        for (let i = inverses.length - 1; i >= 0; i--) {
-          undone = applyOp(undone, inverses[i] as Op).doc;
-          expect(validateDocument(undone)).toEqual([]);
-        }
-        expect(undone).toStrictEqual(start);
+          let undone = doc;
+          for (let i = inverses.length - 1; i >= 0; i--) {
+            undone = applyOp(undone, inverses[i] as Op).doc;
+            expect(validateDocument(undone)).toEqual([]);
+          }
+          expect(undone).toStrictEqual(start);
 
-        const batch = applyOps(start, ops);
-        expect(batch.doc).toStrictEqual(doc);
-        expect(applyOps(batch.doc, batch.inverses).doc).toStrictEqual(start);
-      }),
+          const batch = applyOps(start, ops);
+          expect(batch.doc).toStrictEqual(doc);
+          expect(applyOps(batch.doc, batch.inverses).doc).toStrictEqual(start);
+        },
+      ),
       { numRuns: 100 },
     );
+    // setStyle ops that really set (or really delete) a value, out of all setStyle ops.
+    expect(setStyle.total).toBeGreaterThan(0);
+    expect(setStyle.sets / setStyle.total).toBeGreaterThanOrEqual(0.5);
+    expect(setStyle.deletes / setStyle.total).toBeGreaterThanOrEqual(0.3);
   });
 
   it('every generated op kind actually occurs (the generator is not stuck on fallbacks)', () => {
