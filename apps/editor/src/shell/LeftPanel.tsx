@@ -21,7 +21,9 @@ const tabPanelId = (id: TabId) => `left-panel-tabpanel-${id}`;
 
 export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
   const [collapsed, setCollapsed] = useState(readLeftPanelCollapsed);
+  // Both live here, not in the tab contents, so collapsing (which unmounts them) keeps them.
   const [activeTab, setActiveTab] = useState<TabId>('tools');
+  const [paletteQuery, setPaletteQuery] = useState('');
   const toggleRef = useRef<HTMLButtonElement>(null);
   const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
 
@@ -141,7 +143,11 @@ export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
             tabIndex={tab.id === 'tools' ? undefined : 0}
           >
             {tab.id === 'tools' ? (
-              <Palette source={paletteSource} />
+              <Palette
+                source={paletteSource}
+                query={paletteQuery}
+                onQueryChange={setPaletteQuery}
+              />
             ) : tab.id === 'layers' ? (
               <EmptyState
                 testId="layers-empty"

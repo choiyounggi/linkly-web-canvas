@@ -1,12 +1,23 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo } from 'react';
 import { EmptyState } from '../shell/EmptyState';
 import { filterPalette, type PaletteSource } from './paletteSource';
 import styles from './Palette.module.css';
 
 export const PALETTE_QUERY_MAX_LENGTH = 64;
 
-export function Palette({ source }: { source: PaletteSource }) {
-  const [query, setQuery] = useState('');
+/**
+ * The search text lives with the caller so it survives this component
+ * unmounting (the left panel drops its contents while collapsed).
+ */
+export function Palette({
+  source,
+  query,
+  onQueryChange,
+}: {
+  source: PaletteSource;
+  query: string;
+  onQueryChange: (query: string) => void;
+}) {
   const entries = useMemo(() => source.list(), [source]);
   const groups = useMemo(() => filterPalette(entries, query), [entries, query]);
   const inputId = useId();
@@ -27,7 +38,7 @@ export function Palette({ source }: { source: PaletteSource }) {
           placeholder="이름으로 찾기"
           autoComplete="off"
           spellCheck={false}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => onQueryChange(event.target.value)}
         />
       </div>
       {groups.length === 0 ? (
@@ -56,7 +67,13 @@ export function Palette({ source }: { source: PaletteSource }) {
                 {group.entries.map((entry) => (
                   <li key={entry.id}>
                     {/* Dragging onto the canvas arrives in T1.9; a click does nothing yet. */}
-                    <button type="button" className={styles.item} data-testid="palette-item">
+                    <button
+                      type="button"
+                      className={styles.item}
+                      data-testid="palette-item"
+                      data-entry-id={entry.id}
+                      data-entry-category={entry.category}
+                    >
                       {entry.name}
                     </button>
                   </li>

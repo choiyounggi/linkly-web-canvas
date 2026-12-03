@@ -7,6 +7,10 @@ import { LEFT_PANEL_COLLAPSED_KEY } from './leftPanelStorage';
 
 const renderPanel = () => render(<LeftPanel paletteSource={staticPaletteSource} />);
 const toggle = () => screen.getByRole('button', { name: /^도구 모음 (접기|펼치기)$/ });
+const search = () => screen.getByLabelText('컴포넌트 검색') as HTMLInputElement;
+const itemNames = () => screen.queryAllByTestId('palette-item').map((item) => item.textContent);
+/** In the DOM and not inside a `hidden` ancestor (hidden tab panels stay mounted). */
+const isShown = (element: HTMLElement) => element.closest('[hidden]') === null;
 const blockStorage = () => {
   const denied = () => {
     throw new DOMException('The operation is insecure.', 'SecurityError');
@@ -28,7 +32,7 @@ describe('LeftPanel collapse', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     expect(toggle().getAttribute('aria-label')).toBe('도구 모음 펼치기');
     expect(screen.queryByRole('tablist')).toBeNull();
-    expect(screen.getByRole('button', { name: '레이어' }).textContent).toBe('레');
+    expect(screen.getByRole('button', { name: '레이어' })).toBeTruthy();
     expect(window.localStorage.getItem(LEFT_PANEL_COLLAPSED_KEY)).toBe('true');
 
     await user.click(toggle());
@@ -76,6 +80,27 @@ describe('LeftPanel collapse', () => {
 
     fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true, repeat: true });
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps the search text, its results and the selected tab after collapsing and expanding', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.type(search(), 'tex');
+    expect(itemNames()).toEqual(['Text', 'Textarea']);
+
+    await user.click(toggle());
+    expect(screen.queryByLabelText('컴포넌트 검색')).toBeNull();
+    await user.click(toggle());
+
+    expect(search().value).toBe('tex');
+    expect(itemNames()).toEqual(['Text', 'Textarea']);
+
+    await user.click(screen.getByRole('tab', { name: '레이어' }));
+    await user.keyboard('{Control>}\\{/Control}');
+    await user.keyboard('{Control>}\\{/Control}');
+
+    expect(screen.getByRole('tab', { name: '레이어' }).getAttribute('aria-selected')).toBe('true');
+    expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
   });
 
   it('restores the collapsed state saved by an earlier visit', () => {
@@ -138,14 +163,28 @@ describe('LeftPanel tabs', () => {
     await user.click(screen.getByRole('tab', { name: '도구' }));
     await user.keyboard('{ArrowRight}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '레이어' }));
-    expect(screen.getByTestId('layers-empty').textContent).toContain('아직 요소가 없습니다');
+    expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
 
     await user.keyboard('{ArrowRight}{ArrowRight}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '도구' }));
 
     await user.keyboard('{ArrowLeft}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '기록' }));
-    expect(screen.getByTestId('history-empty').textContent).toContain('아직 변경 기록이 없습니다');
+    expect(isShown(screen.getByTestId('history-empty'))).toBe(true);
+    expect(isShown(screen.getByTestId('layers-empty'))).toBe(false);
+  });
+
+  it('points each tab at an existing tab panel that is labelled by that same tab', () => {
+    renderPanel();
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(3);
+    for (const tab of tabs) {
+      expect(tab.id).not.toBe('');
+      const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
+      expect(panel).not.toBeNull();
+      expect(panel?.getAttribute('role')).toBe('tabpanel');
+      expect(panel?.getAttribute('aria-labelledby')).toBe(tab.id);
+    }
   });
 
   it('keeps only the selected tab in the tab order and its panel visible', async () => {

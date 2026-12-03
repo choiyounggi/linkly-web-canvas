@@ -1,16 +1,27 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Palette, PALETTE_QUERY_MAX_LENGTH } from './Palette';
 import { staticPaletteSource, type PaletteSource } from './paletteSource';
 
+const ALL = staticPaletteSource.list().length;
 const itemNames = () => screen.queryAllByTestId('palette-item').map((item) => item.textContent);
 const search = () => screen.getByLabelText('컴포넌트 검색');
 
+/** Palette keeps no query of its own; this plays the parent that owns it. */
+function renderPalette(source: PaletteSource) {
+  function Owner() {
+    const [query, setQuery] = useState('');
+    return <Palette source={source} query={query} onQueryChange={setQuery} />;
+  }
+  return render(<Owner />);
+}
+
 describe('Palette', () => {
   it('shows every component grouped under its category heading', () => {
-    render(<Palette source={staticPaletteSource} />);
-    expect(itemNames()).toHaveLength(15);
+    renderPalette(staticPaletteSource);
+    expect(itemNames()).toHaveLength(ALL);
     expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([
       '레이아웃',
       '기본',
@@ -23,7 +34,7 @@ describe('Palette', () => {
 
   it('filters by part of a name, ignoring case', async () => {
     const user = userEvent.setup();
-    render(<Palette source={staticPaletteSource} />);
+    renderPalette(staticPaletteSource);
 
     await user.type(search(), 'TEXT');
     expect(itemNames()).toEqual(['Text', 'Textarea']);
@@ -36,44 +47,74 @@ describe('Palette', () => {
 
   it('shows the empty state when no component matches, and recovers when cleared', async () => {
     const user = userEvent.setup();
-    render(<Palette source={staticPaletteSource} />);
+    renderPalette(staticPaletteSource);
 
     await user.type(search(), 'Carousel');
     expect(itemNames()).toEqual([]);
     expect(screen.getByTestId('palette-empty').textContent).toContain('검색 결과가 없습니다');
 
     await user.clear(search());
-    expect(itemNames()).toHaveLength(15);
+    expect(itemNames()).toHaveLength(ALL);
     expect(screen.queryByTestId('palette-empty')).toBeNull();
   });
 
   it('shows everything for a whitespace-only query', async () => {
     const user = userEvent.setup();
-    render(<Palette source={staticPaletteSource} />);
+    renderPalette(staticPaletteSource);
     await user.type(search(), '   ');
-    expect(itemNames()).toHaveLength(15);
+    expect(itemNames()).toHaveLength(ALL);
   });
 
   it('caps the query length', async () => {
     const user = userEvent.setup();
-    render(<Palette source={staticPaletteSource} />);
+    renderPalette(staticPaletteSource);
     await user.type(search(), 'x'.repeat(PALETTE_QUERY_MAX_LENGTH + 10));
     expect((search() as HTMLInputElement).value).toHaveLength(PALETTE_QUERY_MAX_LENGTH);
   });
 
   it('says there are no components when the source is empty', () => {
     const empty: PaletteSource = { list: () => [] };
-    render(<Palette source={empty} />);
+    renderPalette(empty);
     expect(screen.getByTestId('palette-empty').textContent).toContain(
       '사용할 수 있는 컴포넌트가 없습니다',
     );
   });
 
+  it('tags each item button with its entry id and category', () => {
+    renderPalette(staticPaletteSource);
+    const tags = screen
+      .getAllByTestId('palette-item')
+      .map((item) => [item.dataset.entryId, item.dataset.entryCategory]);
+    expect(tags).toEqual(staticPaletteSource.list().map((entry) => [entry.id, entry.category]));
+    expect(screen.getByRole('button', { name: 'Checkbox' }).dataset).toMatchObject({
+      entryId: 'checkbox',
+      entryCategory: '폼',
+    });
+  });
+
+  it('shows the query it is given and reports edits without keeping them', async () => {
+    const user = userEvent.setup();
+    const edits: string[] = [];
+    render(
+      <Palette
+        source={staticPaletteSource}
+        query="tex"
+        onQueryChange={(query) => edits.push(query)}
+      />,
+    );
+    expect((search() as HTMLInputElement).value).toBe('tex');
+    expect(itemNames()).toEqual(['Text', 'Textarea']);
+
+    await user.type(search(), 't');
+    expect(edits).toEqual(['text']);
+    expect((search() as HTMLInputElement).value).toBe('tex');
+  });
+
   it('does nothing yet when an item is clicked', async () => {
     const user = userEvent.setup();
-    render(<Palette source={staticPaletteSource} />);
+    renderPalette(staticPaletteSource);
     await user.click(screen.getByRole('button', { name: 'Button' }));
-    expect(itemNames()).toHaveLength(15);
+    expect(itemNames()).toHaveLength(ALL);
     expect(screen.getByRole('button', { name: 'Button' }).getAttribute('type')).toBe('button');
   });
 });

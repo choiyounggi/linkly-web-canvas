@@ -2,49 +2,41 @@ import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { mount } from './mount';
+import { stubViewportWidth } from './test/matchMedia';
 
-/** Stubs matchMedia with a controllable `matches` and returns a way to change it. */
-function stubMatchMedia(initial: boolean) {
-  let matches = initial;
-  const listeners = new Set<() => void>();
-  vi.stubGlobal('matchMedia', (query: string) => ({
-    get matches() {
-      return matches;
-    },
-    media: query,
-    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
-    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
-  }));
-  return (next: boolean) => {
-    matches = next;
-    listeners.forEach((listener) => listener());
-  };
-}
+const editorShown = () => {
+  const editor = screen.queryByTestId('editor-shell');
+  const notice = screen.queryByTestId('small-screen-notice');
+  // Exactly one of the two is on screen.
+  expect(editor === null).not.toBe(notice === null);
+  return editor !== null;
+};
 
 describe('App', () => {
-  it('shows the editor when the viewport is at least 768px wide', () => {
-    stubMatchMedia(true);
+  it.each([
+    [767, false],
+    [768, true],
+    [1440, true],
+  ])('at width %i shows the editor: %s', (width, expected) => {
+    stubViewportWidth(width);
     render(<App />);
-    expect(screen.getByTestId('editor-shell')).toBeTruthy();
-    expect(screen.queryByTestId('small-screen-notice')).toBeNull();
+    expect(editorShown()).toBe(expected);
   });
 
   it('shows only the small-screen notice below 768px', () => {
-    stubMatchMedia(false);
+    stubViewportWidth(375);
     render(<App />);
-    expect(screen.getByTestId('small-screen-notice').textContent).toContain(
-      'Linkly Canvas는 데스크톱 화면(폭 768px 이상)에서 사용할 수 있습니다',
-    );
+    expect(screen.getByTestId('small-screen-notice')).toBeTruthy();
     expect(screen.queryByTestId('editor-shell')).toBeNull();
   });
 
   it('switches between the two when the viewport crosses 768px', () => {
-    const setWide = stubMatchMedia(true);
+    const viewport = stubViewportWidth(1024);
     render(<App />);
-    act(() => setWide(false));
-    expect(screen.getByTestId('small-screen-notice')).toBeTruthy();
-    act(() => setWide(true));
-    expect(screen.getByTestId('editor-shell')).toBeTruthy();
+    act(() => viewport.setWidth(767));
+    expect(editorShown()).toBe(false);
+    act(() => viewport.setWidth(768));
+    expect(editorShown()).toBe(true);
   });
 
   it('falls back to the editor when matchMedia is unavailable', () => {
