@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
+import { LayersPanel } from '../layers/LayersPanel';
 import { Palette } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
 import { EmptyState } from './EmptyState';
@@ -149,11 +150,7 @@ export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
                 onQueryChange={setPaletteQuery}
               />
             ) : tab.id === 'layers' ? (
-              <EmptyState
-                testId="layers-empty"
-                title="아직 요소가 없습니다"
-                hint="캔버스에 컴포넌트를 놓으면 여기에 층 구조가 보입니다."
-              />
+              <LayersPanel />
             ) : (
               <EmptyState
                 testId="history-empty"

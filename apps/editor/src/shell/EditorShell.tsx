@@ -6,7 +6,9 @@ import {
   usePersistenceState,
   type Persistence,
 } from '../persistence';
-import { useEditorStore } from '../store';
+import { useEffect } from 'react';
+import { bindSelectionToDocument, selectionStore } from '../selection/selectionStore';
+import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { Inspector } from './Inspector';
 import { LeftPanel } from './LeftPanel';
@@ -25,6 +27,9 @@ export function EditorShell({
   const breakpoint = useEditorStore((state) => state.breakpoint);
   const setBreakpoint = useEditorStore((state) => state.setBreakpoint);
   const save = usePersistenceState(persistence);
+  const editorStore = useEditorStoreApi();
+  // Deleted or reloaded nodes leave the selection.
+  useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
   return (
     <div className={styles.shell} data-testid="editor-shell">
       <TopBar
