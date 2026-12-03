@@ -1,12 +1,16 @@
 // Copied as-is into exported projects: import nothing but react.
 import { useId, type AriaAttributes } from 'react';
 
-/** Spread onto the root element; the renderer adds `data-lc-id`. */
+/** `data-*` goes on the root (the renderer adds `data-lc-id`), `aria-*` on the form control. */
 type RootAttributes = AriaAttributes & {
   [key: `data-${string}`]: string | number | boolean | undefined;
 };
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
+
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export interface SelectOption {
   label: string;
@@ -50,13 +54,14 @@ export function Select({
   const items = toOptions(options);
   const empty = items.length === 0;
   return (
-    <div {...rest} className={cx('lk-select', className)}>
+    <div {...pick(rest, /^data-/)} className={cx('lk-select', className)}>
       {label !== '' && (
         <label className="lk-select__label" htmlFor={id}>
           {label}
         </label>
       )}
       <select
+        {...pick(rest, /^aria-/)}
         id={id}
         className="lk-select__control"
         name={name || undefined}

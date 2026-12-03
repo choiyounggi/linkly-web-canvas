@@ -1,12 +1,16 @@
 // Copied as-is into exported projects: import nothing but react.
 import { useId, type AriaAttributes } from 'react';
 
-/** Spread onto the root element; the renderer adds `data-lc-id`. */
+/** `data-*` goes on the root (the renderer adds `data-lc-id`), `aria-*` on the form control. */
 type RootAttributes = AriaAttributes & {
   [key: `data-${string}`]: string | number | boolean | undefined;
 };
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
+
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 const MIN_ROWS = 1;
 const MAX_ROWS = 50;
@@ -44,13 +48,14 @@ export function Textarea({
 }: TextareaProps) {
   const id = useId();
   return (
-    <div {...rest} className={cx('lk-textarea', className)}>
+    <div {...pick(rest, /^data-/)} className={cx('lk-textarea', className)}>
       {label !== '' && (
         <label className="lk-textarea__label" htmlFor={id}>
           {label}
         </label>
       )}
       <textarea
+        {...pick(rest, /^aria-/)}
         id={id}
         className="lk-textarea__control"
         rows={clampRows(rows)}

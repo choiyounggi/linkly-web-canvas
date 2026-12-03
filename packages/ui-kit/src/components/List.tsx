@@ -8,6 +8,10 @@ type RootAttributes = AriaAttributes & {
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
 
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
+
 export interface ListItem {
   text: string;
 }
@@ -38,14 +42,14 @@ export function List({
   const list = toItems(items);
   if (list.length === 0) {
     return (
-      <p {...rest} className={cx('lk-list', 'lk-list--empty', className)}>
+      <p {...pick(rest, /^(data|aria)-/)} className={cx('lk-list', 'lk-list--empty', className)}>
         {emptyText}
       </p>
     );
   }
   const Tag = ordered ? 'ol' : 'ul';
   return (
-    <Tag {...rest} className={cx('lk-list', className)}>
+    <Tag {...pick(rest, /^(data|aria)-/)} className={cx('lk-list', className)}>
       {list.map((item, index) => (
         <li key={index}>{item.text}</li>
       ))}

@@ -308,3 +308,57 @@ describe('forms', () => {
     expect(a?.id).not.toBe(b?.id);
   });
 });
+
+describe('attributes', () => {
+  it.each([
+    ['Input', 'textbox', <Input key="i" aria-label="이메일" data-lc-id="n1" />],
+    ['Textarea', 'textbox', <Textarea key="t" aria-label="메모" data-lc-id="n1" />],
+    ['Select', 'combobox', <Select key="s" aria-label="과일" data-lc-id="n1" />],
+    ['Checkbox', 'checkbox', <Checkbox key="c" aria-label="동의함" data-lc-id="n1" />],
+  ])('%s puts aria-* on its control and data-* on its root', (_name, role, element) => {
+    const { container } = render(element);
+    const name = element.props['aria-label'] as string;
+    const control = screen.getByRole(role, { name });
+    expect(root(container).getAttribute('data-lc-id')).toBe('n1');
+    expect(root(container).hasAttribute('aria-label')).toBe(false);
+    expect(control.hasAttribute('data-lc-id')).toBe(false);
+  });
+
+  it.each([
+    ['Image (empty src)', Image, { src: '' }],
+    ['Card', Card, {}],
+  ] as const)(
+    '%s keeps data-* and aria-* only: no onClick, no inner HTML',
+    async (_n, C, props) => {
+      const onClick = vi.fn();
+      const extra = { 'data-x': '1', onClick, dangerouslySetInnerHTML: { __html: '<b>x</b>' } };
+      const { container } = render(
+        createElement(C as ComponentType<Record<string, unknown>>, { ...props, ...extra }),
+      );
+      const el = root(container);
+      await userEvent.setup().click(el);
+      expect(el.getAttribute('data-x')).toBe('1');
+      expect(container.querySelector('b')).toBeNull();
+      expect(onClick).toHaveBeenCalledTimes(0);
+    },
+  );
+
+  it('Image placeholder with an empty alt is hidden, with no role or name', () => {
+    const { container } = render(<Image src="" alt="" aria-label="무시" />);
+    const el = root(container);
+    expect(el.getAttribute('aria-hidden')).toBe('true');
+    expect(el.hasAttribute('role')).toBe(false);
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('Image placeholder with an alt is named by the alt, not by a caller aria-label', () => {
+    render(<Image src="" alt="로고" aria-label="다른 이름" />);
+    const el = screen.getByRole('img', { name: '로고' });
+    expect(el.hasAttribute('aria-hidden')).toBe(false);
+  });
+
+  it.each([null, 123])('Link with href %j renders without href and does not throw', (href) => {
+    expect(() => render(<Link label="링크" href={bad<string>(href)} />)).not.toThrow();
+    expect(screen.getByText('링크').hasAttribute('href')).toBe(false);
+  });
+});

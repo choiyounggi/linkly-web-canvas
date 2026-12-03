@@ -116,6 +116,8 @@ const FAIL_CASES: Record<string, string> = {
   'ui-kit-registry-runtime-import': 'ui-kit-registry-type-only',
   'ui-kit-component-imports-sibling': 'ui-kit-components-standalone',
   'ui-kit-component-imports-workspace': 'ui-kit-components-standalone',
+  'ui-kit-registry-value-reexport': 'ui-kit-registry-type-only',
+  'ui-kit-component-dynamic-import': 'ui-kit-components-standalone',
 };
 
 /**
@@ -195,6 +197,19 @@ describe('dependency boundaries', () => {
       'ui-kit-components-standalone',
       'packages/ui-kit/src/components/Button.ts',
       'packages/registry/src/index.ts',
+    ],
+    [
+      // `export { x } from` loads registry at runtime just like a value import.
+      'ui-kit-registry-value-reexport',
+      'ui-kit-registry-type-only',
+      'packages/ui-kit/src/index.ts',
+      'packages/registry/src/index.ts',
+    ],
+    [
+      'ui-kit-component-dynamic-import',
+      'ui-kit-components-standalone',
+      'packages/ui-kit/src/components/Card.ts',
+      'packages/ui-kit/src/components/Button.ts',
     ],
   ])('fail fixture "%s" reports only %s, on %s → %s', async (fixture, rule, from, to) => {
     const baseDir = join(FIXTURES, 'fail', fixture);

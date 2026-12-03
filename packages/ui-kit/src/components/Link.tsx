@@ -8,6 +8,10 @@ type RootAttributes = AriaAttributes & {
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
 
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
+
 // Browsers ignore whitespace and control characters in a scheme, so strip them before checking.
 const UNSAFE_SCHEME = /^(javascript|data|vbscript):/;
 const isUnsafe = (href: string): boolean =>
@@ -29,8 +33,9 @@ export function Link({
 }: LinkProps) {
   return (
     <a
-      {...rest}
-      href={isUnsafe(href) ? undefined : href}
+      {...pick(rest, /^(data|aria)-/)}
+      // The canvas may pass a non-string value being edited: drop it rather than throw.
+      href={typeof href === 'string' && !isUnsafe(href) ? href : undefined}
       target={newTab ? '_blank' : undefined}
       rel={newTab ? 'noopener noreferrer' : undefined}
       className={cx('lk-link', className)}

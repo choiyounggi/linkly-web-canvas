@@ -8,6 +8,10 @@ type RootAttributes = AriaAttributes & {
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
 
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
+
 export type ButtonProps = RootAttributes & {
   label?: string;
   variant?: 'primary' | 'secondary' | 'ghost';
@@ -30,7 +34,7 @@ export function Button({
 }: ButtonProps) {
   return (
     <button
-      {...rest}
+      {...pick(rest, /^(data|aria)-/)}
       // A disabled button never dispatches click, so onClick is not called.
       disabled={disabled}
       type={type}

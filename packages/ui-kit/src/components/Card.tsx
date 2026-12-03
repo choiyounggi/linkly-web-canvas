@@ -8,6 +8,10 @@ type RootAttributes = AriaAttributes & {
 
 const cx = (...names: (string | undefined)[]): string => names.filter(Boolean).join(' ');
 
+// Types are not enforced at runtime: copy only the attribute keys matching `pattern`.
+const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
+  Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
+
 export type CardProps = RootAttributes & {
   variant?: 'outlined' | 'elevated';
   children?: ReactNode;
@@ -16,7 +20,10 @@ export type CardProps = RootAttributes & {
 
 export function Card({ variant = 'outlined', children, className, ...rest }: CardProps) {
   return (
-    <div {...rest} className={cx('lk-card', `lk-card--${variant}`, className)}>
+    <div
+      {...pick(rest, /^(data|aria)-/)}
+      className={cx('lk-card', `lk-card--${variant}`, className)}
+    >
       {children}
     </div>
   );
