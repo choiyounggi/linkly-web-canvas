@@ -1,0 +1,101 @@
+.root {
+  padding-top: 40px;
+  padding-right: 40px;
+  padding-bottom: 40px;
+  padding-left: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1023px) {
+  .root {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+}
+
+@media (max-width: 767px) {
+  .root {
+    padding-top: 16px;
+    padding-right: 16px;
+    padding-bottom: 16px;
+    padding-left: 16px;
+  }
+}
+
+.text1 {
+  font-size: 32px;
+  text-align: center;
+}
+
+@media (max-width: 767px) {
+  .text1 {
+    font-size: 24px;
+  }
+}
+
+.featureRow {
+  width: 960px;
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1023px) {
+  .featureRow {
+    align-self: stretch;
+    width: auto;
+  }
+}
+
+.card1 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (max-width: 1023px) {
+  .card1 {
+    flex: 0 1 auto;
+    width: 100%;
+    min-width: auto;
+  }
+}
+
+.card2 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (max-width: 1023px) {
+  .card2 {
+    flex: 0 1 auto;
+    width: 100%;
+    min-width: auto;
+  }
+}
+
+.card3 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (max-width: 1023px) {
+  .card3 {
+    flex: 0 1 auto;
+    width: 100%;
+    min-width: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .card3 {
+    min-height: 120px;
+  }
+}

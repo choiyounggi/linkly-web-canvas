@@ -21,16 +21,16 @@ const clampRows = (rows: number): number =>
   Number.isFinite(rows) ? Math.min(MAX_ROWS, Math.max(MIN_ROWS, Math.round(rows))) : DEFAULT_ROWS;
 
 export type TextareaProps = RootAttributes & {
-  label?: string;
-  placeholder?: string;
-  name?: string;
-  defaultValue?: string;
-  required?: boolean;
-  disabled?: boolean;
+  label?: string | undefined;
+  placeholder?: string | undefined;
+  name?: string | undefined;
+  defaultValue?: string | undefined;
+  required?: boolean | undefined;
+  disabled?: boolean | undefined;
   /** 1–50. */
-  rows?: number;
-  onChange?: (value: string) => void;
-  className?: string;
+  rows?: number | undefined;
+  onChange?: ((value: string) => void) | undefined;
+  className?: string | undefined;
 };
 
 /** Uncontrolled: `defaultValue` sets the starting text only. */

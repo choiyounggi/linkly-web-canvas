@@ -13,15 +13,15 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
   Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export type InputProps = RootAttributes & {
-  label?: string;
-  placeholder?: string;
-  type?: 'text' | 'email' | 'password' | 'number' | 'tel' | 'url';
-  name?: string;
-  defaultValue?: string;
-  required?: boolean;
-  disabled?: boolean;
-  onChange?: (value: string) => void;
-  className?: string;
+  label?: string | undefined;
+  placeholder?: string | undefined;
+  type?: 'text' | 'email' | 'password' | 'number' | 'tel' | 'url' | undefined;
+  name?: string | undefined;
+  defaultValue?: string | undefined;
+  required?: boolean | undefined;
+  disabled?: boolean | undefined;
+  onChange?: ((value: string) => void) | undefined;
+  className?: string | undefined;
 };
 
 /** Uncontrolled: `defaultValue` sets the starting text only. */

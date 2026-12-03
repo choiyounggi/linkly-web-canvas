@@ -156,7 +156,23 @@ importers:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15)
 
-  packages/codegen: {}
+  packages/codegen:
+    dependencies:
+      '@linkly/ir':
+        specifier: workspace:*
+        version: link:../ir
+      '@linkly/registry':
+        specifier: workspace:*
+        version: link:../registry
+      '@linkly/style':
+        specifier: workspace:*
+        version: link:../style
+      prettier:
+        specifier: 3.10.1
+        version: 3.10.1
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
 
   packages/importer: {}
 

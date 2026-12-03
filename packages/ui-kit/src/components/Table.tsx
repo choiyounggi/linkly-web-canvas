@@ -41,10 +41,10 @@ const cellText = (row: TableRow, key: string): string => {
 };
 
 export type TableProps = RootAttributes & {
-  columns?: TableColumn[];
-  rows?: TableRow[];
-  emptyText?: string;
-  className?: string;
+  columns?: TableColumn[] | undefined;
+  rows?: TableRow[] | undefined;
+  emptyText?: string | undefined;
+  className?: string | undefined;
 };
 
 export function Table({

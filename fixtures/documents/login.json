@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_login": { "id": "page_login", "name": "Login", "route": "/login", "root": "n_root" }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": { "token": "space.4" },
+        "align": "center",
+        "justify": "center",
+        "wrap": false
+      },
+      "style": {
+        "width": "fill",
+        "minHeight": 640,
+        "paddingTop": 48,
+        "paddingBottom": 48,
+        "background": { "token": "color.surface" }
+      },
+      "children": ["n_title", "n_form", "n_forgot"],
+      "meta": { "name": "Login Screen" }
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "로그인", "level": "1" },
+      "layout": { "mode": "none" },
+      "style": { "color": { "token": "color.text" } },
+      "children": []
+    },
+    "n_form": {
+      "id": "n_form",
+      "kind": "frame",
+      "tag": "form",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 12,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {
+        "width": 360,
+        "paddingTop": 24,
+        "paddingRight": 24,
+        "paddingBottom": 24,
+        "paddingLeft": 24,
+        "background": "#ffffff",
+        "borderRadius": 12,
+        "shadow": "0 1px 3px rgba(0, 0, 0, 0.12)"
+      },
+      "children": ["n_email", "n_password", "n_submit"],
+      "meta": { "name": "Login Form" }
+    },
+    "n_email": {
+      "id": "n_email",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Input" },
+      "props": {
+        "label": "이메일",
+        "type": "email",
+        "name": "email",
+        "placeholder": "jane@example.com",
+        "required": true
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": []
+    },
+    "n_password": {
+      "id": "n_password",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Input" },
+      "props": { "label": "비밀번호", "type": "password", "name": "password", "required": true },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": []
+    },
+    "n_submit": {
+      "id": "n_submit",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Button" },
+      "props": { "label": "로그인", "type": "submit", "size": "lg" },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "events": { "onClick": "onLogin" },
+      "children": [],
+      "meta": { "name": "Submit" }
+    },
+    "n_forgot": {
+      "id": "n_forgot",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Link" },
+      "props": { "label": "비밀번호를 잊으셨나요?", "href": "/forgot-password" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {
+    "color.surface": { "type": "color", "value": "#f5f6f8" },
+    "color.text": { "type": "color", "value": "#1f2328" },
+    "space.4": { "type": "number", "value": 16, "unit": "px" }
+  }
+}

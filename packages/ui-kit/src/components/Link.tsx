@@ -18,10 +18,10 @@ const isUnsafe = (href: string): boolean =>
   UNSAFE_SCHEME.test(href.replace(/[\s\p{Cc}]/gu, '').toLowerCase());
 
 export type LinkProps = RootAttributes & {
-  label?: string;
-  href?: string;
-  newTab?: boolean;
-  className?: string;
+  label?: string | undefined;
+  href?: string | undefined;
+  newTab?: boolean | undefined;
+  className?: string | undefined;
 };
 
 export function Link({

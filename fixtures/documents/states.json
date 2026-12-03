@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_profile": {
+      "id": "page_profile",
+      "name": "Profile Settings",
+      "route": "/settings/profile",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 12,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 24, "paddingRight": 24, "paddingBottom": 24, "paddingLeft": 24 },
+      "children": ["n_greeting", "n_nickname", "n_agree", "n_save"]
+    },
+    "n_greeting": {
+      "id": "n_greeting",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": { "bind": "user.name" }, "level": "2" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_nickname": {
+      "id": "n_nickname",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Input" },
+      "props": {
+        "label": "닉네임",
+        "name": "nickname",
+        "defaultValue": { "bind": "user.nickname" }
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 320, "borderColor": "#d0d7de", "borderWidth": 1 },
+      "states": { "focus": { "borderColor": { "token": "color.primary" } } },
+      "events": { "onChange": "onNicknameChange" },
+      "children": []
+    },
+    "n_agree": {
+      "id": "n_agree",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Checkbox" },
+      "props": { "label": "마케팅 메일 받기", "name": "marketing" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "states": { "disabled": { "opacity": 0.5 } },
+      "children": []
+    },
+    "n_save": {
+      "id": "n_save",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Button" },
+      "props": { "label": "저장", "disabled": { "bind": "saving" } },
+      "layout": { "mode": "none" },
+      "style": { "background": { "token": "color.primary" }, "color": "#ffffff" },
+      "states": {
+        "hover": { "background": { "token": "color.primary.hover" } },
+        "focus": { "shadow": "0 0 0 3px rgba(9, 105, 218, 0.3)" },
+        "disabled": { "background": "#8c959f", "opacity": 0.6 }
+      },
+      "events": { "onClick": "onSubmit" },
+      "children": [],
+      "meta": { "name": "Save Button" }
+    }
+  },
+  "components": {},
+  "tokens": {
+    "color.primary": { "type": "color", "value": "#0969da" },
+    "color.primary.hover": { "type": "color", "value": "#0550ae" }
+  }
+}

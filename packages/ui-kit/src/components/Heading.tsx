@@ -15,9 +15,9 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
 const LEVELS = ['1', '2', '3', '4', '5', '6'] as const;
 
 export type HeadingProps = RootAttributes & {
-  text?: string;
-  level?: (typeof LEVELS)[number];
-  className?: string;
+  text?: string | undefined;
+  level?: (typeof LEVELS)[number] | undefined;
+  className?: string | undefined;
 };
 
 export function Heading({ text = '제목', level = '2', className, ...rest }: HeadingProps) {

@@ -1,0 +1,28 @@
+import styles from './Dashboard.module.css';
+import { Card } from '@/design/components/Card';
+import { Heading } from '@/design/components/Heading';
+import { Text } from '@/design/components/Text';
+
+export interface DashboardViewProps {}
+
+export function DashboardView(props: DashboardViewProps) {
+  return (
+    <main className={styles.root}>
+      <h1 className={styles.text1}>대시보드</h1>
+      <section className={styles.statCards}>
+        <Card className={styles.card1} variant="elevated">
+          <Text className={styles.text2} text="가입자" />
+          <Heading text="1,234" level="2" />
+        </Card>
+        <Card className={styles.card2} variant="elevated">
+          <Text className={styles.text3} text="주문" />
+          <Heading text="56" level="2" />
+        </Card>
+        <Card className={styles.card3} variant="outlined">
+          <Text className={styles.text4} text="매출" />
+          <Heading text="₩7,890,000" level="2" />
+        </Card>
+      </section>
+    </main>
+  );
+}

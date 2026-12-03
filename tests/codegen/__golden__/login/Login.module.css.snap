@@ -1,0 +1,46 @@
+.loginScreen {
+  width: 100%;
+  min-height: 640px;
+  padding-top: 48px;
+  padding-bottom: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  background: var(--color-surface);
+}
+
+.heading1 {
+  color: var(--color-text);
+}
+
+.loginForm {
+  width: 360px;
+  padding-top: 24px;
+  padding-right: 24px;
+  padding-bottom: 24px;
+  padding-left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.input1 {
+  align-self: stretch;
+}
+
+.input2 {
+  align-self: stretch;
+}
+
+.submit {
+  align-self: stretch;
+}
