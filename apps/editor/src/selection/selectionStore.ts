@@ -109,3 +109,9 @@ export const selectionStore: SelectionStore = createSelectionStore();
 export function useSelection<T>(selector: (state: SelectionState) => T): T {
   return useStore(selectionStore, selector);
 }
+
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  // For e2e tests only, like window.__linklyStore. Dropped from production builds.
+  (window as Window & { __linklySelectionStore?: SelectionStore }).__linklySelectionStore =
+    selectionStore;
+}
