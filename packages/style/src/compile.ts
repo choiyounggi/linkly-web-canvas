@@ -10,7 +10,7 @@ import {
   type Style,
 } from '@linkly/ir';
 import { StyleError } from './errors';
-import { finite, safeText, valueToCss } from './values';
+import { checkTokenNames, finite, safeText, valueToCss } from './values';
 
 /** Desktop-first: each breakpoint applies at this width and below. */
 export const BREAKPOINTS = { tablet: 1023, mobile: 767 } as const satisfies Record<
@@ -268,19 +268,35 @@ function nodeCss(ctx: Context, className: string): string {
   const cls = checkClassName(className);
   const { node } = ctx;
   const blocks = [rule(`.${cls}`, declarations(node.style, ctx))];
+  const states: [InteractionState, Style, Decls][] = [];
   for (const state of STATE_ORDER) {
     const layer = node.states?.[state];
-    if (layer !== undefined) {
-      blocks.push(rule(stateSelector(state, cls), layerDeclarations(node.style, layer, ctx)));
-    }
+    if (layer === undefined) continue;
+    const decls = layerDeclarations(node.style, layer, ctx);
+    states.push([state, layer, decls]);
+    blocks.push(rule(stateSelector(state, cls), decls));
   }
+  // Properties a state rule inside an earlier @media rule set. A later state
+  // rule must restate them: they would otherwise win over its base state rule.
+  const restated = new Set<Property>();
   let lower = node.style;
   for (const bp of ['tablet', 'mobile'] as const) {
     const layer = node.responsive?.[bp];
     if (layer === undefined) continue;
-    const inner = rule(`.${cls}`, layerDeclarations(lower, layer, ctx), '  ');
-    if (inner !== '') blocks.push(`@media (max-width: ${BREAKPOINTS[bp]}px) {\n${inner}\n}`);
+    const rules = [rule(`.${cls}`, layerDeclarations(lower, layer, ctx), '  ')];
     lower = { ...lower, ...layer };
+    // The base state rules were computed over the desktop style; redo each state
+    // over the style up to this breakpoint and keep what differs.
+    for (const [state, stateLayer, base] of states) {
+      const decls: Decls = new Map();
+      for (const [prop, value] of layerDeclarations(lower, stateLayer, ctx)) {
+        if (base.get(prop) !== value || restated.has(prop)) decls.set(prop, value);
+      }
+      for (const prop of decls.keys()) restated.add(prop);
+      rules.push(rule(stateSelector(state, cls), decls, '  '));
+    }
+    const inner = rules.filter((r) => r !== '').join('\n\n');
+    if (inner !== '') blocks.push(`@media (max-width: ${BREAKPOINTS[bp]}px) {\n${inner}\n}`);
   }
   return blocks.filter((block) => block !== '').join('\n\n');
 }
@@ -317,12 +333,14 @@ const byKey = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * CSS for every node reachable from a page or component root, in tree order
  * (pages, then components, each sorted by id; children in order). A node
- * reached twice, which only a broken document has, is compiled once.
+ * reached twice, which only a broken document has, is compiled once. Throws
+ * TOKEN_NAME_COLLISION when two tokens map to the same CSS variable.
  */
 export function compileDocumentCss(
   doc: CanvasDocument,
   { classNameFor }: CompileDocumentOptions,
 ): string {
+  checkTokenNames(doc.tokens);
   const roots = [
     ...Object.keys(doc.pages)
       .sort(byKey)

@@ -74,9 +74,31 @@ function tokenValueToCss(name: string, token: TokenValue): string {
   return safeText(token.value, where);
 }
 
+/**
+ * Throws TOKEN_NAME_COLLISION when two token names become the same CSS
+ * variable ('a.b' and 'a-b' are both --a-b), which would let one silently
+ * overwrite the other. Returns the names sorted.
+ */
+export function checkTokenNames(tokens: CanvasDocument['tokens']): string[] {
+  const names = Object.keys(tokens).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const owner = new Map<string, string>();
+  for (const name of names) {
+    const cssName = cssVarName(name);
+    const other = owner.get(cssName);
+    if (other !== undefined) {
+      throw new StyleError(
+        'TOKEN_NAME_COLLISION',
+        `tokens ${JSON.stringify(other)} and ${JSON.stringify(name)} both become ${cssName}`,
+      );
+    }
+    owner.set(cssName, name);
+  }
+  return names;
+}
+
 /** `:root { --name: value; … }` in key order, or '' when there are no tokens. */
 export function tokensToCss(tokens: CanvasDocument['tokens']): string {
-  const names = Object.keys(tokens).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const names = checkTokenNames(tokens);
   if (names.length === 0) return '';
   const lines = names.map(
     (name) => `  ${cssVarName(name)}: ${tokenValueToCss(name, tokens[name] as TokenValue)};`,

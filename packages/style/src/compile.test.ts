@@ -446,6 +446,69 @@ describe('responsive', () => {
     expect(css).toContain('.c:hover {\n  background: #fff;\n}');
   });
 
+  it('redoes a state over the breakpoint style when the breakpoint changes what it derives', () => {
+    // tablet fill → flex: 1 1 0, which would beat hover width: 300 in a row.
+    const css = childCss({ width: 200 }, row(), {
+      responsive: { tablet: { width: 'fill' } },
+      states: { hover: { width: 300 } },
+    });
+    expect(css).toBe(
+      [
+        '.c {\n  width: 200px;\n}',
+        '.c:hover {\n  width: 300px;\n}',
+        '@media (max-width: 1023px) {\n  .c {\n    flex: 1 1 0;\n    width: auto;\n    min-width: 0;\n  }\n\n' +
+          '  .c:hover {\n    flex: 0 1 auto;\n    min-width: auto;\n  }\n}',
+      ].join('\n\n'),
+    );
+  });
+
+  it('writes the state rules after the breakpoint rule, in state order, with the disabled pair', () => {
+    const css = childCss({ width: 200 }, row(), {
+      responsive: { tablet: { width: 'fill' } },
+      states: { disabled: { width: 100 }, hover: { width: 300 } },
+    });
+    const media = css.slice(css.indexOf('@media'));
+    expect(media.indexOf('  .c {')).toBeLessThan(media.indexOf('  .c:hover {'));
+    expect(media.indexOf('  .c:hover {')).toBeLessThan(
+      media.indexOf('  .c:disabled, .c[aria-disabled="true"] {'),
+    );
+  });
+
+  it('restates a property an earlier state rule in the same @media set', () => {
+    // At tablet, hover sets border-style: dashed; active must restate none or
+    // hover + active would show dashed although active comes later.
+    const css = childCss({}, undefined, {
+      responsive: { tablet: { borderStyle: 'dashed' } },
+      states: { hover: { borderWidth: 2 }, active: { borderStyle: 'none' } },
+    });
+    expect(css.slice(css.indexOf('@media'))).toBe(
+      '@media (max-width: 1023px) {\n  .c {\n    border-style: dashed;\n  }\n\n' +
+        '  .c:hover {\n    border-style: dashed;\n  }\n\n' +
+        '  .c:active {\n    border-style: none;\n  }\n}',
+    );
+  });
+
+  it('restates at mobile what a tablet state rule set, even when it equals the base state', () => {
+    const css = childCss({}, undefined, {
+      responsive: { tablet: { borderStyle: 'dashed' }, mobile: { borderStyle: 'solid' } },
+      states: { hover: { borderWidth: 2 } },
+    });
+    const mobile = css.slice(css.indexOf('@media (max-width: 767px)'));
+    expect(css).toContain('.c:hover {\n  border-width: 2px;\n  border-style: solid;\n}');
+    expect(mobile).toBe(
+      '@media (max-width: 767px) {\n  .c {\n    border-style: solid;\n  }\n\n' +
+        '  .c:hover {\n    border-style: solid;\n  }\n}',
+    );
+  });
+
+  it('writes no @media block for an empty breakpoint, even with states', () => {
+    const css = childCss({ width: 200 }, row(), {
+      responsive: { tablet: {} },
+      states: { hover: { width: 300 } },
+    });
+    expect(css).toBe('.c {\n  width: 200px;\n}\n\n.c:hover {\n  width: 300px;\n}');
+  });
+
   it('rejects a missing token inside a breakpoint', () => {
     expect(
       styleError(() =>
@@ -533,6 +596,25 @@ describe('compileDocumentCss', () => {
       tokens: {},
     };
     expect(compileDocumentCss(doc, { classNameFor })).toBe('');
+  });
+
+  it('rejects two tokens that become the same CSS variable, naming both', () => {
+    const doc = docOf([node('a', { style: { color: { token: 'a.b' } } })], {
+      'a.b': { type: 'color', value: 'red' },
+      'a-b': { type: 'color', value: 'blue' },
+    });
+    const error = styleError(() => compileDocumentCss(doc, { classNameFor }));
+    expect(error.code).toBe('TOKEN_NAME_COLLISION');
+    expect(error.message).toContain('"a.b"');
+    expect(error.message).toContain('"a-b"');
+  });
+
+  it('accepts tokens whose CSS variables differ', () => {
+    const doc = docOf([node('a', { style: { color: { token: 'a.b' } } })], {
+      'a.b': { type: 'color', value: 'red' },
+      'a.c': { type: 'color', value: 'blue' },
+    });
+    expect(compileDocumentCss(doc, { classNameFor })).toBe('.lc-a {\n  color: var(--a-b);\n}');
   });
 
   it('rejects a child id that is not in the document', () => {

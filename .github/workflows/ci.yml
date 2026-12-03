@@ -42,6 +42,8 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # One install serves both e2e suites: editor and style pin the same
+      # @playwright/test version, so they share the same Chromium build.
       - run: pnpm --filter @linkly/editor exec playwright install --with-deps chromium
       - run: pnpm test:e2e
       - uses: actions/upload-artifact@v4
@@ -51,4 +53,6 @@ jobs:
           path: |
             apps/editor/playwright-report/
             apps/editor/test-results/
+            packages/style/playwright-report/
+            packages/style/test-results/
           retention-days: 7

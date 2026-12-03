@@ -20,6 +20,7 @@ describe('@linkly/style entry', () => {
 
   it('exports exactly the public API from the T1.2 table', () => {
     expect(Object.keys(entry).sort()).toEqual([
+      'BASE_CSS',
       'BREAKPOINTS',
       'PACKAGE_NAME',
       'StyleError',
@@ -28,6 +29,10 @@ describe('@linkly/style entry', () => {
       'cssVarName',
       'tokensToCss',
     ]);
+  });
+
+  it('exports BASE_CSS: border-box sizing for every element and pseudo-element', () => {
+    expect(entry.BASE_CSS).toBe('*, *::before, *::after {\n  box-sizing: border-box;\n}\n');
   });
 
   it('throws the exported StyleError class', () => {

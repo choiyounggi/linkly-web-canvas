@@ -103,6 +103,28 @@ describe('tokensToCss', () => {
     },
   );
 
+  it('rejects two tokens that become the same CSS variable, naming both', () => {
+    const error = styleError(() =>
+      tokensToCss({
+        'a.b': { type: 'color', value: 'red' },
+        'a-b': { type: 'color', value: 'blue' },
+      }),
+    );
+    expect(error.code).toBe('TOKEN_NAME_COLLISION');
+    expect(error.message).toContain('"a.b"');
+    expect(error.message).toContain('"a-b"');
+    expect(error.message).toContain('--a-b');
+  });
+
+  it('accepts tokens whose CSS variables differ', () => {
+    expect(
+      tokensToCss({
+        'a.b': { type: 'color', value: 'red' },
+        'a.c': { type: 'color', value: 'blue' },
+      }),
+    ).toBe(':root {\n  --a-b: red;\n  --a-c: blue;\n}');
+  });
+
   it('rejects a non-finite number token', () => {
     expect(
       styleError(() => tokensToCss({ 'space.x': { type: 'number', value: NaN, unit: 'px' } })).code,
