@@ -16,6 +16,10 @@ const EMPTY_TSX = ts.createSourceFile(
   ts.ScriptKind.TSX,
 );
 
+/** One node as code, e.g. a type node to compare two types by text. */
+export const printNode = (node: ts.Node): string =>
+  printer.printNode(ts.EmitHint.Unspecified, node, EMPTY_TSX);
+
 /** Each group's statements on consecutive lines, a blank line between groups. */
 export function printStatements(groups: readonly (readonly ts.Statement[])[]): string {
   return groups

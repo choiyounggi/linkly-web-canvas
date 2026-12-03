@@ -42,7 +42,7 @@ function numberLiteral(n: number): ts.Expression {
     : positive;
 }
 
-function propertyName(key: string): ts.PropertyName {
+export function propertyName(key: string): ts.PropertyName {
   // `{ __proto__: x }` would set the prototype instead of a property.
   if (key === '__proto__') return f.createComputedPropertyName(f.createStringLiteral(key));
   return IDENTIFIER.test(key) ? f.createIdentifier(key) : f.createStringLiteral(key);
