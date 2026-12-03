@@ -82,7 +82,11 @@ function writeWorkspace(
     write(
       entryOf(name),
       [
-        ...specifiers.map((s, i) => `import dep${i} from '${s}';`),
+        // ui-kit may import registry for types only (ui-kit-registry-type-only).
+        ...specifiers.map(
+          (s, i) =>
+            `import ${name === 'ui-kit' && s === `${WORKSPACE}registry` ? 'type ' : ''}dep${i} from '${s}';`,
+        ),
         `export const PACKAGE_NAME = '${WORKSPACE}${name}';`,
         `export const DEPS = [${specifiers.map((_, i) => `dep${i}`).join(', ')}];`,
         '',
@@ -109,6 +113,11 @@ const FAIL_CASES: Record<string, string> = {
   'package-imports-app': 'no-package-imports-app',
   circular: 'no-circular',
   'ir-imports-node-builtin': 'ir-external-only-zod',
+  'ui-kit-registry-runtime-import': 'ui-kit-registry-type-only',
+  'ui-kit-component-imports-sibling': 'ui-kit-components-standalone',
+  'ui-kit-component-imports-workspace': 'ui-kit-components-standalone',
+  'ui-kit-registry-value-reexport': 'ui-kit-registry-type-only',
+  'ui-kit-component-dynamic-import': 'ui-kit-components-standalone',
 };
 
 /**
@@ -166,6 +175,57 @@ describe('dependency boundaries', () => {
     expect(style?.dependencies.map((d) => [d.module, d.resolved])).toContainEqual([
       '@linkly/ir',
       'packages/ir/src/index.ts',
+    ]);
+  });
+
+  it.each([
+    [
+      'ui-kit-registry-runtime-import',
+      'ui-kit-registry-type-only',
+      'packages/ui-kit/src/manifests.ts',
+      'packages/registry/src/index.ts',
+    ],
+    [
+      'ui-kit-component-imports-sibling',
+      'ui-kit-components-standalone',
+      'packages/ui-kit/src/components/Card.ts',
+      'packages/ui-kit/src/components/Button.ts',
+    ],
+    [
+      // Type-only, so ui-kit-registry-type-only stays quiet; the standalone rule still fires.
+      'ui-kit-component-imports-workspace',
+      'ui-kit-components-standalone',
+      'packages/ui-kit/src/components/Button.ts',
+      'packages/registry/src/index.ts',
+    ],
+    [
+      // `export { x } from` loads registry at runtime just like a value import.
+      'ui-kit-registry-value-reexport',
+      'ui-kit-registry-type-only',
+      'packages/ui-kit/src/index.ts',
+      'packages/registry/src/index.ts',
+    ],
+    [
+      'ui-kit-component-dynamic-import',
+      'ui-kit-components-standalone',
+      'packages/ui-kit/src/components/Card.ts',
+      'packages/ui-kit/src/components/Button.ts',
+    ],
+  ])('fail fixture "%s" reports only %s, on %s → %s', async (fixture, rule, from, to) => {
+    const baseDir = join(FIXTURES, 'fail', fixture);
+    const { violations } = await cruiseAt(baseDir, ['packages']);
+    expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([[rule, from, to]]);
+  });
+
+  it('pass-ui-kit fixture (type-only registry import, test files importing anything) has 0 violations', async () => {
+    const baseDir = join(FIXTURES, 'pass-ui-kit');
+    const { violations, modulesCruised, modules } = await cruiseAt(baseDir, ['packages']);
+    // registry + manifests(.test) + Button(.test): proves the cruise selected the tree.
+    expect(modulesCruised).toBe(5);
+    expect(violations).toEqual([]);
+    const manifests = modules.find((m) => m.source === 'packages/ui-kit/src/manifests.ts');
+    expect(manifests?.dependencies.map((d) => d.dependencyTypes)).toEqual([
+      expect.arrayContaining(['type-only']),
     ]);
   });
 
@@ -314,6 +374,92 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
       const { violations } = await cruiseAt(baseDir, ['packages']);
       expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
         ['ir-external-only-zod', entryOf('ir'), `node_modules/lodash/${stubMain}`],
+      ]);
+    },
+  );
+
+  /** Adds packages/ui-kit/src/<file> with `source`, plus a stub npm package per name in `npm`. */
+  const addUiKitFile = (
+    baseDir: string,
+    file: string,
+    source: string,
+    npm: string[] = [],
+  ): string => {
+    const path = `packages/ui-kit/src/${file}`;
+    mkdirSync(dirname(join(baseDir, path)), { recursive: true });
+    writeFileSync(join(baseDir, path), source);
+    for (const name of npm) {
+      mkdirSync(join(baseDir, 'node_modules', name), { recursive: true });
+      writeFileSync(join(baseDir, 'node_modules', name, 'package.json'), JSON.stringify({ name }));
+      writeFileSync(join(baseDir, 'node_modules', name, 'index.js'), 'module.exports = {};\n');
+      writeFileSync(
+        join(baseDir, 'node_modules', name, 'jsx-runtime.js'),
+        'module.exports = {};\n',
+      );
+    }
+    return path;
+  };
+
+  it('ui-kit importing @linkly/registry by value (not import type) is reported', async () => {
+    const baseDir = workspace({ 'ui-kit': ['@linkly/registry'] });
+    addUiKitFile(
+      baseDir,
+      'index.ts',
+      "import { x } from '@linkly/registry';\nexport const Y = x;\n",
+    );
+    const { violations } = await cruiseAt(baseDir, ['packages']);
+    expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+      ['ui-kit-registry-type-only', entryOf('ui-kit'), entryOf('registry')],
+    ]);
+  });
+
+  it('a ui-kit test file may import @linkly/registry by value', async () => {
+    const baseDir = workspace({ 'ui-kit': ['@linkly/registry'] });
+    const source = addUiKitFile(
+      baseDir,
+      'pack.test.ts',
+      "import { createRegistry } from '@linkly/registry';\nexport const R = createRegistry;\n",
+    );
+    const { violations, modules } = await cruiseAt(baseDir, ['packages']);
+    expect(violations).toEqual([]);
+    const test = modules.find((m) => m.source === source);
+    expect(test?.dependencies.map((d) => d.resolved)).toEqual([entryOf('registry')]);
+  });
+
+  it('a ui-kit component may import react and react/jsx-runtime', async () => {
+    const baseDir = workspace({});
+    const source = addUiKitFile(
+      baseDir,
+      'components/Button.tsx',
+      "import { useId } from 'react';\nimport { jsx } from 'react/jsx-runtime';\nexport const B = [useId, jsx];\n",
+      ['react'],
+    );
+    const { violations, modules } = await cruiseAt(baseDir, ['packages']);
+    expect(violations).toEqual([]);
+    const button = modules.find((m) => m.source === source);
+    expect(button?.dependencies.map((d) => d.resolved).sort()).toEqual([
+      'node_modules/react/index.js',
+      'node_modules/react/jsx-runtime.js',
+    ]);
+  });
+
+  it.each([
+    ['react-dom', "import d from 'react-dom';", 'node_modules/react-dom/index.js'],
+    ['a node built-in', "import d from 'node:path';", 'path'],
+    ['@linkly/registry (type-only)', "import type d from '@linkly/registry';", entryOf('registry')],
+  ])(
+    'a ui-kit component importing %s is reported by ui-kit-components-standalone',
+    async (_label, line, to) => {
+      const baseDir = workspace({ 'ui-kit': ['@linkly/registry'] });
+      const source = addUiKitFile(
+        baseDir,
+        'components/Card.tsx',
+        `${line}\nexport const C = 1;\n`,
+        ['react-dom'],
+      );
+      const { violations } = await cruiseAt(baseDir, ['packages']);
+      expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+        ['ui-kit-components-standalone', source, to],
       ]);
     },
   );
