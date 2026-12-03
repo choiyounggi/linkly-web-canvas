@@ -1,0 +1,247 @@
+// The editor's single source of truth. Every edit is an IR op that goes
+// through dispatch; undo, redo, drag transactions, the canvas runtime and
+// saving (through subscribeOps) all branch off here.
+import {
+  applyOps,
+  createEmptyDocument,
+  OpError,
+  type Breakpoint,
+  type CanvasDocument,
+  type NodeId,
+  type Op,
+} from '@linkly/ir';
+import { createStore, type StoreApi } from 'zustand/vanilla';
+import { buildParentIndex, updateParentIndexForOps } from './parentIndex';
+
+/** Oldest entries are dropped once the undo stack would grow past this. */
+export const UNDO_LIMIT = 500;
+
+export interface HistoryEntry {
+  label: string;
+  /** Applied in order to redo. */
+  ops: Op[];
+  /** Already reversed: applied in order to undo. */
+  inverses: Op[];
+}
+
+/** A transaction in progress; same shape as the entry commit will make. */
+export type Transaction = HistoryEntry;
+
+export type StoreErrorCode =
+  'TRANSACTION_ACTIVE' | 'NO_TRANSACTION' | 'NOTHING_TO_UNDO' | 'NOTHING_TO_REDO';
+
+export type StoreResult = { ok: true } | { ok: false; error: OpError | StoreErrorCode };
+
+export type OpSource = 'dispatch' | 'undo' | 'redo' | 'cancel';
+
+export interface OpEvent {
+  /** The ops that were applied, in order. */
+  ops: Op[];
+  /** Already reversed: applying them in order undoes `ops`. */
+  inverses: Op[];
+  source: OpSource;
+  /** docVersion after the ops were applied. */
+  docVersion: number;
+}
+
+export type OpListener = (event: OpEvent) => void;
+
+export interface DispatchOptions {
+  /** Shown in the history; defaults to the op types. Ignored inside a transaction. */
+  label?: string;
+}
+
+export interface EditorState {
+  doc: CanvasDocument;
+  /** +1 every time an op actually changes `doc`; 0 after loadDocument. */
+  docVersion: number;
+  undoStack: readonly HistoryEntry[];
+  redoStack: readonly HistoryEntry[];
+  transaction: Transaction | null;
+  breakpoint: Breakpoint;
+
+  dispatch: (opOrOps: Op | readonly Op[], options?: DispatchOptions) => StoreResult;
+  beginTransaction: (label: string) => StoreResult;
+  commitTransaction: () => StoreResult;
+  cancelTransaction: () => StoreResult;
+  undo: () => StoreResult;
+  redo: () => StoreResult;
+  /** Replaces the document, clears history and any transaction, resets docVersion to 0. */
+  loadDocument: (doc: CanvasDocument) => void;
+  setBreakpoint: (breakpoint: Breakpoint) => void;
+  /** O(1). Undefined for page and component roots and for unknown ids. */
+  getParent: (id: NodeId) => NodeId | undefined;
+  /** Called after every change made by ops; returns the unsubscribe function. */
+  subscribeOps: (listener: OpListener) => () => void;
+}
+
+export type EditorStore = StoreApi<EditorState>;
+
+export interface CreateEditorStoreOptions {
+  /** Defaults to createEmptyDocument(). */
+  doc?: CanvasDocument;
+  /** Receives what an op listener throws. Defaults to console.error. */
+  onListenerError?: (error: unknown) => void;
+}
+
+export const selectCanUndo = (state: EditorState): boolean =>
+  state.transaction === null && state.undoStack.length > 0;
+
+export const selectCanRedo = (state: EditorState): boolean =>
+  state.transaction === null && state.redoStack.length > 0;
+
+const ok: StoreResult = { ok: true };
+const fail = (error: OpError | StoreErrorCode): StoreResult => ({ ok: false, error });
+
+const pushBounded = (stack: readonly HistoryEntry[], entry: HistoryEntry): HistoryEntry[] => {
+  const next = [...stack, entry];
+  return next.length > UNDO_LIMIT ? next.slice(next.length - UNDO_LIMIT) : next;
+};
+
+export function createEditorStore(options: CreateEditorStoreOptions = {}): EditorStore {
+  const reportListenerError =
+    options.onListenerError ??
+    ((error: unknown) => {
+      console.error('An op listener threw:', error);
+    });
+  const initialDoc = options.doc ?? createEmptyDocument();
+  let parentIndex = buildParentIndex(initialDoc);
+  const listeners = new Set<OpListener>();
+
+  return createStore<EditorState>()((set, get) => {
+    const notify = (event: OpEvent): void => {
+      for (const listener of [...listeners]) {
+        try {
+          listener(event);
+        } catch (error) {
+          reportListenerError(error);
+        }
+      }
+    };
+
+    /**
+     * Applies `ops` to the current doc. On success the doc, docVersion and
+     * parent index are updated together with `extra`, and listeners hear
+     * about it; on an OpError nothing changes. `extra` gets changed = false
+     * when the ops left the doc as it was (then no version bump, no event).
+     */
+    const apply = (
+      ops: readonly Op[],
+      source: OpSource,
+      extra: (inverses: Op[], changed: boolean) => Partial<EditorState>,
+    ): StoreResult => {
+      const { doc, docVersion } = get();
+      let result;
+      try {
+        result = applyOps(doc, ops);
+      } catch (error) {
+        if (error instanceof OpError) return fail(error);
+        throw error;
+      }
+      const changed = result.doc !== doc;
+      if (!changed) {
+        set(extra(result.inverses, false));
+        return ok;
+      }
+      updateParentIndexForOps(parentIndex, ops, result.inverses);
+      const nextVersion = docVersion + 1;
+      set({ ...extra(result.inverses, true), doc: result.doc, docVersion: nextVersion });
+      // Copies, so a listener that mutates its event cannot corrupt the history.
+      notify({ ops: [...ops], inverses: [...result.inverses], source, docVersion: nextVersion });
+      return ok;
+    };
+
+    return {
+      doc: initialDoc,
+      docVersion: 0,
+      undoStack: [],
+      redoStack: [],
+      transaction: null,
+      breakpoint: 'desktop',
+
+      dispatch: (opOrOps, dispatchOptions = {}) => {
+        const ops: Op[] = Array.isArray(opOrOps) ? [...opOrOps] : [opOrOps as Op];
+        return apply(ops, 'dispatch', (inverses, changed) => {
+          if (!changed) return {};
+          const { transaction, undoStack } = get();
+          if (transaction !== null) {
+            // Newer inverses go first so the whole list undoes newest-first.
+            return {
+              transaction: {
+                ...transaction,
+                ops: [...transaction.ops, ...ops],
+                inverses: [...inverses, ...transaction.inverses],
+              },
+            };
+          }
+          const label = dispatchOptions.label ?? ops.map((op) => op.t).join(', ');
+          return { undoStack: pushBounded(undoStack, { label, ops, inverses }), redoStack: [] };
+        });
+      },
+
+      beginTransaction: (label) => {
+        if (get().transaction !== null) return fail('TRANSACTION_ACTIVE');
+        set({ transaction: { label, ops: [], inverses: [] } });
+        return ok;
+      },
+
+      commitTransaction: () => {
+        const { transaction, undoStack } = get();
+        if (transaction === null) return fail('NO_TRANSACTION');
+        if (transaction.ops.length === 0) {
+          set({ transaction: null });
+          return ok;
+        }
+        set({ transaction: null, undoStack: pushBounded(undoStack, transaction), redoStack: [] });
+        return ok;
+      },
+
+      cancelTransaction: () => {
+        const { transaction } = get();
+        if (transaction === null) return fail('NO_TRANSACTION');
+        return apply(transaction.inverses, 'cancel', () => ({ transaction: null }));
+      },
+
+      undo: () => {
+        const { transaction, undoStack } = get();
+        if (transaction !== null) return fail('TRANSACTION_ACTIVE');
+        const entry = undoStack.at(-1);
+        if (entry === undefined) return fail('NOTHING_TO_UNDO');
+        return apply(entry.inverses, 'undo', () => ({
+          undoStack: undoStack.slice(0, -1),
+          redoStack: [...get().redoStack, entry],
+        }));
+      },
+
+      redo: () => {
+        const { transaction, redoStack } = get();
+        if (transaction !== null) return fail('TRANSACTION_ACTIVE');
+        const entry = redoStack.at(-1);
+        if (entry === undefined) return fail('NOTHING_TO_REDO');
+        return apply(entry.ops, 'redo', () => ({
+          undoStack: pushBounded(get().undoStack, entry),
+          redoStack: redoStack.slice(0, -1),
+        }));
+      },
+
+      loadDocument: (doc) => {
+        parentIndex = buildParentIndex(doc);
+        set({ doc, docVersion: 0, undoStack: [], redoStack: [], transaction: null });
+      },
+
+      setBreakpoint: (breakpoint) => {
+        set({ breakpoint });
+      },
+
+      getParent: (id) => parentIndex.get(id),
+
+      subscribeOps: (listener) => {
+        const entry = (event: OpEvent) => listener(event);
+        listeners.add(entry);
+        return () => {
+          listeners.delete(entry);
+        };
+      },
+    };
+  });
+}
