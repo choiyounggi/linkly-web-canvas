@@ -1,0 +1,414 @@
+// Connects the editor store to the server: loads the project when the editor
+// opens, then sends every saved edit as an op batch, 1 s after the last edit.
+// One request at a time, so the server sees batches in the order they were made.
+import { parseDocument, type CanvasDocument, type Op } from '@linkly/ir';
+import type { EditorStore, OpEvent } from '../store';
+
+/** Quiet time after the last edit before the queued ops are sent. */
+export const DEBOUNCE_MS = 1000;
+/** The server's limit per request; longer queues go out as several batches. */
+export const MAX_BATCH_OPS = 500;
+/** Wait before retry n (1-based); the last value repeats. */
+export const RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 4000, 8000, 16000, 30000];
+export const NEW_PROJECT_NAME = '제목 없음';
+export const NOT_FOUND_NOTICE = '요청한 프로젝트를 찾지 못해 새 프로젝트를 만들었습니다.';
+export const RELOAD_FAILED_NOTICE = '다시 불러오지 못했습니다. 잠시 후 다시 시도하세요.';
+
+/**
+ * saved: nothing waiting. saving: ops queued or on the way. offline: a send
+ * failed (network or 5xx) and is being retried. error: the server refused a
+ * batch; nothing more is sent. conflict: the project changed elsewhere;
+ * nothing more is sent until reload().
+ */
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error' | 'conflict';
+export type LoadPhase = 'loading' | 'ready' | 'failed';
+
+export interface PersistenceState {
+  phase: LoadPhase;
+  status: SaveStatus;
+  projectId: string | null;
+  /** One line for the user, e.g. why a new project was made. */
+  notice: string | null;
+}
+
+export interface FetchResponse {
+  ok: boolean;
+  status: number;
+  json: () => Promise<unknown>;
+}
+export type FetchLike = (url: string, init?: RequestInit) => Promise<FetchResponse>;
+
+export interface Timers {
+  setTimeout: (callback: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+}
+
+/** Where the project id lives: the page URL by default. */
+export interface UrlAccess {
+  get: () => string;
+  replace: (url: string) => void;
+}
+
+export interface CreatePersistenceOptions {
+  store: EditorStore;
+  fetch: FetchLike;
+  /** Prefix of every request path, e.g. '/api'. */
+  baseUrl: string;
+  timers?: Timers;
+  url?: UrlAccess;
+  /** One per tab; defaults to crypto.randomUUID(). */
+  clientId?: string;
+  newBatchId?: () => string;
+}
+
+export interface Persistence {
+  getState: () => PersistenceState;
+  /** Returns the unsubscribe function. */
+  subscribe: (listener: () => void) => () => void;
+  /** Loads (or creates) the project. Safe to call again after a failed load. */
+  start: () => Promise<void>;
+  /** Only in a conflict: replaces the document with the server's and drops unsent ops. */
+  reload: () => Promise<void>;
+  /** True while some edit has not been confirmed by the server. */
+  hasUnsavedChanges: () => boolean;
+  dispose: () => void;
+}
+
+interface Batch {
+  batchId: string;
+  baseVersion: number;
+  ops: Op[];
+  inverses: Op[];
+}
+
+interface LoadedProject {
+  id: string;
+  version: number;
+  document: CanvasDocument;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** The `?project=` id of `href` when it is a UUID the server accepts, else null. */
+export function readProjectId(href: string): string | null {
+  const value = new URL(href, 'http://localhost').searchParams.get('project');
+  return value !== null && UUID.test(value) ? value : null;
+}
+
+/** `href` (path, query and hash only) with `?project=` set to `id`. */
+export function withProjectId(href: string, id: string): string {
+  const url = new URL(href, 'http://localhost');
+  url.searchParams.set('project', id);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
+ * The store's inverses are in undo order (last op's inverse first); the
+ * server wants inverses[i] to undo ops[i]. Pairs each op with its inverse.
+ */
+export function pairOps(event: Pick<OpEvent, 'ops' | 'inverses'>): {
+  ops: Op[];
+  inverses: Op[];
+} {
+  if (event.ops.length !== event.inverses.length) {
+    throw new Error(
+      `An op event has ${event.ops.length} ops but ${event.inverses.length} inverses.`,
+    );
+  }
+  return { ops: [...event.ops], inverses: [...event.inverses].reverse() };
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number) {
+    super(`The server answered ${status}.`);
+  }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
+
+const isVersion = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+const defaultTimers: Timers = {
+  setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
+  clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
+const defaultUrl: UrlAccess = {
+  get: () => window.location.href,
+  replace: (url) => window.history.replaceState(window.history.state, '', url),
+};
+
+export function createPersistence(options: CreatePersistenceOptions): Persistence {
+  const { store, baseUrl } = options;
+  const timers = options.timers ?? defaultTimers;
+  const url = options.url ?? defaultUrl;
+  const clientId = options.clientId ?? crypto.randomUUID();
+  const newBatchId = options.newBatchId ?? (() => crypto.randomUUID());
+
+  let state: PersistenceState = {
+    phase: 'loading',
+    status: 'saved',
+    projectId: null,
+    notice: null,
+  };
+  const listeners = new Set<() => void>();
+  const setState = (patch: Partial<PersistenceState>): void => {
+    state = { ...state, ...patch };
+    for (const listener of [...listeners]) listener();
+  };
+
+  /** The server's version: the seq of the last op it has from us. */
+  let version = 0;
+  /** Ops not yet in a batch, inverses already in op order. */
+  let pendingOps: Op[] = [];
+  let pendingInverses: Op[] = [];
+  /** The batch being sent or retried; kept until the server accepts it. */
+  let inflight: Batch | null = null;
+  let sending = false;
+  /** The debounce ran out: queued ops may go out. */
+  let due = false;
+  let debounceTimer: unknown = null;
+  let retryTimer: unknown = null;
+  let retryAttempt = 0;
+  /** Bumped by reload and dispose so late answers from before are ignored. */
+  let generation = 0;
+  let disposed = false;
+  let loading: Promise<void> | null = null;
+
+  const clearTimer = (handle: unknown): null => {
+    if (handle !== null) timers.clearTimeout(handle);
+    return null;
+  };
+
+  const resetQueue = (): void => {
+    pendingOps = [];
+    pendingInverses = [];
+    inflight = null;
+    sending = false;
+    due = false;
+    retryAttempt = 0;
+    debounceTimer = clearTimer(debounceTimer);
+    retryTimer = clearTimer(retryTimer);
+  };
+
+  const requestJson = async (
+    path: string,
+    init?: { method: string; body: unknown },
+  ): Promise<{ status: number; ok: boolean; body: unknown }> => {
+    const response = await options.fetch(
+      `${baseUrl}${path}`,
+      init === undefined
+        ? undefined
+        : {
+            method: init.method,
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(init.body),
+          },
+    );
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      // A body that is not JSON is treated like an empty one.
+    }
+    return { status: response.status, ok: response.ok, body };
+  };
+
+  const fetchProject = async (id: string): Promise<LoadedProject | 'not-found'> => {
+    const { status, ok, body } = await requestJson(`/projects/${id}`);
+    if (status === 404) return 'not-found';
+    if (!ok) throw new HttpError(status);
+    if (!isRecord(body) || !isVersion(body['version'])) {
+      throw new Error('The project response has no valid version.');
+    }
+    const parsed = parseDocument(body['document']);
+    if (!parsed.ok) throw new Error('The project document is not valid.');
+    return { id, version: body['version'], document: parsed.doc };
+  };
+
+  const createProject = async (): Promise<string> => {
+    const { ok, status, body } = await requestJson('/projects', {
+      method: 'POST',
+      body: { name: NEW_PROJECT_NAME },
+    });
+    if (!ok) throw new HttpError(status);
+    if (!isRecord(body) || typeof body['id'] !== 'string' || !UUID.test(body['id'])) {
+      throw new Error('The new project response has no valid id.');
+    }
+    return body['id'];
+  };
+
+  const applyLoaded = (project: LoadedProject, notice: string | null): void => {
+    resetQueue();
+    version = project.version;
+    store.getState().loadDocument(project.document);
+    setState({ phase: 'ready', status: 'saved', projectId: project.id, notice });
+  };
+
+  const load = async (): Promise<void> => {
+    const myGeneration = generation;
+    setState({ phase: 'loading', notice: null });
+    try {
+      const href = url.get();
+      const requested = readProjectId(href);
+      let notice: string | null = null;
+      if (requested !== null) {
+        const project = await fetchProject(requested);
+        if (myGeneration !== generation) return;
+        if (project !== 'not-found') {
+          applyLoaded(project, null);
+          return;
+        }
+        notice = NOT_FOUND_NOTICE;
+      }
+      const id = await createProject();
+      if (myGeneration !== generation) return;
+      url.replace(withProjectId(href, id));
+      // The server makes the starting document (its node ids are random), so read it back.
+      const project = await fetchProject(id);
+      if (myGeneration !== generation) return;
+      if (project === 'not-found') throw new HttpError(404);
+      applyLoaded(project, notice);
+    } catch (error) {
+      if (myGeneration !== generation) return;
+      console.error('Could not load the project:', error);
+      setState({ phase: 'failed', status: 'error' });
+    }
+  };
+
+  const scheduleRetry = (): void => {
+    const delay = RETRY_DELAYS_MS[Math.min(retryAttempt, RETRY_DELAYS_MS.length - 1)] ?? 30000;
+    retryAttempt += 1;
+    setState({ status: 'offline' });
+    retryTimer = timers.setTimeout(() => {
+      retryTimer = null;
+      pump();
+    }, delay);
+  };
+
+  const send = async (batch: Batch): Promise<void> => {
+    const myGeneration = generation;
+    sending = true;
+    let result: { status: number; ok: boolean; body: unknown };
+    try {
+      result = await requestJson(`/projects/${state.projectId}/ops`, {
+        method: 'POST',
+        body: {
+          baseVersion: batch.baseVersion,
+          clientId,
+          batchId: batch.batchId,
+          ops: batch.ops,
+          inverses: batch.inverses,
+        },
+      });
+    } catch {
+      if (myGeneration !== generation) return;
+      sending = false;
+      scheduleRetry();
+      return;
+    }
+    if (myGeneration !== generation) return;
+    sending = false;
+    const { status, ok, body } = result;
+    if (ok && isRecord(body) && isVersion(body['version'])) {
+      version = body['version'];
+      inflight = null;
+      retryAttempt = 0;
+      setState({ status: pendingOps.length === 0 ? 'saved' : 'saving' });
+      pump();
+      return;
+    }
+    if (status >= 500) {
+      scheduleRetry();
+      return;
+    }
+    const conflict = status === 409 && isRecord(body) && body['error'] === 'VERSION_CONFLICT';
+    console.error(`Saving was refused (${status}):`, body);
+    setState({ status: conflict ? 'conflict' : 'error' });
+  };
+
+  /** Sends the next batch if nothing blocks it. */
+  function pump(): void {
+    if (disposed || state.phase !== 'ready' || sending || retryTimer !== null) return;
+    if (state.status === 'error' || state.status === 'conflict') return;
+    if (inflight === null) {
+      if (!due || pendingOps.length === 0) return;
+      inflight = {
+        batchId: newBatchId(),
+        baseVersion: version,
+        ops: pendingOps.slice(0, MAX_BATCH_OPS),
+        inverses: pendingInverses.slice(0, MAX_BATCH_OPS),
+      };
+      pendingOps = pendingOps.slice(MAX_BATCH_OPS);
+      pendingInverses = pendingInverses.slice(MAX_BATCH_OPS);
+    }
+    void send(inflight);
+  }
+
+  const onOps = (event: OpEvent): void => {
+    if (state.phase !== 'ready' || event.ops.length === 0) return;
+    // A transaction's ops go out once, as its 'commit' event; a cancel undoes
+    // ops that were never sent.
+    if (event.source === 'cancel') return;
+    if (event.source === 'dispatch' && store.getState().transaction !== null) return;
+    const paired = pairOps(event);
+    pendingOps = [...pendingOps, ...paired.ops];
+    pendingInverses = [...pendingInverses, ...paired.inverses];
+    if (state.status === 'saved') setState({ status: 'saving' });
+    due = false;
+    debounceTimer = clearTimer(debounceTimer);
+    debounceTimer = timers.setTimeout(() => {
+      debounceTimer = null;
+      due = true;
+      pump();
+    }, DEBOUNCE_MS);
+  };
+
+  const unsubscribe = store.getState().subscribeOps(onOps);
+
+  return {
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start: () => {
+      if (disposed) return Promise.resolve();
+      if (loading === null || state.phase === 'failed') {
+        loading = load();
+      }
+      return loading;
+    },
+    reload: async () => {
+      // Only a conflict stops sending for good; anything else could have a request in flight.
+      if (disposed || state.projectId === null || state.status !== 'conflict') return;
+      generation += 1;
+      const myGeneration = generation;
+      // The kept ops are dropped only once the server's document is in hand.
+      try {
+        const project = await fetchProject(state.projectId);
+        if (myGeneration !== generation) return;
+        if (project === 'not-found') throw new HttpError(404);
+        applyLoaded(project, null);
+      } catch (error) {
+        if (myGeneration !== generation) return;
+        console.error('Could not reload the project:', error);
+        setState({ notice: RELOAD_FAILED_NOTICE });
+      }
+    },
+    hasUnsavedChanges: () => pendingOps.length > 0 || inflight !== null,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      generation += 1;
+      unsubscribe();
+      debounceTimer = clearTimer(debounceTimer);
+      retryTimer = clearTimer(retryTimer);
+      listeners.clear();
+    },
+  };
+}
