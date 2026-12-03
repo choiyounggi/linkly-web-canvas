@@ -10,3 +10,11 @@ export {
   propSpecSchema,
 } from './schema';
 export { defineComponent } from './define';
+export {
+  createRegistry,
+  PRIORITY_CATEGORIES,
+  type Listener,
+  type ListOptions,
+  type Registry,
+  type RegistryOptions,
+} from './registry';

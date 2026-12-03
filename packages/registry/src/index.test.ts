@@ -16,11 +16,13 @@ describe('@linkly/registry entry', () => {
     expect(Object.keys(entry).sort()).toEqual(
       [
         'PACKAGE_NAME',
+        'PRIORITY_CATEGORIES',
         'REGISTRY_ERROR_CODES',
         'RegistryError',
         'componentManifestSchema',
         'componentNameSchema',
         'componentPackSchema',
+        'createRegistry',
         'defineComponent',
         'propNameSchema',
         'propSpecSchema',
