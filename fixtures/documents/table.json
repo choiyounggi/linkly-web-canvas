@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_users": { "id": "page_users", "name": "User List", "route": "/users", "root": "n_root" }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 16,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 24, "paddingRight": 24, "paddingBottom": 24, "paddingLeft": 24 },
+      "children": ["n_title", "n_table", "n_archive_title", "n_archive"]
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "사용자 목록", "level": "1" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_table": {
+      "id": "n_table",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Table" },
+      "props": {
+        "columns": [
+          { "key": "name", "header": "이름" },
+          { "key": "email", "header": "이메일" },
+          { "key": "role", "header": "권한" }
+        ],
+        "rows": [
+          { "name": "Jane Doe", "email": "jane@example.com", "role": "관리자" },
+          { "name": "John Roe", "email": "john@example.com", "role": "멤버" }
+        ],
+        "emptyText": "사용자가 없습니다"
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": [],
+      "meta": { "name": "Users Table" }
+    },
+    "n_archive_title": {
+      "id": "n_archive_title",
+      "kind": "text",
+      "tag": "h2",
+      "text": "보관된 사용자",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 18 },
+      "children": []
+    },
+    "n_archive": {
+      "id": "n_archive",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Table" },
+      "props": {
+        "columns": [
+          { "key": "name", "header": "이름" },
+          { "key": "email", "header": "이메일" }
+        ],
+        "rows": [],
+        "emptyText": "보관된 사용자가 없습니다"
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": [],
+      "meta": { "name": "Archive Table" }
+    }
+  },
+  "components": {},
+  "tokens": {}
+}

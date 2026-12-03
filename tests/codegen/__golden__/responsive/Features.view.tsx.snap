@@ -1,0 +1,24 @@
+import styles from './Features.module.css';
+import { Card } from '@/design/components/Card';
+import { Text } from '@/design/components/Text';
+
+export interface FeaturesViewProps {}
+
+export function FeaturesView(props: FeaturesViewProps) {
+  return (
+    <main className={styles.root}>
+      <h1 className={styles.text1}>기능 소개</h1>
+      <div className={styles.featureRow}>
+        <Card className={styles.card1}>
+          <Text text="빠르게 그리고 바로 코드로" />
+        </Card>
+        <Card className={styles.card2}>
+          <Text text="손으로 고친 코드는 지켜진다" />
+        </Card>
+        <Card className={styles.card3}>
+          <Text text="빌더를 그만 써도 코드는 남는다" />
+        </Card>
+      </div>
+    </main>
+  );
+}

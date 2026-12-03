@@ -1,0 +1,7 @@
+declare const styles: {
+  readonly checkbox1: string;
+  readonly input1: string;
+  readonly root: string;
+  readonly saveButton: string;
+};
+export default styles;

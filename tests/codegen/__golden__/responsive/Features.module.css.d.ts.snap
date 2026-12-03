@@ -1,0 +1,9 @@
+declare const styles: {
+  readonly card1: string;
+  readonly card2: string;
+  readonly card3: string;
+  readonly featureRow: string;
+  readonly root: string;
+  readonly text1: string;
+};
+export default styles;

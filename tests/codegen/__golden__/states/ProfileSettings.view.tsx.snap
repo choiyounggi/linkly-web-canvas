@@ -1,0 +1,35 @@
+import styles from './ProfileSettings.module.css';
+import { Button } from '@/design/components/Button';
+import { Checkbox } from '@/design/components/Checkbox';
+import { Heading } from '@/design/components/Heading';
+import { Input } from '@/design/components/Input';
+
+// any 타입은 T2.3에서 매니페스트 signature와 데이터 모양으로 정교화한다.
+export interface ProfileSettingsViewProps {
+  onNicknameChange?: (...args: any[]) => void;
+  onSubmit?: (...args: any[]) => void;
+  saving: any;
+  user: any;
+}
+
+export function ProfileSettingsView(props: ProfileSettingsViewProps) {
+  return (
+    <main className={styles.root}>
+      <Heading text={props.user.name} level="2" />
+      <Input
+        className={styles.input1}
+        label="닉네임"
+        name="nickname"
+        defaultValue={props.user.nickname}
+        onChange={props.onNicknameChange}
+      />
+      <Checkbox className={styles.checkbox1} label="마케팅 메일 받기" name="marketing" />
+      <Button
+        className={styles.saveButton}
+        label="저장"
+        disabled={props.saving}
+        onClick={props.onSubmit}
+      />
+    </main>
+  );
+}

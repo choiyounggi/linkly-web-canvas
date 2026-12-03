@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_features": {
+      "id": "page_features",
+      "name": "Features",
+      "route": "/features",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 24,
+        "align": "center",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 40, "paddingRight": 40, "paddingBottom": 40, "paddingLeft": 40 },
+      "responsive": {
+        "tablet": { "paddingRight": 24, "paddingLeft": 24 },
+        "mobile": { "paddingTop": 16, "paddingRight": 16, "paddingBottom": 16, "paddingLeft": 16 }
+      },
+      "children": ["n_title", "n_row"]
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "text",
+      "tag": "h1",
+      "text": "기능 소개",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 32, "textAlign": "center" },
+      "responsive": { "mobile": { "fontSize": 24 } },
+      "children": []
+    },
+    "n_row": {
+      "id": "n_row",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 16,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": true
+      },
+      "style": { "width": 960 },
+      "responsive": { "tablet": { "width": "fill" } },
+      "children": ["n_feature_fast", "n_feature_safe", "n_feature_open"],
+      "meta": { "name": "Feature Row" }
+    },
+    "n_feature_fast": {
+      "id": "n_feature_fast",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "responsive": { "tablet": { "width": "100%" } },
+      "children": ["n_fast_text"]
+    },
+    "n_fast_text": {
+      "id": "n_fast_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "빠르게 그리고 바로 코드로" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_feature_safe": {
+      "id": "n_feature_safe",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "responsive": { "tablet": { "width": "100%" } },
+      "children": ["n_safe_text"]
+    },
+    "n_safe_text": {
+      "id": "n_safe_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "손으로 고친 코드는 지켜진다" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_feature_open": {
+      "id": "n_feature_open",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "responsive": { "tablet": { "width": "100%" }, "mobile": { "minHeight": 120 } },
+      "children": ["n_open_text"]
+    },
+    "n_open_text": {
+      "id": "n_open_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "빌더를 그만 써도 코드는 남는다" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {}
+}

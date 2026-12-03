@@ -3,18 +3,26 @@ import pkg from '../package.json' with { type: 'json' };
 import * as entry from './index';
 
 describe('@linkly/codegen entry', () => {
-  it('exports PACKAGE_NAME equal to the package.json name', () => {
-    expect(entry.PACKAGE_NAME).toBe('@linkly/codegen');
+  it('exports PACKAGE_NAME, generatePage and CodegenError', () => {
     expect(entry.PACKAGE_NAME).toBe(pkg.name);
+    expect(typeof entry.generatePage).toBe('function');
+    expect(entry.CODEGEN_ERROR_CODES).toContain('STYLE_ERROR');
   });
 
-  it('returns undefined for an export that does not exist', () => {
-    expect((entry as Record<string, unknown>)['doesNotExist']).toBeUndefined();
+  it('builds a CodegenError with a code, an optional node id and a cause', () => {
+    const cause = new Error('inner');
+    const withNode = new entry.CodegenError('STYLE_ERROR', 'bad', 'n1', cause);
+    expect(withNode.message).toBe('STYLE_ERROR: bad');
+    expect(withNode.nodeId).toBe('n1');
+    expect(withNode.cause).toBe(cause);
+    expect(() => {
+      throw withNode;
+    }).toThrow(entry.CodegenError);
   });
 
-  it('keeps the skeleton contract: PACKAGE_NAME export, scoped name, source entry', () => {
-    expect(entry).toHaveProperty('PACKAGE_NAME', pkg.name);
-    expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
-    expect(pkg.exports['.']).toBe('./src/index.ts');
+  it('leaves nodeId out when there is none', () => {
+    const error = new entry.CodegenError('PAGE_NOT_FOUND', 'x');
+    expect(Object.hasOwn(error, 'nodeId')).toBe(false);
+    expect(error.cause).toBeUndefined();
   });
 });

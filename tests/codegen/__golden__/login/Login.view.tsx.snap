@@ -1,0 +1,43 @@
+import styles from './Login.module.css';
+import { Button } from '@/design/components/Button';
+import { Heading } from '@/design/components/Heading';
+import { Input } from '@/design/components/Input';
+import { Link } from '@/design/components/Link';
+
+// any 타입은 T2.3에서 매니페스트 signature와 데이터 모양으로 정교화한다.
+export interface LoginViewProps {
+  onLogin?: (...args: any[]) => void;
+}
+
+export function LoginView(props: LoginViewProps) {
+  return (
+    <main className={styles.loginScreen}>
+      <Heading className={styles.heading1} text="로그인" level="1" />
+      <form className={styles.loginForm}>
+        <Input
+          className={styles.input1}
+          label="이메일"
+          placeholder="jane@example.com"
+          type="email"
+          name="email"
+          required
+        />
+        <Input
+          className={styles.input2}
+          label="비밀번호"
+          type="password"
+          name="password"
+          required
+        />
+        <Button
+          className={styles.submit}
+          label="로그인"
+          size="lg"
+          type="submit"
+          onClick={props.onLogin}
+        />
+      </form>
+      <Link label="비밀번호를 잊으셨나요?" href="/forgot-password" />
+    </main>
+  );
+}

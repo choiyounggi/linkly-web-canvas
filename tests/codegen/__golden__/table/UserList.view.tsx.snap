@@ -1,0 +1,36 @@
+import styles from './UserList.module.css';
+import { Heading } from '@/design/components/Heading';
+import { Table } from '@/design/components/Table';
+
+export interface UserListViewProps {}
+
+export function UserListView(props: UserListViewProps) {
+  return (
+    <main className={styles.root}>
+      <Heading text="사용자 목록" level="1" />
+      <Table
+        className={styles.usersTable}
+        columns={[
+          { key: 'name', header: '이름' },
+          { key: 'email', header: '이메일' },
+          { key: 'role', header: '권한' },
+        ]}
+        rows={[
+          { name: 'Jane Doe', email: 'jane@example.com', role: '관리자' },
+          { name: 'John Roe', email: 'john@example.com', role: '멤버' },
+        ]}
+        emptyText="사용자가 없습니다"
+      />
+      <h2 className={styles.text1}>보관된 사용자</h2>
+      <Table
+        className={styles.archiveTable}
+        columns={[
+          { key: 'name', header: '이름' },
+          { key: 'email', header: '이메일' },
+        ]}
+        rows={[]}
+        emptyText="보관된 사용자가 없습니다"
+      />
+    </main>
+  );
+}

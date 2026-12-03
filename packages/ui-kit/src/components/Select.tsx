@@ -30,13 +30,13 @@ const toOptions = (value: unknown): SelectOption[] =>
     : [];
 
 export type SelectProps = RootAttributes & {
-  label?: string;
-  options?: SelectOption[];
-  placeholder?: string;
-  name?: string;
-  disabled?: boolean;
-  onChange?: (value: string) => void;
-  className?: string;
+  label?: string | undefined;
+  options?: SelectOption[] | undefined;
+  placeholder?: string | undefined;
+  name?: string | undefined;
+  disabled?: boolean | undefined;
+  onChange?: ((value: string) => void) | undefined;
+  className?: string | undefined;
 };
 
 /** Uncontrolled. With no options it is a disabled select showing only the placeholder. */

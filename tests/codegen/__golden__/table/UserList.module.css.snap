@@ -1,0 +1,24 @@
+.root {
+  padding-top: 24px;
+  padding-right: 24px;
+  padding-bottom: 24px;
+  padding-left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.usersTable {
+  align-self: stretch;
+}
+
+.text1 {
+  font-size: 18px;
+}
+
+.archiveTable {
+  align-self: stretch;
+}

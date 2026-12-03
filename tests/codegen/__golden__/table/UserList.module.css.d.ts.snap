@@ -1,0 +1,7 @@
+declare const styles: {
+  readonly archiveTable: string;
+  readonly root: string;
+  readonly text1: string;
+  readonly usersTable: string;
+};
+export default styles;
