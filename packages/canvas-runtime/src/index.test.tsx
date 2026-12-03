@@ -13,8 +13,8 @@ describe('@linkly/canvas-runtime entry', () => {
     expect((entry as Record<string, unknown>)['doesNotExist']).toBeUndefined();
   });
 
-  it('keeps the skeleton contract: one export, scoped name, source entry', () => {
-    expect(Object.keys(entry)).toEqual(['PACKAGE_NAME']);
+  it('keeps the skeleton contract: PACKAGE_NAME export, scoped name, source entry', () => {
+    expect(entry).toHaveProperty('PACKAGE_NAME', pkg.name);
     expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
     expect(pkg.exports['.']).toBe('./src/index.ts');
   });

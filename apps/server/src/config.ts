@@ -15,3 +15,18 @@ export function parsePort(value: string | undefined): number {
   }
   return port;
 }
+
+/** All interfaces, so the server is reachable from outside a container. */
+export const DEFAULT_HOST = '0.0.0.0';
+
+/** Parses the bind address from an environment value. Missing or blank → DEFAULT_HOST. */
+export function parseHost(value: string | undefined): string {
+  if (value === undefined || value.trim() === '') {
+    return DEFAULT_HOST;
+  }
+  const trimmed = value.trim();
+  if (/\s/.test(trimmed)) {
+    throw new Error(`HOST must be a hostname or IP address without spaces, got "${value}".`);
+  }
+  return trimmed;
+}

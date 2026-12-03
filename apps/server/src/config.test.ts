@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PORT, parsePort } from './config';
+import { DEFAULT_HOST, DEFAULT_PORT, parseHost, parsePort } from './config';
 
 describe('parsePort', () => {
   it('parses a valid port', () => {
@@ -25,5 +25,24 @@ describe('parsePort', () => {
     expect(parsePort('65535')).toBe(65535);
     expect(() => parsePort('0')).toThrow('between 1 and 65535');
     expect(() => parsePort('65536')).toThrow('between 1 and 65535');
+  });
+});
+
+describe('parseHost', () => {
+  it('binds to 0.0.0.0 when HOST is missing or blank', () => {
+    expect(DEFAULT_HOST).toBe('0.0.0.0');
+    expect(parseHost(undefined)).toBe('0.0.0.0');
+    expect(parseHost('')).toBe('0.0.0.0');
+    expect(parseHost('   ')).toBe('0.0.0.0');
+  });
+
+  it('uses the given HOST, trimmed', () => {
+    expect(parseHost('127.0.0.1')).toBe('127.0.0.1');
+    expect(parseHost(' localhost ')).toBe('localhost');
+    expect(parseHost('::')).toBe('::');
+  });
+
+  it('rejects a HOST with spaces inside', () => {
+    expect(() => parseHost('local host')).toThrow('HOST must be a hostname or IP address');
   });
 });

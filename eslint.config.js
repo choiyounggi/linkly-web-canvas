@@ -17,10 +17,7 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    files: [
-      'apps/editor/**/*.{ts,tsx}',
-      'packages/{renderer,canvas-runtime,ui-kit}/**/*.{ts,tsx}',
-    ],
+    files: ['apps/editor/**/*.{ts,tsx}', 'packages/{renderer,canvas-runtime,ui-kit}/**/*.{ts,tsx}'],
     extends: [reactHooks.configs.flat['recommended-latest']],
     languageOptions: { globals: globals.browser },
   },
