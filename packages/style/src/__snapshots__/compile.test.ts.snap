@@ -1,0 +1,138 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`login fixture snapshot > matches the stored CSS 1`] = `
+".lc-root {
+  width: 100%;
+  min-height: 600px;
+  padding-top: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  background: var(--color-surface);
+}
+
+.lc-card {
+  width: 400px;
+  padding-top: var(--space-6);
+  padding-right: var(--space-6);
+  padding-bottom: var(--space-6);
+  padding-left: var(--space-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+@media (max-width: 767px) {
+  .lc-card {
+    align-self: stretch;
+    width: auto;
+    border-radius: 0px;
+  }
+}
+
+.lc-logo {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--color-primary);
+}
+
+.lc-dot {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.lc-title {
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: var(--line-tight);
+}
+
+@media (max-width: 767px) {
+  .lc-title {
+    font-size: 20px;
+  }
+}
+
+.lc-email {
+  align-self: stretch;
+  height: 40px;
+  padding-left: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+  border-radius: 8px;
+}
+
+.lc-email:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.lc-password {
+  align-self: stretch;
+  height: 40px;
+  padding-left: 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+  border-radius: 8px;
+}
+
+.lc-password:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.lc-actions {
+  align-self: stretch;
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+
+.lc-remember {
+  flex: 0 0 auto;
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.lc-submit {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 40px;
+  border-radius: 8px;
+  background: var(--color-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.lc-submit:hover {
+  background: var(--color-primary-hover);
+}
+
+.lc-submit:disabled, .lc-submit[aria-disabled="true"] {
+  opacity: 0.5;
+}"
+`;

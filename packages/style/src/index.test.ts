@@ -17,4 +17,20 @@ describe('@linkly/style entry', () => {
     expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
     expect(pkg.exports['.']).toBe('./src/index.ts');
   });
+
+  it('exports exactly the public API from the T1.2 table', () => {
+    expect(Object.keys(entry).sort()).toEqual([
+      'BREAKPOINTS',
+      'PACKAGE_NAME',
+      'StyleError',
+      'compileDocumentCss',
+      'compileNodeCss',
+      'cssVarName',
+      'tokensToCss',
+    ]);
+  });
+
+  it('throws the exported StyleError class', () => {
+    expect(() => entry.cssVarName('Bad')).toThrow(entry.StyleError);
+  });
 });
