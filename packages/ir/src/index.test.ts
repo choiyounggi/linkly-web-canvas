@@ -17,4 +17,58 @@ describe('@linkly/ir entry', () => {
     expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
     expect(pkg.exports['.']).toBe('./src/index.ts');
   });
+
+  it('exposes exactly the public runtime API (internal helpers stay private)', () => {
+    expect(Object.keys(entry).sort()).toEqual(
+      [
+        'OP_ERROR_CODES',
+        'OpError',
+        'PACKAGE_NAME',
+        'applyOp',
+        'applyOps',
+        'breakpointSchema',
+        'collectSubtree',
+        'componentDefSchema',
+        'componentRefSchema',
+        'createEmptyDocument',
+        'createId',
+        'createSequentialIdGenerator',
+        'documentSchema',
+        'findParent',
+        'interactionStateSchema',
+        'isValidHandlerName',
+        'layoutSchema',
+        'nodeMetaPatchSchema',
+        'nodeMetaSchema',
+        'nodeSchema',
+        'opSchema',
+        'pageSchema',
+        'parseDocument',
+        'responsiveBreakpointSchema',
+        'sizeSchema',
+        'stylePatchSchema',
+        'styleSchema',
+        'tokenUsages',
+        'tokenValueSchema',
+        'validateDocument',
+        'valueSchema',
+      ].sort(),
+    );
+  });
+
+  it('works end to end through the public API: create, edit, undo, parse', () => {
+    const doc = entry.createEmptyDocument({ idGenerator: entry.createSequentialIdGenerator() });
+    const { doc: edited, inverses } = entry.applyOps(doc, [
+      { t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#36f' } },
+      { t: 'setStyle', id: 'n_1', patch: { background: { token: 'color.primary' } } },
+    ]);
+    expect(entry.tokenUsages(edited, 'color.primary')).toEqual([
+      { nodeId: 'n_1', path: ['style', 'background'] },
+    ]);
+    expect(entry.parseDocument(JSON.parse(JSON.stringify(edited)))).toEqual({
+      ok: true,
+      doc: edited,
+    });
+    expect(entry.applyOps(edited, inverses).doc).toStrictEqual(doc);
+  });
 });

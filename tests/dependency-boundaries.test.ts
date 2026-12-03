@@ -241,6 +241,72 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
     expect(ir?.dependencies.map((d) => d.resolved)).toEqual([`node_modules/zod/${stubMain}`]);
   });
 
+  /** Adds packages/ir/src/<file> importing `specifiers`, each with a stub npm package. */
+  const addIrFile = (baseDir: string, file: string, specifiers: string[]): string => {
+    const source = `packages/ir/src/${file}`;
+    writeFileSync(
+      join(baseDir, source),
+      specifiers
+        .map((s, i) => `import dep${i} from '${s}';\nexport const D${i} = dep${i};\n`)
+        .join(''),
+    );
+    for (const s of specifiers.filter((x) => !x.startsWith('node:'))) {
+      mkdirSync(join(baseDir, 'node_modules', s), { recursive: true });
+      writeFileSync(join(baseDir, 'node_modules', s, 'package.json'), JSON.stringify({ name: s }));
+      writeFileSync(join(baseDir, 'node_modules', s, 'index.js'), 'module.exports = {};\n');
+    }
+    return source;
+  };
+
+  it('ir test files may import zod, vitest and fast-check', async () => {
+    const baseDir = workspace({});
+    const source = addIrFile(baseDir, 'ops.test.ts', ['zod', 'vitest', 'fast-check']);
+    const { violations, modules } = await cruiseAt(baseDir, ['packages']);
+    expect(violations).toEqual([]);
+    const test = modules.find((m) => m.source === source);
+    expect(test?.dependencies.map((d) => d.resolved).sort()).toEqual([
+      'node_modules/fast-check/index.js',
+      'node_modules/vitest/index.js',
+      'node_modules/zod/index.js',
+    ]);
+  });
+
+  it.each(['fast-check', 'vitest'])(
+    'an ir non-test file importing %s is reported by ir-external-only-zod',
+    async (tool) => {
+      const baseDir = workspace({});
+      const source = addIrFile(baseDir, 'arbitraries.ts', [tool]);
+      const { violations } = await cruiseAt(baseDir, ['packages']);
+      expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+        ['ir-external-only-zod', source, `node_modules/${tool}/index.js`],
+      ]);
+    },
+  );
+
+  it.each([
+    ['lodash', 'node_modules/lodash/index.js'],
+    ['node:path', 'path'],
+  ])(
+    'an ir test file importing %s is reported by ir-tests-external-only-tooling',
+    async (spec, to) => {
+      const baseDir = workspace({});
+      const source = addIrFile(baseDir, 'ops.test.ts', [spec]);
+      const { violations } = await cruiseAt(baseDir, ['packages']);
+      expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+        ['ir-tests-external-only-tooling', source, to],
+      ]);
+    },
+  );
+
+  it('a file named like a test but not ending in .test.ts gets the non-test rule', async () => {
+    const baseDir = workspace({});
+    const source = addIrFile(baseDir, 'ops.test.helpers.ts', ['fast-check']);
+    const { violations } = await cruiseAt(baseDir, ['packages']);
+    expect(violations.map((v) => [v.rule.name, v.from])).toEqual([
+      ['ir-external-only-zod', source],
+    ]);
+  });
+
   it.each(STUB_MAINS)(
     'ir importing lodash (npm entry %s) is reported by ir-external-only-zod',
     async (stubMain) => {
