@@ -1,0 +1,88 @@
+import type { NodeId } from '@linkly/ir';
+import type { Registry } from '@linkly/registry';
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { BindingContext, RendererContext, useRenderer } from './context';
+import { createCssCache, type NodeError } from './css';
+import { NodeView } from './node-view';
+import type { DocumentSource } from './source';
+import type { ResolveBinding } from './values';
+
+export interface CanvasRendererProps {
+  source: DocumentSource;
+  registry: Registry;
+  /** The node to draw, usually a page root. */
+  rootId: NodeId;
+  /** Pack base CSS, placed after BASE_CSS and before the token variables. */
+  extraCss?: string;
+  /** Value of a `{ bind }` prop. Default: always undefined. */
+  resolveBinding?: ResolveBinding;
+  /** A node that threw, failed to compile its CSS, or does not exist (nodeId null: tokens). */
+  onNodeError?: (error: NodeError) => void;
+}
+
+const noBinding: ResolveBinding = () => undefined;
+
+/** The single `<style>` for the canvas. Re-renders on every document change, not NodeViews. */
+function StyleSheet({ rootId, extraCss }: { rootId: NodeId; extraCss: string }) {
+  const { subscribe, getDocument, report } = useRenderer();
+  const doc = useSyncExternalStore(subscribe, getDocument, getDocument);
+  const [cache] = useState(createCssCache);
+  const [reported] = useState(() => new WeakSet<NodeError>());
+  const { css, errors } = useMemo(
+    () => cache.build(doc, rootId, extraCss),
+    [cache, doc, rootId, extraCss],
+  );
+  useEffect(() => {
+    // A cached error keeps its object, so each failure is reported once.
+    for (const entry of errors) {
+      if (reported.has(entry)) continue;
+      reported.add(entry);
+      report(entry.nodeId, entry.error);
+    }
+  }, [errors, reported, report]);
+  return <style data-lc-styles="">{css}</style>;
+}
+
+export function CanvasRenderer({
+  source,
+  registry,
+  rootId,
+  extraCss = '',
+  resolveBinding = noBinding,
+  onNodeError,
+}: CanvasRendererProps) {
+  const onNodeErrorRef = useRef(onNodeError);
+  // Before any child's componentDidCatch or effect in the same commit reads it.
+  useInsertionEffect(() => {
+    onNodeErrorRef.current = onNodeError;
+  });
+  const report = useCallback((nodeId: NodeId | null, error: unknown) => {
+    onNodeErrorRef.current?.({ nodeId, error });
+  }, []);
+  const subscribe = useCallback((listener: () => void) => source.subscribe(listener), [source]);
+  const getDocument = useCallback(() => source.getSnapshot(), [source]);
+  const subscribeRegistry = useCallback(
+    (listener: () => void) => registry.subscribe(listener),
+    [registry],
+  );
+  const context = useMemo(
+    () => ({ subscribe, getDocument, registry, subscribeRegistry, report }),
+    [subscribe, getDocument, registry, subscribeRegistry, report],
+  );
+  return (
+    <RendererContext.Provider value={context}>
+      <BindingContext.Provider value={resolveBinding}>
+        <StyleSheet rootId={rootId} extraCss={extraCss} />
+        <NodeView id={rootId} />
+      </BindingContext.Provider>
+    </RendererContext.Provider>
+  );
+}

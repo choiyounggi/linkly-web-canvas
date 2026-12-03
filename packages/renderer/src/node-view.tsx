@@ -1,0 +1,209 @@
+import type { CanvasNode, NodeId } from '@linkly/ir';
+import {
+  Component,
+  createElement,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type ElementType,
+  type ReactNode,
+} from 'react';
+import { BindingContext, LocalStackContext, useRenderer } from './context';
+import { nodeClassName } from './css';
+import { isVoidTag, safeTag } from './tags';
+import { lookup, resolveValue } from './values';
+
+/** Test hook: called on every NodeView render. Not part of the public API. */
+export const renderProbe: { onNodeRender: ((id: NodeId) => void) | null } = {
+  onNodeRender: null,
+};
+
+const ERROR_TEXT_LIMIT = 120;
+
+const errorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** `data-lc-id` and `lc-<id>`: on the outermost element of every node. */
+const rootAttrs = (id: NodeId) => ({ 'data-lc-id': id, className: nodeClassName(id) });
+
+const childViews = (node: CanvasNode): ReactNode[] =>
+  node.children.map((id) => <NodeView key={id} id={id} />);
+
+interface BoundaryProps {
+  node: CanvasNode;
+  report(nodeId: NodeId, error: unknown): void;
+  children: ReactNode;
+}
+
+interface BoundaryState {
+  node: CanvasNode;
+  failed: boolean;
+  error: unknown;
+}
+
+/** Swaps a node that throws for an error box; a new node object tries again. */
+class NodeBoundary extends Component<BoundaryProps, BoundaryState> {
+  constructor(props: BoundaryProps) {
+    super(props);
+    this.state = { node: props.node, failed: false, error: undefined };
+  }
+
+  static getDerivedStateFromProps(
+    props: BoundaryProps,
+    state: BoundaryState,
+  ): Partial<BoundaryState> | null {
+    return props.node === state.node ? null : { node: props.node, failed: false, error: undefined };
+  }
+
+  static getDerivedStateFromError(error: unknown): Partial<BoundaryState> {
+    return { failed: true, error };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.report(this.props.node.id, error);
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    const { id } = this.props.node;
+    return (
+      <div data-lc-error="" {...rootAttrs(id)}>
+        렌더 오류: {errorMessage(this.state.error).slice(0, ERROR_TEXT_LIMIT)}
+      </div>
+    );
+  }
+}
+
+const Missing = ({ id, label }: { id: NodeId; label: string }) => (
+  <div data-lc-missing="" {...rootAttrs(id)}>
+    없는 컴포넌트: {label}
+  </div>
+);
+
+/** A value that changes whenever defaultValue or defaultChecked does. */
+function remountKey(props: Record<string, unknown>): string | undefined {
+  if (!Object.hasOwn(props, 'defaultValue') && !Object.hasOwn(props, 'defaultChecked')) {
+    return undefined;
+  }
+  const values = [props['defaultValue'], props['defaultChecked']];
+  try {
+    return JSON.stringify(values);
+  } catch {
+    // BigInt or a cycle: still distinct for distinct primitive values.
+    return values.map(String).join('\u0000');
+  }
+}
+
+function PackInstance({ node, pack, name }: { node: CanvasNode; pack: string; name: string }) {
+  const { registry, subscribeRegistry, subscribe, getDocument } = useRenderer();
+  const resolveBinding = useContext(BindingContext);
+  const getEntry = () => registry.get({ pack, name });
+  const entry = useSyncExternalStore(subscribeRegistry, getEntry, getEntry);
+  const getTokens = () => getDocument().tokens;
+  const tokens = useSyncExternalStore(subscribe, getTokens, getTokens);
+
+  if (entry === undefined) return <Missing id={node.id} label={`${pack}/${name}`} />;
+  const { manifest } = entry;
+  const props: Record<string, unknown> = {};
+  for (const [key, spec] of Object.entries(manifest.props)) {
+    // Event props and node.events are not wired up on the canvas.
+    if (spec.type === 'event' || !Object.hasOwn(node.props, key)) continue;
+    props[key] = resolveValue(node.props[key], tokens, resolveBinding);
+  }
+  const key = remountKey(props);
+  const wrapped = manifest.style.target !== 'className';
+  if (!wrapped) Object.assign(props, rootAttrs(node.id));
+  if (manifest.canHaveChildren && node.children.length > 0) props['children'] = childViews(node);
+  const element = createElement(entry.component as ElementType, { ...props, key });
+  return wrapped ? <div {...rootAttrs(node.id)}>{element}</div> : element;
+}
+
+function LocalInstance({ node, componentId }: { node: CanvasNode; componentId: string }) {
+  const { subscribe, getDocument } = useRenderer();
+  const stack = useContext(LocalStackContext);
+  const getDef = () => lookup(getDocument().components, componentId);
+  const def = useSyncExternalStore(subscribe, getDef, getDef);
+  const inner = useMemo(() => [...stack, componentId], [stack, componentId]);
+  if (stack.includes(componentId)) {
+    throw new Error(`local component ${componentId} contains itself`);
+  }
+  if (def === undefined) return <Missing id={node.id} label={`local/${componentId}`} />;
+  return (
+    <div {...rootAttrs(node.id)}>
+      <LocalStackContext.Provider value={inner}>
+        <NodeView id={def.root} />
+      </LocalStackContext.Provider>
+    </div>
+  );
+}
+
+function NodeBody({ node }: { node: CanvasNode }): ReactNode {
+  const attrs = rootAttrs(node.id);
+  switch (node.kind) {
+    case 'frame':
+    case 'element': {
+      const tag = safeTag(node.tag ?? 'div');
+      return isVoidTag(tag)
+        ? createElement(tag, attrs)
+        : createElement(tag, attrs, childViews(node));
+    }
+    case 'text': {
+      const tag = safeTag(node.tag ?? 'p');
+      return isVoidTag(tag)
+        ? createElement(tag, attrs)
+        : createElement(tag, attrs, node.text ?? '');
+    }
+    case 'image': {
+      const { src, alt } = node.props;
+      // React drops an empty src (with a warning), so leave it out instead.
+      return (
+        <img
+          {...attrs}
+          src={typeof src === 'string' && src !== '' ? src : undefined}
+          alt={typeof alt === 'string' ? alt : ''}
+        />
+      );
+    }
+    case 'code-island':
+      return (
+        <div {...attrs} data-lc-placeholder="code-island">
+          코드 영역
+        </div>
+      );
+    case 'instance': {
+      const ref = node.component;
+      if (ref === undefined) throw new Error(`instance ${node.id} has no component`);
+      return ref.source === 'pack' ? (
+        <PackInstance node={node} pack={ref.pack} name={ref.name} />
+      ) : (
+        <LocalInstance node={node} componentId={ref.id} />
+      );
+    }
+    default:
+      throw new Error(`unknown node kind ${JSON.stringify((node as { kind: unknown }).kind)}`);
+  }
+}
+
+/**
+ * One node. Subscribes to `nodes[id]` only and is memoised on `id`, so it
+ * re-renders only when its own node object changes.
+ */
+export const NodeView = memo(function NodeView({ id }: { id: NodeId }) {
+  const { subscribe, getDocument, report } = useRenderer();
+  const getNode = () => lookup(getDocument().nodes, id);
+  const node = useSyncExternalStore(subscribe, getNode, getNode);
+  renderProbe.onNodeRender?.(id);
+  const missing = node === undefined;
+  useEffect(() => {
+    if (missing) report(id, new Error(`node ${id} does not exist`));
+  }, [missing, id, report]);
+
+  if (node === undefined || node.meta?.hidden === true) return null;
+  return (
+    <NodeBoundary node={node} report={report}>
+      <NodeBody node={node} />
+    </NodeBoundary>
+  );
+});
