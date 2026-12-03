@@ -82,6 +82,22 @@ module.exports = {
       to: { dependencyTypes: EXTERNAL, pathNot: '(^|/)node_modules/(zod|vitest|fast-check)/' },
     },
     {
+      name: 'ui-kit-registry-type-only',
+      severity: 'error',
+      comment:
+        'packages/ui-kit may import @linkly/registry with `import type` only (tests may import it at runtime).',
+      from: { path: '^packages/ui-kit/src/', pathNot: IR_TEST_FILE },
+      to: { path: packageTarget(['registry']), dependencyTypesNot: ['type-only'] },
+    },
+    {
+      name: 'ui-kit-components-standalone',
+      severity: 'error',
+      comment:
+        'packages/ui-kit/src/components/* are copied file by file into exported projects: they may import react only.',
+      from: { path: '^packages/ui-kit/src/components/', pathNot: IR_TEST_FILE },
+      to: { pathNot: '(^|/)node_modules/react/' },
+    },
+    {
       name: 'no-circular',
       severity: 'error',
       comment: 'Circular dependencies are not allowed.',
