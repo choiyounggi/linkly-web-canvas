@@ -11,10 +11,20 @@ export default defineConfig({
     baseURL: `http://localhost:${port}`,
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'pnpm exec vite --port 5173 --strictPort',
-    url: `http://localhost:${port}`,
-    reuseExistingServer: !process.env['CI'],
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      // apps/server with its in-memory store (no DATABASE_URL); vite proxies /api to it.
+      command: 'pnpm --filter @linkly/server start',
+      url: 'http://localhost:3000/health',
+      env: { PORT: '3000', DATABASE_URL: '' },
+      reuseExistingServer: !process.env['CI'],
+      timeout: 60_000,
+    },
+    {
+      command: 'pnpm exec vite --port 5173 --strictPort',
+      url: `http://localhost:${port}`,
+      reuseExistingServer: !process.env['CI'],
+      timeout: 60_000,
+    },
+  ],
 });

@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { BREAKPOINTS, type BreakpointId } from './breakpoints';
 import { rovingIndex } from './keyboard';
 import styles from './TopBar.module.css';
@@ -6,9 +6,13 @@ import styles from './TopBar.module.css';
 interface TopBarProps {
   breakpoint: BreakpointId;
   onBreakpointChange: (id: BreakpointId) => void;
+  /** Shown first on the right, e.g. the save status. */
+  status?: ReactNode;
+  /** Shown after the title; cut short with an ellipsis when space runs out. */
+  message?: ReactNode;
 }
 
-export function TopBar({ breakpoint, onBreakpointChange }: TopBarProps) {
+export function TopBar({ breakpoint, onBreakpointChange, status, message }: TopBarProps) {
   const radioRefs = useRef(new Map<BreakpointId, HTMLButtonElement>());
 
   const onRadioKeyDown = (event: KeyboardEvent, index: number) => {
@@ -22,7 +26,10 @@ export function TopBar({ breakpoint, onBreakpointChange }: TopBarProps) {
 
   return (
     <header className={styles.topbar}>
-      <h1 className={styles.brand}>Linkly Canvas</h1>
+      <div className={styles.start}>
+        <h1 className={styles.brand}>Linkly Canvas</h1>
+        {message}
+      </div>
       <div role="radiogroup" aria-label="편집 화면 폭" className={styles.segmented}>
         {BREAKPOINTS.map((item, index) => {
           const checked = item.id === breakpoint;
@@ -47,6 +54,7 @@ export function TopBar({ breakpoint, onBreakpointChange }: TopBarProps) {
         })}
       </div>
       <div className={styles.actions}>
+        {status}
         <button type="button" className={styles.action} disabled title="준비 중">
           코드 보기
         </button>

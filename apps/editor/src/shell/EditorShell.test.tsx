@@ -1,7 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { staticPaletteSource } from '../palette/paletteSource';
+import type { Persistence, PersistenceState } from '../persistence';
+import { EditorStoreProvider } from '../store';
 import { EditorShell } from './EditorShell';
 
 const label = () => screen.getByTestId('canvas-label').textContent;
@@ -9,7 +11,7 @@ const radio = (name: string) => screen.getByRole('radio', { name });
 
 describe('EditorShell', () => {
   it('shows the top bar, panels and their empty states', () => {
-    render(<EditorShell />);
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
     expect(screen.getByRole('heading', { level: 1, name: 'Linkly Canvas' })).toBeTruthy();
     expect(screen.getByTestId('canvas-empty')).toBeTruthy();
     expect(screen.getByTestId('inspector-empty')).toBeTruthy();
@@ -18,7 +20,7 @@ describe('EditorShell', () => {
 
   it('changes the canvas label when another breakpoint is picked', async () => {
     const user = userEvent.setup();
-    render(<EditorShell />);
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
     expect(label()).toBe('Desktop · 1440px');
     expect(radio('Desktop').getAttribute('aria-checked')).toBe('true');
 
@@ -33,7 +35,7 @@ describe('EditorShell', () => {
 
   it('moves the breakpoint with arrow keys and wraps from the last to the first', async () => {
     const user = userEvent.setup();
-    render(<EditorShell />);
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
     await user.click(radio('Mobile'));
 
     await user.keyboard('{ArrowRight}');
@@ -46,14 +48,14 @@ describe('EditorShell', () => {
 
   it('keeps the breakpoint when a non-arrow key is pressed', async () => {
     const user = userEvent.setup();
-    render(<EditorShell />);
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
     await user.click(radio('Tablet'));
     await user.keyboard('{Enter}');
     expect(label()).toBe('Tablet · 768px');
   });
 
   it('shows the code and export buttons disabled with a "준비 중" hint', () => {
-    render(<EditorShell />);
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
     for (const name of ['코드 보기', '내보내기']) {
       const button = screen.getByRole('button', { name }) as HTMLButtonElement;
       expect(button.disabled).toBe(true);
@@ -62,8 +64,109 @@ describe('EditorShell', () => {
   });
 
   it('shows the palette empty state when given an empty palette source', () => {
-    render(<EditorShell paletteSource={{ list: () => [] }} />);
+    render(<EditorShell paletteSource={{ list: () => [] }} />, { wrapper: EditorStoreProvider });
     expect(screen.getByTestId('palette-empty')).toBeTruthy();
     expect(screen.queryAllByTestId('palette-item')).toEqual([]);
+  });
+
+  it('throws when rendered without an EditorStoreProvider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => render(<EditorShell />)).toThrow('inside <EditorStoreProvider>');
+  });
+});
+
+/** A persistence whose state the test sets by hand. */
+function fakePersistence(initial: Partial<PersistenceState> = {}) {
+  let state: PersistenceState = {
+    phase: 'ready',
+    status: 'saved',
+    projectId: null,
+    notice: null,
+    ...initial,
+  };
+  const listeners = new Set<() => void>();
+  const persistence: Persistence = {
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    start: vi.fn(async () => {}),
+    reload: vi.fn(async () => {}),
+    hasUnsavedChanges: () => false,
+    dispose: () => {},
+  };
+  const set = (patch: Partial<PersistenceState>) =>
+    act(() => {
+      state = { ...state, ...patch };
+      for (const listener of listeners) listener();
+    });
+  return { persistence, set };
+}
+
+const renderWith = (persistence: Persistence) =>
+  render(<EditorShell persistence={persistence} />, { wrapper: EditorStoreProvider });
+
+describe('EditorShell with persistence', () => {
+  it('shows a loading canvas, then the canvas once the project is ready', () => {
+    const { persistence, set } = fakePersistence({ phase: 'loading' });
+    renderWith(persistence);
+    expect(screen.getByTestId('canvas-loading').textContent).toBe('문서를 불러오는 중…');
+    expect(screen.queryByTestId('canvas-empty')).toBeNull();
+    expect(screen.getByTestId('save-status').textContent).toBe('불러오는 중…');
+
+    set({ phase: 'ready' });
+    expect(screen.queryByTestId('canvas-loading')).toBeNull();
+    expect(screen.getByTestId('canvas-empty')).toBeTruthy();
+    expect(screen.getByTestId('save-status').textContent).toBe('저장됨');
+  });
+
+  it.each([
+    ['saved', '저장됨'],
+    ['saving', '저장 중…'],
+    ['offline', '오프라인 — 재시도 중'],
+    ['error', '저장 실패'],
+    ['conflict', '충돌'],
+  ] as const)('shows status %s as "%s" in a polite live region', (status, label) => {
+    const { persistence } = fakePersistence({ status });
+    renderWith(persistence);
+    const element = screen.getByTestId('save-status');
+    expect(element.textContent).toBe(label);
+    expect(element.getAttribute('aria-live')).toBe('polite');
+  });
+
+  it('offers 다시 불러오기 only in a conflict, and it calls reload', async () => {
+    const user = userEvent.setup();
+    const { persistence, set } = fakePersistence({ status: 'error' });
+    renderWith(persistence);
+    expect(screen.queryByRole('button', { name: '다시 불러오기' })).toBeNull();
+
+    set({ status: 'conflict' });
+    expect(screen.getByText('다른 곳에서 바뀌었습니다')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+    expect(persistence.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a failed load with a retry button that starts loading again', async () => {
+    const user = userEvent.setup();
+    const { persistence } = fakePersistence({ phase: 'failed', status: 'error' });
+    renderWith(persistence);
+    expect(screen.getByRole('alert').textContent).toContain('문서를 불러오지 못했습니다.');
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(persistence.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the notice line when there is one, and none when it is null', () => {
+    const { persistence, set } = fakePersistence({ notice: null });
+    renderWith(persistence);
+    expect(screen.queryByTestId('save-notice')).toBeNull();
+    set({ notice: '요청한 프로젝트를 찾지 못해 새 프로젝트를 만들었습니다.' });
+    expect(screen.getByTestId('save-notice').textContent).toContain('찾지 못해');
+  });
+
+  it('shows no save status without persistence', () => {
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
+    expect(screen.queryByTestId('save-status')).toBeNull();
+    expect(screen.getByTestId('canvas-empty')).toBeTruthy();
   });
 });
