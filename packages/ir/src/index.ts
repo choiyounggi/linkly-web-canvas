@@ -30,6 +30,7 @@ export {
   type CreateEmptyDocumentOptions,
   type TokenUsage,
 } from './document';
+export { applyOp, applyOps, type ApplyManyResult, type ApplyResult } from './ops';
 export {
   isValidHandlerName,
   parseDocument,

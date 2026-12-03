@@ -24,6 +24,8 @@ describe('@linkly/ir entry', () => {
         'OP_ERROR_CODES',
         'OpError',
         'PACKAGE_NAME',
+        'applyOp',
+        'applyOps',
         'breakpointSchema',
         'collectSubtree',
         'componentDefSchema',
@@ -54,10 +56,19 @@ describe('@linkly/ir entry', () => {
     );
   });
 
-  it('works end to end through the public API: create, query, parse', () => {
+  it('works end to end through the public API: create, edit, undo, parse', () => {
     const doc = entry.createEmptyDocument({ idGenerator: entry.createSequentialIdGenerator() });
-    expect(entry.findParent(doc, 'n_1')).toBeUndefined();
-    expect(entry.collectSubtree(doc, 'n_1').map((n) => n.id)).toEqual(['n_1']);
-    expect(entry.parseDocument(JSON.parse(JSON.stringify(doc)))).toEqual({ ok: true, doc });
+    const { doc: edited, inverses } = entry.applyOps(doc, [
+      { t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#36f' } },
+      { t: 'setStyle', id: 'n_1', patch: { background: { token: 'color.primary' } } },
+    ]);
+    expect(entry.tokenUsages(edited, 'color.primary')).toEqual([
+      { nodeId: 'n_1', path: ['style', 'background'] },
+    ]);
+    expect(entry.parseDocument(JSON.parse(JSON.stringify(edited)))).toEqual({
+      ok: true,
+      doc: edited,
+    });
+    expect(entry.applyOps(edited, inverses).doc).toStrictEqual(doc);
   });
 });
