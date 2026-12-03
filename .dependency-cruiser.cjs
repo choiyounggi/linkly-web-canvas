@@ -36,6 +36,18 @@ const appRules = APPS.map((name) => ({
   },
 }));
 
+// Dependency types of anything outside the workspace: npm packages and Node built-ins.
+const EXTERNAL = [
+  'npm',
+  'npm-dev',
+  'npm-optional',
+  'npm-peer',
+  'npm-no-pkg',
+  'npm-unknown',
+  'core',
+];
+const IR_TEST_FILE = '\\.test\\.tsx?$';
+
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
@@ -58,20 +70,16 @@ module.exports = {
     {
       name: 'ir-external-only-zod',
       severity: 'error',
-      comment: 'packages/ir may depend on zod only (tests may use test tooling).',
-      from: { path: '^packages/ir/', pathNot: '\\.test\\.tsx?$' },
-      to: {
-        dependencyTypes: [
-          'npm',
-          'npm-dev',
-          'npm-optional',
-          'npm-peer',
-          'npm-no-pkg',
-          'npm-unknown',
-          'core',
-        ],
-        pathNot: '(^|/)node_modules/zod/',
-      },
+      comment: 'packages/ir may depend on zod only (tests: see ir-tests-external-only-tooling).',
+      from: { path: '^packages/ir/', pathNot: IR_TEST_FILE },
+      to: { dependencyTypes: EXTERNAL, pathNot: '(^|/)node_modules/zod/' },
+    },
+    {
+      name: 'ir-tests-external-only-tooling',
+      severity: 'error',
+      comment: 'packages/ir tests may depend on zod, vitest and fast-check only.',
+      from: { path: `^packages/ir/.*${IR_TEST_FILE}` },
+      to: { dependencyTypes: EXTERNAL, pathNot: '(^|/)node_modules/(zod|vitest|fast-check)/' },
     },
     {
       name: 'no-circular',
