@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: linkly_dev_password
       POSTGRES_DB: linkly
     ports:
-      - '5432:5432'
+      - '${POSTGRES_PORT:-5432}:5432'
     volumes:
       - linkly-postgres-data:/var/lib/postgresql/data
     healthcheck:
