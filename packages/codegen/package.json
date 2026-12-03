@@ -10,5 +10,12 @@
     "build": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@linkly/ir": "workspace:*",
+    "@linkly/registry": "workspace:*",
+    "@linkly/style": "workspace:*",
+    "prettier": "3.10.1",
+    "typescript": "6.0.3"
   }
 }
