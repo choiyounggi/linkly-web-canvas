@@ -17,7 +17,10 @@ export default defineConfig(
   js.configs.recommended,
   tseslint.configs.recommended,
   {
-    files: ['apps/editor/**/*.{ts,tsx}'],
+    files: [
+      'apps/editor/**/*.{ts,tsx}',
+      'packages/{renderer,canvas-runtime,ui-kit}/**/*.{ts,tsx}',
+    ],
     extends: [reactHooks.configs.flat['recommended-latest']],
     languageOptions: { globals: globals.browser },
   },
@@ -28,7 +31,7 @@ export default defineConfig(
   },
   {
     files: ['**/*.{js,mjs,ts}', 'apps/editor/*.config.ts'],
-    ignores: ['apps/editor/src/**'],
+    ignores: ['apps/editor/src/**', 'packages/{renderer,canvas-runtime,ui-kit}/src/**'],
     languageOptions: { globals: globals.node },
   },
   prettier,
