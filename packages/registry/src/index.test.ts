@@ -12,6 +12,24 @@ describe('@linkly/registry entry', () => {
     expect((entry as Record<string, unknown>)['doesNotExist']).toBeUndefined();
   });
 
+  it('exports exactly the runtime API of T1.3', () => {
+    expect(Object.keys(entry).sort()).toEqual(
+      [
+        'PACKAGE_NAME',
+        'PRIORITY_CATEGORIES',
+        'REGISTRY_ERROR_CODES',
+        'RegistryError',
+        'componentManifestSchema',
+        'componentNameSchema',
+        'componentPackSchema',
+        'createRegistry',
+        'defineComponent',
+        'propNameSchema',
+        'propSpecSchema',
+      ].sort(),
+    );
+  });
+
   it('keeps the skeleton contract: PACKAGE_NAME export, scoped name, source entry', () => {
     expect(entry).toHaveProperty('PACKAGE_NAME', pkg.name);
     expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);

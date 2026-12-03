@@ -1,0 +1,206 @@
+import { sizeSchema } from '@linkly/ir';
+import { z } from 'zod';
+import type {
+  ComponentManifest,
+  ComponentPack,
+  DataFieldType,
+  PropSpec,
+  ProviderSpec,
+  SlotSpec,
+  StyleTarget,
+  ThemeBridge,
+} from './types';
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
+// JSX attribute names such as `data-testid` and `aria-label`.
+const PROVIDER_PROP_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+// https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
+
+const text = z.string().min(1);
+const notBlank = z.string().regex(/\S/, 'must not be blank');
+
+/** A JS identifier usable as an object key: not `__proto__`, `constructor` or `prototype`. */
+export const propNameSchema = z
+  .string()
+  .regex(IDENTIFIER, 'must be a JS identifier')
+  .refine((name) => !FORBIDDEN_NAMES.has(name), 'is a reserved name');
+
+/** A provider prop key: a JSX attribute name (hyphens allowed), not a reserved name. */
+const providerPropKeySchema = z
+  .string()
+  .regex(PROVIDER_PROP_KEY, 'must match ^[A-Za-z_][A-Za-z0-9_-]*$')
+  .refine((name) => !FORBIDDEN_NAMES.has(name), 'is a reserved name');
+
+export const componentNameSchema = z
+  .string()
+  .regex(COMPONENT_NAME, 'must be PascalCase (^[A-Z][A-Za-z0-9]*$)');
+
+/**
+ * z.record whose keys must pass `key`. zod's record skips an own `__proto__`
+ * key without checking it (the prop would silently vanish), so report it here.
+ */
+const keyedRecord = <V extends z.ZodType>(key: z.ZodType<string>, value: V) =>
+  z.preprocess(
+    (input, ctx) => {
+      if (typeof input === 'object' && input !== null && Object.hasOwn(input, '__proto__')) {
+        ctx.addIssue({ code: 'custom', message: 'is a reserved name', path: ['__proto__'], input });
+      }
+      return input;
+    },
+    z.record(key, value),
+  );
+
+const base = {
+  label: z.string().exactOptional(),
+  description: z.string().exactOptional(),
+};
+
+const allowList = z.array(componentNameSchema).exactOptional();
+
+const textSpec = z.strictObject({
+  type: z.literal('text'),
+  ...base,
+  default: z.string().exactOptional(),
+  multiline: z.boolean().exactOptional(),
+});
+
+const enumSpec = z
+  .strictObject({
+    type: z.literal('enum'),
+    ...base,
+    options: z
+      .array(z.string())
+      .min(1)
+      .refine((options) => new Set(options).size === options.length, 'has duplicate options'),
+    default: z.string().exactOptional(),
+  })
+  .superRefine((spec, ctx) => {
+    if (spec.default !== undefined && !spec.options.includes(spec.default)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['default'],
+        message: `${JSON.stringify(spec.default)} is not one of the options`,
+      });
+    }
+  });
+
+const booleanSpec = z.strictObject({
+  type: z.literal('boolean'),
+  ...base,
+  default: z.boolean().exactOptional(),
+});
+
+const numberSpec = z
+  .strictObject({
+    type: z.literal('number'),
+    ...base,
+    default: z.number().exactOptional(),
+    min: z.number().exactOptional(),
+    max: z.number().exactOptional(),
+    step: z.number().positive().exactOptional(),
+  })
+  .superRefine((spec, ctx) => {
+    const { min, max } = spec;
+    if (min !== undefined && max !== undefined && min > max) {
+      ctx.addIssue({ code: 'custom', path: ['min'], message: `min ${min} is above max ${max}` });
+    }
+    if (spec.default === undefined) return;
+    if (min !== undefined && spec.default < min) {
+      ctx.addIssue({ code: 'custom', path: ['default'], message: `is below min ${min}` });
+    }
+    if (max !== undefined && spec.default > max) {
+      ctx.addIssue({ code: 'custom', path: ['default'], message: `is above max ${max}` });
+    }
+  });
+
+const slotSpec = z.strictObject({ type: z.literal('slot'), ...base, allow: allowList });
+
+const eventSpec = z.strictObject({ type: z.literal('event'), ...base, signature: notBlank });
+
+const dataFieldType = z.enum(['string', 'number', 'boolean']) satisfies z.ZodType<DataFieldType>;
+
+const dataSpec = z.strictObject({
+  type: z.literal('data'),
+  ...base,
+  shape: z.enum(['array', 'object']),
+  fields: keyedRecord(propNameSchema, dataFieldType).exactOptional(),
+});
+
+export const propSpecSchema: z.ZodType<PropSpec> = z.discriminatedUnion('type', [
+  textSpec,
+  enumSpec,
+  booleanSpec,
+  numberSpec,
+  slotSpec,
+  eventSpec,
+  dataSpec,
+]);
+
+const slotSchema: z.ZodType<SlotSpec> = z.strictObject({ allow: allowList });
+
+const styleTarget = z.enum([
+  'className',
+  'sx',
+  'style',
+  'wrapper',
+]) satisfies z.ZodType<StyleTarget>;
+
+export const componentManifestSchema: z.ZodType<ComponentManifest> = z
+  .strictObject({
+    name: componentNameSchema,
+    label: notBlank.exactOptional(),
+    category: notBlank,
+    importPath: notBlank,
+    exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier').exactOptional(),
+    props: keyedRecord(propNameSchema, propSpecSchema),
+    slots: keyedRecord(propNameSchema, slotSchema).exactOptional(),
+    style: z.strictObject({ target: styleTarget }),
+    defaultSize: z.strictObject({ width: sizeSchema, height: sizeSchema }),
+    canHaveChildren: z.boolean(),
+    description: z.string().exactOptional(),
+  })
+  .superRefine((manifest, ctx) => {
+    // Generated code passes props and slots as one set of JSX attributes.
+    for (const name of Object.keys(manifest.slots ?? {})) {
+      if (Object.hasOwn(manifest.props, name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['slots', name],
+          message: `${JSON.stringify(name)} is also a prop`,
+        });
+      }
+    }
+  });
+
+const providerSchema: z.ZodType<ProviderSpec> = z.strictObject({
+  importPath: notBlank,
+  exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
+  props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
+});
+
+const themeBridgeSchema = z.custom<ThemeBridge>(
+  (value) => typeof value === 'function',
+  'must be a function',
+);
+
+export const componentPackSchema: z.ZodType<ComponentPack> = z.strictObject({
+  id: z.string().regex(/^\S+$/, 'must be non-empty without spaces'),
+  version: z.string().regex(SEMVER, 'must be a semver version'),
+  components: z.array(
+    z.strictObject({ component: z.unknown(), manifest: componentManifestSchema }),
+  ),
+  providers: z.array(providerSchema).exactOptional(),
+  dependencies: keyedRecord(text, text),
+  themeBridge: themeBridgeSchema.exactOptional(),
+});
+
+/** `props.size.default: "xl" is not one of the options` — every issue, `; `-separated. */
+export function formatIssues(error: z.ZodError): string {
+  return error.issues
+    .map((issue) => `${issue.path.map(String).join('.') || '(root)'}: ${issue.message}`)
+    .join('; ');
+}
