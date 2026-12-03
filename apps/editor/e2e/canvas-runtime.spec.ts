@@ -175,3 +175,134 @@ test('Tablet makes the iframe 768px wide and applies the tablet style', async ({
     page.frameLocator('[data-testid="canvas-frame"]').locator('[data-lc-id="n_e2ebutton3"]'),
   ).toHaveCSS('width', '200px');
 });
+
+// ---------------------------------------------------------------------------
+// The frame must stay the runtime. evil.test never reaches the network: page.route
+// answers it with a page that records every message it gets.
+
+const EVIL = 'http://evil.test';
+const RECORDER = `<!doctype html><title>evil</title><script>
+  window.__got = [];
+  addEventListener('message', (e) => window.__got.push(e.data && e.data.type));
+</script>`;
+
+const runtimeFrame = (page: Page) =>
+  page.frames().find((f) => f.url().startsWith('http://localhost:5174/'));
+const evilFrame = (page: Page) => page.frames().find((f) => f.url().startsWith(EVIL));
+
+test('a frame that navigates away fails the canvas and gets no more ops', async ({ page }) => {
+  await page.route(`${EVIL}/**`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: RECORDER }),
+  );
+  await openReady(page);
+  const frame = runtimeFrame(page);
+  expect(frame).toBeDefined();
+
+  // What a script in the frame could do: the navigation tears down the context.
+  await frame!.evaluate((url) => (window.location.href = url), `${EVIL}/collect`).catch(() => {});
+  await expect.poll(() => evilFrame(page)?.url()).toBe(`${EVIL}/collect`);
+  await expect.poll(async () => (await canvasState(page))?.status).toBe('failed');
+  await expect(page.getByRole('alert')).toContainText('캔버스가 예기치 않게 다시 열렸습니다');
+
+  await insertButton(page, 'n_e2eframe04', 'n_e2ebutton4', 'Not for you');
+  await page.waitForTimeout(500);
+  expect(
+    await evilFrame(page)!.evaluate(() => (window as Window & { __got?: unknown[] }).__got),
+  ).toEqual([]);
+
+  // 다시 시도 gives a new runtime frame that works.
+  await page.getByRole('button', { name: '다시 시도' }).click();
+  await expect.poll(async () => (await canvasState(page))?.status, { timeout: 3000 }).toBe('ready');
+  await expect(
+    page.frameLocator('[data-testid="canvas-frame"]').locator('[data-lc-id="n_e2ebutton4"]'),
+  ).toHaveText('Not for you');
+});
+
+test('clicking a Link on the canvas does not navigate the frame', async ({ page }) => {
+  let requested = false;
+  await page.route(`${EVIL}/**`, (route) => {
+    requested = true;
+    return route.fulfill({ contentType: 'text/html', body: RECORDER });
+  });
+  await openReady(page);
+  const root = await rootId(page);
+  expect(
+    await dispatch(page, {
+      t: 'insert',
+      parent: root,
+      index: 0,
+      nodes: [
+        {
+          id: 'n_e2elink001',
+          kind: 'instance',
+          component: { source: 'pack', pack: '@linkly/ui-kit', name: 'Link' },
+          props: { label: 'Go away', href: `${EVIL}/link` },
+          layout: { mode: 'none' },
+          style: {},
+          children: [],
+        },
+      ],
+    }),
+  ).toBe(true);
+  const link = page.frameLocator('[data-testid="canvas-frame"]').locator('a[href]');
+  await expect(link).toHaveText('Go away');
+  await link.click();
+  await page.waitForTimeout(500);
+  expect(requested).toBe(false);
+  expect(runtimeFrame(page)).toBeDefined();
+  expect((await canvasState(page))?.status).toBe('ready');
+});
+
+test('only the editor origin can frame the runtime', async ({ page }) => {
+  // Known good: the editor at its own origin (http://localhost:5173) gets ready.
+  await openReady(page);
+
+  // The same editor app served from another origin: same server, but [::1] is
+  // not localhost to the browser. (A page.route page will not do: Chrome treats
+  // it as public and blocks it from framing localhost for its own reasons.)
+  const violations: string[] = [];
+  page.on('console', (msg) => {
+    if (msg.text().includes('frame-ancestors')) violations.push(msg.text());
+  });
+  await page.goto('http://[::1]:5173/');
+  await expect
+    .poll(async () => (await canvasState(page))?.status, { timeout: 7000 })
+    .toBe('failed');
+  console.log(`[canvas-runtime e2e] other origin: ${violations[0]}`);
+  expect(violations.length).toBeGreaterThan(0);
+  expect(violations[0]).toContain('frame-ancestors http://localhost:5173');
+  expect(runtimeFrame(page)).toBeUndefined();
+});
+
+test('form controls on the canvas use the page font, not the browser default', async ({ page }) => {
+  await openReady(page);
+  const root = await rootId(page);
+  expect(
+    await dispatch(page, {
+      t: 'insert',
+      parent: root,
+      index: 0,
+      nodes: [
+        {
+          id: 'n_e2einput01',
+          kind: 'instance',
+          component: { source: 'pack', pack: '@linkly/ui-kit', name: 'Input' },
+          props: { label: '이름', placeholder: '홍길동' },
+          layout: { mode: 'none' },
+          style: {},
+          children: [],
+        },
+      ],
+    }),
+  ).toBe(true);
+  const frame = page.frameLocator('[data-testid="canvas-frame"]');
+  const input = frame.locator('input');
+  await expect(input).toHaveAttribute('placeholder', '홍길동');
+  const fonts = await input.evaluate((el) => ({
+    input: getComputedStyle(el).fontFamily,
+    body: getComputedStyle(el.ownerDocument.body).fontFamily,
+  }));
+  console.log(`[canvas-runtime e2e] font-family input=${fonts.input} body=${fonts.body}`);
+  expect(fonts.body).toMatch(/^system-ui/);
+  expect(fonts.input).toBe(fonts.body);
+});

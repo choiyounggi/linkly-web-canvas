@@ -17,6 +17,7 @@ import {
 const doc = createEmptyDocument({ idGenerator: createSequentialIdGenerator() });
 const rootId = Object.values(doc.pages)[0]!.root;
 const ENVELOPE = { channel: CHANNEL, v: PROTOCOL_VERSION };
+const RUNTIME_ENVELOPE = { ...ENVELOPE, nonce: 'n-1' };
 
 const PALETTE_ENTRY = {
   pack: '@linkly/ui-kit',
@@ -30,7 +31,7 @@ const PALETTE_ENTRY = {
 
 /** One valid message of every type, and the field each one cannot do without. */
 const EDITOR_CASES = [
-  [{ type: 'load', doc, rootId, docVersion: 0 }, 'doc'],
+  [{ type: 'load', doc, rootId, docVersion: 0, loadId: 1 }, 'doc'],
   [{ type: 'applyOps', ops: [{ t: 'remove', id: 'n1' }], docVersion: 1 }, 'ops'],
   [{ type: 'setRoot', rootId }, 'rootId'],
   [{ type: 'hitTest', requestId: 1, x: 10, y: 20 }, 'x'],
@@ -41,6 +42,7 @@ const RUNTIME_CASES = [
   [
     {
       type: 'rects',
+      loadId: 2,
       docVersion: 3,
       full: false,
       rects: { n1: { x: 0, y: 10, width: 100, height: 32 } },
@@ -82,7 +84,7 @@ describe('editor → runtime messages', () => {
     const broken = { ...doc, schemaVersion: 2 };
     expect(
       editorMessageSchema.safeParse(
-        message({ type: 'load', doc: broken, rootId, docVersion: 0 } as never),
+        message({ type: 'load', doc: broken, rootId, docVersion: 0, loadId: 1 } as never),
       ).success,
     ).toBe(false);
     expect(
@@ -113,16 +115,18 @@ describe('editor → runtime messages', () => {
 
 describe('runtime → editor messages', () => {
   it.each(RUNTIME_CASES)('accepts a valid %o', (body) => {
-    expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body }).success).toBe(true);
+    expect(runtimeMessageSchema.safeParse({ ...RUNTIME_ENVELOPE, ...body }).success).toBe(true);
   });
 
   it.each(RUNTIME_CASES)(
     'rejects %o with the wrong channel, version or a missing field',
     (body, key) => {
-      expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body, channel: 'x' }).success).toBe(
+      expect(
+        runtimeMessageSchema.safeParse({ ...RUNTIME_ENVELOPE, ...body, channel: 'x' }).success,
+      ).toBe(false);
+      expect(runtimeMessageSchema.safeParse({ ...RUNTIME_ENVELOPE, ...body, v: 0 }).success).toBe(
         false,
       );
-      expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body, v: 0 }).success).toBe(false);
       expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...without(body, key) }).success).toBe(
         false,
       );
@@ -130,30 +134,55 @@ describe('runtime → editor messages', () => {
   );
 
   it('rejects a negative rect size, an unknown error scope and extra fields', () => {
-    const rects = { type: 'rects', docVersion: 0, full: true, removed: [], contentHeight: 0 };
+    const rects = {
+      type: 'rects',
+      loadId: 0,
+      docVersion: 0,
+      full: true,
+      removed: [],
+      contentHeight: 0,
+      nonce: 'n',
+    };
     expect(
       runtimeMessageSchema.safeParse(
         message({ ...rects, rects: { n1: { x: 0, y: 0, width: -1, height: 1 } } } as never),
       ).success,
     ).toBe(false);
     expect(
-      runtimeMessageSchema.safeParse(message({ type: 'error', scope: 'x', message: '' } as never))
-        .success,
+      runtimeMessageSchema.safeParse(
+        message({ type: 'error', scope: 'x', message: '', nonce: 'n' } as never),
+      ).success,
     ).toBe(false);
     expect(
-      runtimeMessageSchema.safeParse(message({ type: 'needLoad', extra: 1 } as never)).success,
+      runtimeMessageSchema.safeParse(message({ type: 'needLoad', extra: 1, nonce: 'n' } as never))
+        .success,
+    ).toBe(false);
+  });
+
+  it.each(RUNTIME_CASES)('rejects %o without a nonce, or with an empty one', (body) => {
+    expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body }).success).toBe(false);
+    expect(runtimeMessageSchema.safeParse({ ...ENVELOPE, ...body, nonce: '' }).success).toBe(false);
+  });
+
+  it('rejects rects without a loadId', () => {
+    const [body] = RUNTIME_CASES[1];
+    expect(runtimeMessageSchema.safeParse({ ...RUNTIME_ENVELOPE, ...body }).success).toBe(true);
+    expect(
+      runtimeMessageSchema.safeParse({ ...RUNTIME_ENVELOPE, ...without(body, 'loadId') }).success,
     ).toBe(false);
   });
 
   it('accepts an empty rect report (a page with no nodes drawn)', () => {
-    const report = message({
+    const report = {
+      ...RUNTIME_ENVELOPE,
       type: 'rects',
+      loadId: 0,
       docVersion: 0,
       full: true,
       rects: {},
       removed: [],
       contentHeight: 0,
-    });
+    };
     expect(runtimeMessageSchema.parse(report)).toEqual(report);
   });
 });

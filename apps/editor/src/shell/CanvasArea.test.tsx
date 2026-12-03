@@ -31,6 +31,7 @@ describe('CanvasArea', () => {
     const src = new URL(frame().src);
     expect(src.origin).toBe('http://localhost:5174');
     expect(src.searchParams.get('editorOrigin')).toBe(window.location.origin);
+    expect(src.searchParams.get('nonce')).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it.each([
@@ -63,15 +64,29 @@ describe('CanvasArea', () => {
     const user = userEvent.setup();
     const { canvas, frame } = setup();
     const first = frame();
-    act(() => canvas.setState({ status: 'failed' }));
+    act(() => canvas.setState({ status: 'failed', failure: 'timeout' }));
     expect(screen.getByRole('alert').textContent).toContain('캔버스를 불러오지 못했습니다');
     expect(first.hidden).toBe(true);
     expect(screen.queryByTestId('canvas-runtime-loading')).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(frame()).not.toBe(first);
-    expect(canvas.getState().status).toBe('connecting');
+    expect(new URL(frame().src).searchParams.get('nonce')).not.toBe(
+      new URL(first.src).searchParams.get('nonce'),
+    );
+    expect(canvas.getState()).toMatchObject({ status: 'connecting', failure: null });
     expect(screen.queryByTestId('canvas-runtime-failed')).toBeNull();
+  });
+
+  it('says the canvas reopened when the frame loads a second page', () => {
+    const { canvas, frame } = setup();
+    act(() => {
+      frame().dispatchEvent(new Event('load'));
+      frame().dispatchEvent(new Event('load'));
+    });
+    expect(canvas.getState()).toMatchObject({ status: 'failed', failure: 'navigated' });
+    expect(screen.getByRole('alert').textContent).toContain('캔버스가 예기치 않게 다시 열렸습니다');
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
   });
 
   it('shows the empty state over the frame only while the page root has no children', () => {

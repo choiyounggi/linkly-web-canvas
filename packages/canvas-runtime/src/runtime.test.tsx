@@ -8,6 +8,7 @@ import { message, type EditorMessageBody, type RuntimeMessage } from './protocol
 import { hitTest, startRuntime, type Runtime } from './runtime';
 
 const EDITOR = 'http://editor.test';
+const NONCE = 'nonce-1';
 
 const STACK = {
   mode: 'stack',
@@ -83,6 +84,7 @@ function setup() {
   const parent = {
     postMessage: vi.fn((data: RuntimeMessage, origin: string) => {
       expect(origin).toBe(EDITOR);
+      expect(data.nonce).toBe(NONCE);
       posted.push(data);
     }),
   };
@@ -95,6 +97,7 @@ function setup() {
       win: window,
       parent,
       editorOrigin: EDITOR,
+      nonce: NONCE,
       container,
       registry,
       extraCss: UI_KIT_CSS,
@@ -142,7 +145,7 @@ describe('startRuntime', () => {
     expect(posted[0]?.type).toBe('ready');
     if (posted[0]?.type !== 'ready') return;
     expect(posted[0].palette.map((entry) => entry.name)).toContain('Button');
-    expect(posted[0]).toMatchObject({ channel: 'linkly-canvas', v: 1 });
+    expect(posted[0]).toMatchObject({ channel: 'linkly-canvas', v: 1, nonce: NONCE });
   });
 
   it('renders a loaded document and reports every rect with full: true', async () => {
@@ -152,6 +155,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
       rootId: 'root',
       docVersion: 4,
+      loadId: 1,
     });
     expect(container.querySelector('[data-lc-id="b1"]')?.textContent).toBe('Hi');
     await flushFrames();
@@ -165,7 +169,7 @@ describe('startRuntime', () => {
 
   it('reports rects for a document whose root has no children', async () => {
     const { send, flushFrames, ofType } = setup();
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0, loadId: 1 });
     await flushFrames();
     expect(ofType('rects')).toEqual([
       expect.objectContaining({ full: true, rects: { root: expect.any(Object) } }),
@@ -174,7 +178,7 @@ describe('startRuntime', () => {
 
   it('draws nothing for a null root and still reports (empty)', async () => {
     const { send, flushFrames, ofType, container } = setup();
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: null, docVersion: 0 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: null, docVersion: 0, loadId: 1 });
     await flushFrames();
     expect(container.querySelector('[data-lc-id]')).toBeNull();
     expect(ofType('rects')).toEqual([expect.objectContaining({ full: true, rects: {} })]);
@@ -187,6 +191,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
       rootId: 'root',
       docVersion: 0,
+      loadId: 1,
     });
     await flushFrames();
 
@@ -216,6 +221,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root', ['b1']), button('b1', 'Hi')]),
       rootId: 'root',
       docVersion: 0,
+      loadId: 1,
     });
     await flushFrames();
     send({ type: 'applyOps', ops: [{ t: 'remove', id: 'b1' }], docVersion: 1 });
@@ -225,7 +231,7 @@ describe('startRuntime', () => {
 
   it('answers an op that does not apply with error (op, code) and needLoad', async () => {
     const { send, ofType, container } = setup();
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0, loadId: 1 });
     send({ type: 'applyOps', ops: [{ t: 'remove', id: 'ghost' }], docVersion: 1 });
     expect(ofType('error')).toEqual([
       expect.objectContaining({ scope: 'op', code: 'NODE_NOT_FOUND' }),
@@ -236,7 +242,7 @@ describe('startRuntime', () => {
 
   it('asks for a load once when a docVersion is skipped, and drops ops until it comes', () => {
     const { send, ofType, container } = setup();
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0, loadId: 1 });
     send({ type: 'applyOps', ops: [insert('root', 0, button('b1', 'A'))], docVersion: 2 });
     send({ type: 'applyOps', ops: [insert('root', 0, button('b2', 'B'))], docVersion: 3 });
     expect(ofType('needLoad')).toHaveLength(1);
@@ -247,6 +253,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root', ['b1']), button('b1', 'A')]),
       rootId: 'root',
       docVersion: 3,
+      loadId: 1,
     });
     send({ type: 'applyOps', ops: [insert('root', 1, button('b2', 'B'))], docVersion: 4 });
     expect(container.querySelector('[data-lc-id="b2"]')?.textContent).toBe('B');
@@ -257,7 +264,7 @@ describe('startRuntime', () => {
     const { send, ofType } = setup();
     send({ type: 'applyOps', ops: [{ t: 'remove', id: 'x' }], docVersion: 1 });
     expect(ofType('needLoad')).toHaveLength(1);
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 5 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 5, loadId: 1 });
     send({ type: 'applyOps', ops: [insert('root', 0, button('b1', 'A'))], docVersion: 5 });
     expect(ofType('needLoad')).toHaveLength(2);
   });
@@ -269,6 +276,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root')]),
       rootId: 'root',
       docVersion: 0,
+      loadId: 1,
     });
     const before = posted.length;
     deliver(load, { origin: 'http://evil.test' });
@@ -287,14 +295,109 @@ describe('startRuntime', () => {
     expect(warn.mock.calls[0]?.[0]).toMatch(/^\[canvas-runtime\] ignored a message/);
     expect(ofType('error').map((e) => e.scope)).toEqual(['message', 'message']);
 
-    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0 });
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0, loadId: 1 });
     expect(container.querySelector('[data-lc-id="root"]')).not.toBeNull();
+  });
+
+  it('refuses a load outside the schema with error (message, invalid-load)', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { deliver, ofType, container } = setup();
+    const broken = { ...docOf([frame('root')]), schemaVersion: 99 };
+    deliver(
+      message({ type: 'load', doc: broken, rootId: 'root', docVersion: 0, loadId: 1 } as never),
+    );
+    deliver({ channel: 'linkly-canvas', v: 1, type: 'hitTest' });
+    expect(ofType('error')).toEqual([
+      expect.objectContaining({ scope: 'message', code: 'invalid-load' }),
+      expect.not.objectContaining({ code: expect.anything() }),
+    ]);
+    expect(container.querySelector('[data-lc-id]')).toBeNull();
+  });
+
+  it('reports rects with the loadId of the last load', async () => {
+    const { send, flushFrames, ofType } = setup();
+    send({ type: 'load', doc: docOf([frame('root')]), rootId: 'root', docVersion: 0, loadId: 3 });
+    await flushFrames();
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), button('b1', 'A')]),
+      rootId: 'root',
+      docVersion: 0,
+      loadId: 4,
+    });
+    await flushFrames();
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setStyle', id: 'b1', patch: { width: 90 } }],
+      docVersion: 1,
+    });
+    await flushFrames();
+    expect(ofType('rects').map((r) => [r.loadId, r.full])).toEqual([
+      [3, true],
+      [4, true],
+      [4, false],
+    ]);
+  });
+
+  it('keeps link clicks and form submits from navigating the frame', () => {
+    const { send, container } = setup();
+    const link = {
+      ...button('l1', ''),
+      component: { source: 'pack' as const, pack: '@linkly/ui-kit', name: 'Link' },
+      props: { label: 'Go', href: 'https://example.com/' },
+    };
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['l1', 'b1']), link, button('b1', 'B')]),
+      rootId: 'root',
+      docVersion: 0,
+      loadId: 1,
+    });
+    const anchor = container.querySelector<HTMLAnchorElement>('[data-lc-id="l1"]');
+    expect(anchor?.closest('a')?.getAttribute('href')).toBe('https://example.com/');
+    const click = (target: Element) => {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // A click on the link itself or on something inside it is cancelled …
+    expect(click(anchor!)).toBe(true);
+    const inner = document.createElement('span');
+    anchor!.append(inner);
+    expect(click(inner)).toBe(true);
+    // … a click elsewhere is left alone.
+    expect(click(container.querySelector('[data-lc-id="b1"]')!)).toBe(false);
+
+    const form = document.createElement('form');
+    form.action = 'https://example.com/';
+    container.append(form);
+    const submit = new Event('submit', { bubbles: true, cancelable: true });
+    form.dispatchEvent(submit);
+    expect(submit.defaultPrevented).toBe(true);
+  });
+
+  it('stops cancelling clicks after dispose', () => {
+    const { container } = setup();
+    const anchor = document.createElement('a');
+    anchor.href = '#top'; // jsdom only follows fragment links: harmless here
+    container.append(anchor);
+    act(() => runtime?.dispose());
+    runtime = null;
+    const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+    anchor.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
   });
 
   it('reports a render error with the node id', () => {
     const { send, ofType } = setup();
     // The root lists a child the document does not have.
-    send({ type: 'load', doc: docOf([frame('root', ['ghost'])]), rootId: 'root', docVersion: 0 });
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['ghost'])]),
+      rootId: 'root',
+      docVersion: 0,
+      loadId: 1,
+    });
     expect(ofType('error')).toEqual([
       expect.objectContaining({
         scope: 'render',
@@ -307,7 +410,7 @@ describe('startRuntime', () => {
   it('reports every rect again after setRoot', async () => {
     const doc = docOf([frame('root', ['b1']), button('b1', 'A'), frame('other')]);
     const { send, flushFrames, ofType } = setup();
-    send({ type: 'load', doc, rootId: 'root', docVersion: 0 });
+    send({ type: 'load', doc, rootId: 'root', docVersion: 0, loadId: 1 });
     await flushFrames();
     send({ type: 'setRoot', rootId: 'other' });
     await flushFrames();
@@ -325,6 +428,7 @@ describe('startRuntime', () => {
       doc: docOf([frame('root', ['b1']), button('b1', 'A')]),
       rootId: 'root',
       docVersion: 0,
+      loadId: 1,
     });
     const buttonEl = container.querySelector('[data-lc-id="b1"]')!;
     const rootEl = container.querySelector('[data-lc-id="root"]')!;

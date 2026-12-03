@@ -19,6 +19,16 @@ const envelope = {
   v: z.literal(PROTOCOL_VERSION),
 };
 
+/**
+ * Runtime messages also carry the one-time `nonce` the editor put in this
+ * iframe's URL. A page the iframe was navigated to does not know it, so the
+ * editor can tell the runtime it created from anything else in that frame.
+ */
+const runtimeEnvelope = {
+  ...envelope,
+  nonce: z.string().min(1),
+};
+
 // ---------------------------------------------------------------------------
 // Palette entries: the serializable part of a pack manifest. The prop specs
 // mirror @linkly/registry's PropSpec (this file may not import the registry);
@@ -85,12 +95,16 @@ export type PaletteEntry = z.infer<typeof paletteEntrySchema>;
 /** No page in the document: the runtime draws nothing. */
 const rootIdSchema = nodeIdSchema.nullable();
 
+/** Counts the editor's `load`s; the runtime echoes it in `rects`. */
+const loadIdSchema = z.number().int().nonnegative();
+
 export const loadMessageSchema = z.strictObject({
   ...envelope,
   type: z.literal('load'),
   doc: documentSchema,
   rootId: rootIdSchema,
   docVersion: z.number().int().nonnegative(),
+  loadId: loadIdSchema,
 });
 
 export const applyOpsMessageSchema = z.strictObject({
@@ -138,18 +152,21 @@ export const rectSchema = z.strictObject({
 export type Rect = z.infer<typeof rectSchema>;
 
 export const readyMessageSchema = z.strictObject({
-  ...envelope,
+  ...runtimeEnvelope,
   type: z.literal('ready'),
   palette: z.array(paletteEntrySchema),
 });
 
 /**
  * `full: true` replaces every rect the editor holds (after load and setRoot);
- * `full: false` changes only the listed nodes and drops `removed`.
+ * `full: false` changes only the listed nodes and drops `removed`. `loadId` is
+ * the one of the `load` the rects were measured after (0 before any load): the
+ * editor drops rects of a document it has since replaced.
  */
 export const rectsMessageSchema = z.strictObject({
-  ...envelope,
+  ...runtimeEnvelope,
   type: z.literal('rects'),
+  loadId: loadIdSchema,
   docVersion: z.number().int().nonnegative(),
   full: z.boolean(),
   rects: z.record(nodeIdSchema, rectSchema),
@@ -159,14 +176,21 @@ export const rectsMessageSchema = z.strictObject({
 
 /** Node ids under the point, innermost first. */
 export const hitMessageSchema = z.strictObject({
-  ...envelope,
+  ...runtimeEnvelope,
   type: z.literal('hit'),
   requestId: z.number().int().nonnegative(),
   nodeIds: z.array(nodeIdSchema),
 });
 
+/**
+ * `code` of the `error { scope: 'message' }` the runtime sends when it refuses
+ * a `load`: it still shows the previous document (or nothing), so the editor
+ * stops treating the canvas as working.
+ */
+export const INVALID_LOAD_CODE = 'invalid-load';
+
 export const errorMessageSchema = z.strictObject({
-  ...envelope,
+  ...runtimeEnvelope,
   type: z.literal('error'),
   scope: z.enum(['op', 'render', 'message']),
   nodeId: nodeIdSchema.exactOptional(),
@@ -176,7 +200,7 @@ export const errorMessageSchema = z.strictObject({
 
 /** The runtime lost track of the document; the editor answers with `load`. */
 export const needLoadMessageSchema = z.strictObject({
-  ...envelope,
+  ...runtimeEnvelope,
   type: z.literal('needLoad'),
 });
 
@@ -191,8 +215,11 @@ export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
 
 // ---------------------------------------------------------------------------
 
-/** A message body without the envelope; `message()` adds it. */
-type Body<M> = M extends unknown ? Omit<M, 'channel' | 'v'> : never;
+/**
+ * A message body without the envelope; `message()` adds `channel` and `v`, and
+ * the runtime adds its `nonce`.
+ */
+type Body<M> = M extends unknown ? Omit<M, 'channel' | 'v' | 'nonce'> : never;
 export type EditorMessageBody = Body<EditorMessage>;
 export type RuntimeMessageBody = Body<RuntimeMessage>;
 

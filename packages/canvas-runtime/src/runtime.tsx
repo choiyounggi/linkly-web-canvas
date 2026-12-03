@@ -11,6 +11,7 @@ import { buildPalette } from './palette';
 import {
   describeIssue,
   editorMessageSchema,
+  INVALID_LOAD_CODE,
   message,
   type EditorMessage,
   type RuntimeMessageBody,
@@ -24,6 +25,8 @@ export interface RuntimeOptions {
   parent: { postMessage(message: unknown, targetOrigin: string): void };
   /** Only messages from this origin are read; every message goes only to it. */
   editorOrigin: string;
+  /** The one-time value from the iframe URL, sent back in every message. */
+  nonce: string;
   /** The canvas is rendered into this element. */
   container: HTMLElement;
   /** Every pack the canvas can draw, already registered. */
@@ -50,6 +53,33 @@ export function hitTest(doc: Document, x: number, y: number): NodeId[] {
   return ids;
 }
 
+/** True for a message that says it is a `load`, whatever else is wrong with it. */
+const looksLikeLoad = (data: unknown): boolean =>
+  typeof data === 'object' && data !== null && (data as { type?: unknown }).type === 'load';
+
+/**
+ * The canvas is for editing, not browsing: a click on a link or a form submit
+ * would navigate this frame away from the runtime (the editor treats that as
+ * a broken canvas). Cancel both before any component sees them.
+ */
+function blockNavigation(doc: Document): () => void {
+  const onClick = (event: Event): void => {
+    const target = event.target as Partial<Element> | null;
+    if (typeof target?.closest === 'function' && target.closest('a[href]') !== null) {
+      event.preventDefault();
+    }
+  };
+  const onSubmit = (event: Event): void => {
+    event.preventDefault();
+  };
+  doc.addEventListener('click', onClick, true);
+  doc.addEventListener('submit', onSubmit, true);
+  return () => {
+    doc.removeEventListener('click', onClick, true);
+    doc.removeEventListener('submit', onSubmit, true);
+  };
+}
+
 /**
  * Runs the canvas inside the iframe: announces itself with `ready`, draws
  * what `load` and `applyOps` describe, and reports node positions.
@@ -58,6 +88,7 @@ export function startRuntime({
   win,
   parent,
   editorOrigin,
+  nonce,
   container,
   registry,
   extraCss = '',
@@ -65,18 +96,20 @@ export function startRuntime({
   let source: WritableDocumentSource | null = null;
   let rootId: NodeId | null = null;
   let docVersion = 0;
+  /** The loadId of the last load (0 before any). */
+  let loadId = 0;
   // After asking for a load, applyOps in flight are dropped until it arrives.
   let awaitingLoad = false;
   const root = createRoot(container);
 
   const post = (body: RuntimeMessageBody): void => {
-    parent.postMessage(message(body), editorOrigin);
+    parent.postMessage({ ...message(body), nonce }, editorOrigin);
   };
 
   const reporter = createRectReporter({
     win,
     container,
-    send: (report) => post({ type: 'rects', docVersion, ...report }),
+    send: (report) => post({ type: 'rects', loadId, docVersion, ...report }),
   });
 
   const render = (): void => {
@@ -108,10 +141,16 @@ export function startRuntime({
     post({ type: 'needLoad' });
   };
 
-  const load = (doc: CanvasDocument, nextRoot: NodeId | null, version: number): void => {
+  const load = (
+    doc: CanvasDocument,
+    nextRoot: NodeId | null,
+    version: number,
+    nextLoadId: number,
+  ): void => {
     if (source === null) source = createDocumentSource(doc);
     else source.setDocument(doc);
     docVersion = version;
+    loadId = nextLoadId;
     awaitingLoad = false;
     rootId = nextRoot;
     render();
@@ -121,7 +160,7 @@ export function startRuntime({
   const handle = (msg: EditorMessage): void => {
     switch (msg.type) {
       case 'load':
-        load(msg.doc, msg.rootId, msg.docVersion);
+        load(msg.doc, msg.rootId, msg.docVersion, msg.loadId);
         return;
       case 'applyOps': {
         if (awaitingLoad) return;
@@ -168,18 +207,26 @@ export function startRuntime({
     if (!parsed.success) {
       const reason = describeIssue(parsed.error);
       console.warn(`[canvas-runtime] ignored a message that is not in the protocol: ${reason}`);
-      post({ type: 'error', scope: 'message', message: reason });
+      post({
+        type: 'error',
+        scope: 'message',
+        // A refused load leaves the canvas without the document the editor has.
+        ...(looksLikeLoad(event.data) && { code: INVALID_LOAD_CODE }),
+        message: reason,
+      });
       return;
     }
     handle(parsed.data);
   };
 
   win.addEventListener('message', onMessage);
+  const stopBlocking = blockNavigation(container.ownerDocument);
   post({ type: 'ready', palette: buildPalette(registry) });
 
   return {
     dispose() {
       win.removeEventListener('message', onMessage);
+      stopBlocking();
       reporter.dispose();
       root.unmount();
     },

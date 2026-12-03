@@ -5,16 +5,25 @@ import type { NodeId } from '@linkly/ir';
 import type { PaletteEntry, Rect, RuntimeMessage } from '@linkly/canvas-runtime/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
-/** connecting: iframe loading; ready: `ready` arrived; failed: it did not arrive in time. */
+/** connecting: iframe loading; ready: `ready` arrived; failed: see `RuntimeFailure`. */
 export type RuntimeStatus = 'connecting' | 'ready' | 'failed';
+
+/**
+ * Why the status is 'failed'. timeout: `ready` did not come in time.
+ * navigated: the iframe loaded a second page (a link, a script), so it is no
+ * longer the runtime. rejectedLoad: the runtime refused the document.
+ */
+export type RuntimeFailure = 'timeout' | 'navigated' | 'rejectedLoad';
 
 export type RuntimeError = Omit<
   Extract<RuntimeMessage, { type: 'error' }>,
-  'channel' | 'v' | 'type'
+  'channel' | 'v' | 'nonce' | 'type'
 >;
 
 export interface CanvasState {
   status: RuntimeStatus;
+  /** Set while status is 'failed'. */
+  failure: RuntimeFailure | null;
   /** Null until the runtime is ready. */
   palette: readonly PaletteEntry[] | null;
   rects: Readonly<Record<NodeId, Rect>>;
@@ -29,6 +38,7 @@ export type CanvasStore = StoreApi<CanvasState>;
 
 export const initialCanvasState = (): CanvasState => ({
   status: 'connecting',
+  failure: null,
   palette: null,
   rects: {},
   rectsVersion: 0,
