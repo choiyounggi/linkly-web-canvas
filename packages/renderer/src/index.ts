@@ -1,1 +1,6 @@
 export const PACKAGE_NAME = '@linkly/renderer';
+
+export { CanvasRenderer, type CanvasRendererProps } from './renderer';
+export { createDocumentSource, type DocumentSource, type WritableDocumentSource } from './source';
+export type { NodeError } from './css';
+export type { ResolveBinding } from './values';
