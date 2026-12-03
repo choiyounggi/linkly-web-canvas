@@ -609,6 +609,15 @@ describe('compileDocumentCss', () => {
     expect(error.message).toContain('"a-b"');
   });
 
+  it('rejects colliding token names in compileNodeCss too', () => {
+    const doc = docOf([node('a', { style: { color: { token: 'a.b' } } })], {
+      'a.b': { type: 'color', value: 'red' },
+      'a-b': { type: 'color', value: 'blue' },
+    });
+    const error = styleError(() => compileNodeCss(doc, 'a', { className: 'lc-a' }));
+    expect(error.code).toBe('TOKEN_NAME_COLLISION');
+  });
+
   it('accepts tokens whose CSS variables differ', () => {
     const doc = docOf([node('a', { style: { color: { token: 'a.b' } } })], {
       'a.b': { type: 'color', value: 'red' },

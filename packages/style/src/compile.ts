@@ -318,6 +318,7 @@ export function compileNodeCss(
   nodeId: NodeId,
   { className }: CompileNodeOptions,
 ): string {
+  checkTokenNames(doc.tokens);
   const node = getNode(doc, nodeId);
   const parentId = findParent(doc, nodeId);
   const parent = parentId === undefined ? undefined : getNode(doc, parentId).layout;
