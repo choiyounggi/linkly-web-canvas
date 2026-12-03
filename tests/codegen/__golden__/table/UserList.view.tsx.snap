@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 4d9a9b5c1f12f1d0
 import styles from './UserList.module.css';
 import { Heading } from '@/design/components/Heading';
 import { Table } from '@/design/components/Table';

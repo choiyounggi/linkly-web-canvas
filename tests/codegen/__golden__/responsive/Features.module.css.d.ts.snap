@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: ebc5fb457e6d6877
 declare const styles: {
   readonly card1: string;
   readonly card2: string;

@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 4d37db686004d03a
 declare const styles: {
   readonly heading1: string;
   readonly input1: string;

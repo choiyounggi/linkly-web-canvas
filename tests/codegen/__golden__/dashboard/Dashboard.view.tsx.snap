@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 3844fee65041d047
 import styles from './Dashboard.module.css';
 import { Card } from '@/design/components/Card';
 import { Heading } from '@/design/components/Heading';

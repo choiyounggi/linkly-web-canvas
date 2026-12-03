@@ -8,9 +8,12 @@ const RED = { color: '#f00' };
 
 const generate = (doc: CanvasDocument, registry = testRegistry()) =>
   generatePage(doc, 'p1', { registry });
-const view = (page: GeneratedPage): string => page.files[0]?.content ?? '';
-const css = (page: GeneratedPage): string => page.files[1]?.content ?? '';
-const dts = (page: GeneratedPage): string => page.files[2]?.content ?? '';
+/** A generated file without its two header lines. */
+const body = (content: string | undefined): string =>
+  (content ?? '').split('\n').slice(2).join('\n');
+const view = (page: GeneratedPage): string => body(page.files[0]?.content);
+const css = (page: GeneratedPage): string => body(page.files[1]?.content);
+const dts = (page: GeneratedPage): string => body(page.files[2]?.content);
 const viewOf = async (doc: CanvasDocument, registry = testRegistry()) =>
   view(await generate(doc, registry));
 
@@ -28,11 +31,26 @@ describe('generatePage: files', () => {
   it('writes the view, CSS Module and its types under src/pages/<Name>/', async () => {
     const page = await generate(pageDoc([], [], { name: 'user list' }));
     expect(page.name).toBe('UserList');
-    expect(page.files.map((f) => f.path)).toEqual([
-      'src/pages/UserList/UserList.view.tsx',
-      'src/pages/UserList/UserList.module.css',
-      'src/pages/UserList/UserList.module.css.d.ts',
+    expect(page.files.map((f) => [f.path, f.kind])).toEqual([
+      ['src/pages/UserList/UserList.view.tsx', 'generated'],
+      ['src/pages/UserList/UserList.module.css', 'generated'],
+      ['src/pages/UserList/UserList.module.css.d.ts', 'generated'],
+      ['src/pages/UserList/UserList.tsx', 'developer'],
     ]);
+  });
+
+  it('heads each generated file with the notice and its lc-hash, the developer file with neither', async () => {
+    const page = await generate(pageDoc([], []));
+    const [viewFile, cssFile, dtsFile, developer] = page.files.map((f) => f.content);
+    const lineHeader =
+      /^\/\/ 자동 생성 파일\. 캔버스에서 수정하세요\.\n\/\/ lc-hash: [0-9a-f]{16}\n/;
+    expect(viewFile).toMatch(lineHeader);
+    expect(dtsFile).toMatch(lineHeader);
+    expect(cssFile).toMatch(
+      /^\/\* 자동 생성 파일\. 캔버스에서 수정하세요\. \*\/\n\/\* lc-hash: [0-9a-f]{16} \*\/\n\.root \{/,
+    );
+    expect(developer).not.toContain('lc-hash');
+    expect(developer).not.toContain('자동 생성');
   });
 
   it('gives an empty page one <main> with no class and an empty CSS file', async () => {
@@ -330,7 +348,7 @@ describe('generatePage: props', () => {
   it('writes a binding as props.<path> and adds its top name to the interface', async () => {
     const out = await button({ label: { bind: 'user.name' }, count: { bind: 'total' } });
     expect(out).toContain('<Button label={props.user.name} count={props.total} />');
-    expect(out).toContain('  total: any;\n  user: any;\n');
+    expect(out).toContain('  total: number;\n  user: { name: string };\n');
   });
 
   it('wires events to props handlers and declares them, sorted', async () => {
@@ -345,8 +363,9 @@ describe('generatePage: props', () => {
     expect(out).toContain('<Button onClick={props.onCreate} />');
     expect(out).toContain('<p onMouseEnter={props.onPeek}>x</p>');
     expect(out).toContain(
-      '  onCreate?: (...args: any[]) => void;\n  onPeek?: (...args: any[]) => void;\n}',
+      '  onCreate?: () => void;\n  onPeek?: (event: SyntheticEvent<HTMLElement>) => void;\n}',
     );
+    expect(out).toContain("import type { SyntheticEvent } from 'react';");
     expect(out).not.toContain('onIgnored');
   });
 

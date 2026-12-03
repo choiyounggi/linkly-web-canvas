@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 41a833d2689bf1ca
 declare const styles: {
   readonly checkbox1: string;
   readonly input1: string;

@@ -61,7 +61,12 @@ const asFiles = (page: GeneratedPage): Record<string, string> =>
 describe('codegen golden files (ui-kit)', () => {
   it.each(FIXTURES)('%s matches its golden files', async (fixture) => {
     const page = await generateOnlyPage(loadFixture(fixture));
-    expect(page.files).toHaveLength(3);
+    expect(page.files.map((file) => file.kind)).toEqual([
+      'generated',
+      'generated',
+      'generated',
+      'developer',
+    ]);
     for (const file of page.files) {
       await expect(file.content).toMatchFileSnapshot(
         `./__golden__/${fixture}/${basename(file.path)}.snap`,
@@ -72,8 +77,8 @@ describe('codegen golden files (ui-kit)', () => {
   it.each(FIXTURES)(
     '%s declares the classes its CSS defines and its view uses',
     async (fixture) => {
-      const [view, css, dts] = (await generateOnlyPage(loadFixture(fixture))).files.map(
-        (file) => file.content,
+      const [view, css, dts] = (await generateOnlyPage(loadFixture(fixture))).files.map((file) =>
+        file.content.split('\n').slice(2).join('\n'),
       );
       const fromView = new Set([...(view ?? '').matchAll(/\bstyles\.(\w+)/g)].map((m) => m[1]));
       const fromCss = new Set(
@@ -100,15 +105,29 @@ describe('codegen golden files (ui-kit)', () => {
     expect(OPTIONS.jsx).toBe(ts.JsxEmit.ReactJSX);
   });
 
-  it('type-checks every fixture against the ui-kit sources with no diagnostics', async () => {
+  it('type-checks every fixture, developer files included, with no diagnostics', async () => {
     const files: Record<string, string> = uiKitSources();
     for (const fixture of FIXTURES) {
       Object.assign(files, asFiles(await generateOnlyPage(loadFixture(fixture))));
     }
+    const developerFiles = Object.keys(files).filter((path) => /\/(\w+)\/\1\.tsx$/.test(path));
+    expect(developerFiles).toHaveLength(FIXTURES.length);
     const diagnostics = typecheck(files);
     console.log(`type-check diagnostics: ${diagnostics.length}`);
     expect(formatDiagnostics(diagnostics)).toBe('');
     expect(diagnostics).toHaveLength(0);
+  });
+
+  it.each(FIXTURES)('%s has no any in its view or developer file', async (fixture) => {
+    const page = await generateOnlyPage(loadFixture(fixture));
+    const tsx = page.files.filter((file) => file.path.endsWith('.tsx'));
+    expect(tsx).toHaveLength(2);
+    for (const file of tsx) expect(file.content, file.path).not.toMatch(/\bany\b/);
+  });
+
+  it('the any check finds an any (it is not blind)', () => {
+    expect('onX?: (...args: any[]) => void;').toMatch(/\bany\b/);
+    expect('company: string;').not.toMatch(/\bany\b/);
   });
 
   it('applies both flags, and the .d.ts types styles.x as string', async () => {
@@ -183,8 +202,63 @@ describe('codegen golden files (ui-kit)', () => {
     doc.nodes = { n_root: { ...root, children: [], style: {}, layout: { mode: 'none' } } };
     const page = await generateOnlyPage(doc);
     expect(page.files[0]?.content).toContain('return <main />;');
-    expect(page.files[1]?.content).toBe('');
+    expect(page.files[1]?.content).toMatch(
+      /^\/\* 자동 생성 파일\. 캔버스에서 수정하세요\. \*\/\n\/\* lc-hash: [0-9a-f]{16} \*\/\n$/,
+    );
     expect(formatDiagnostics(typecheck(asFiles(page)))).toBe('');
+  });
+
+  it('types the states bindings and events from the ui-kit manifests', async () => {
+    const view = (await generateOnlyPage(loadFixture('states'))).files[0]?.content ?? '';
+    expect(view).toContain(
+      [
+        'export interface ProfileSettingsViewProps {',
+        '  onNicknameChange?: (value: string) => void;',
+        '  onSubmit?: () => void;',
+        '  saving: boolean;',
+        '  user: { name: string; nickname: string };',
+        '}',
+      ].join('\n'),
+    );
+  });
+
+  it('types bound table data as arrays and a bound heading level as its options', async () => {
+    const doc = loadFixture('table');
+    const table = doc.nodes['n_table'] as CanvasDocument['nodes'][string];
+    table.props = { ...table.props, columns: { bind: 'columns' }, rows: { bind: 'users' } };
+    const heading = Object.values(doc.nodes).find(
+      (n) => n.component?.source === 'pack' && n.component.name === 'Heading',
+    ) as CanvasDocument['nodes'][string];
+    heading.props = { ...heading.props, level: { bind: 'level' } };
+    const page = await generateOnlyPage(doc);
+    const view = page.files[0]?.content ?? '';
+    expect(view).toContain('  columns: Array<{ key: string; header: string }>;');
+    expect(view).toContain("  level: '1' | '2' | '3' | '4' | '5' | '6';");
+    expect(view).toContain('  users: Array<Record<string, unknown>>;');
+    expect(view).toContain('rows={props.users}');
+    // The bound table still fits ui-kit's TableColumn[] and TableRow[].
+    expect(formatDiagnostics(typecheck({ ...uiKitSources(), ...asFiles(page) }))).toBe('');
+    const developer = page.files[3]?.content ?? '';
+    expect(developer).toContain("const level: UserListViewProps['level'] = '1';");
+    expect(developer).toContain("const users: UserListViewProps['users'] = [];");
+  });
+
+  it('rejects a ui-kit event whose signature is not a function type', async () => {
+    const broken = {
+      id: 'broken',
+      manifests: [
+        { ...manifests.Button, props: { onClick: { type: 'event', signature: 'string' } } },
+      ] as ComponentManifest[],
+    };
+    const doc = loadFixture('login');
+    const submit = doc.nodes['n_submit'] as CanvasDocument['nodes'][string];
+    submit.component = { source: 'pack', pack: 'broken', name: 'Button' };
+    const error: unknown = await generateOnlyPage(doc, registryWith([broken])).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(CodegenError);
+    expect((error as CodegenError).code).toBe('INVALID_EVENT_SIGNATURE');
+    expect((error as CodegenError).nodeId).toBe('n_submit');
   });
 
   it('names the node whose component is not in the ui-kit pack', async () => {

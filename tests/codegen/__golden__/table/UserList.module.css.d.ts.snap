@@ -1,3 +1,5 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 1478a8677fc771f3
 declare const styles: {
   readonly archiveTable: string;
   readonly root: string;
