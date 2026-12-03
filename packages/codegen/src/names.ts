@@ -46,8 +46,9 @@ export function createClassNamer() {
   return {
     /** `name` itself, unless taken. */
     exact: (name: string): string => claim(name),
-    /** `<base><n>`, unless taken. */
-    numbered(base: string): string {
+    /** `<base><n>`, unless taken; `component<n>` when `base` is empty or starts with a digit. */
+    numbered(kindBase: string): string {
+      const base = kindBase === '' || startsWithDigit(kindBase) ? 'component' : kindBase;
       const n = (counters.get(base) ?? 0) + 1;
       counters.set(base, n);
       return claim(`${base}${n}`);

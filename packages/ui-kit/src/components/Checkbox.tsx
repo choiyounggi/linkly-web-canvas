@@ -13,12 +13,12 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
   Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export type CheckboxProps = RootAttributes & {
-  label?: string;
-  defaultChecked?: boolean;
-  name?: string;
-  disabled?: boolean;
-  onChange?: (checked: boolean) => void;
-  className?: string;
+  label?: string | undefined;
+  defaultChecked?: boolean | undefined;
+  name?: string | undefined;
+  disabled?: boolean | undefined;
+  onChange?: ((checked: boolean) => void) | undefined;
+  className?: string | undefined;
 };
 
 /** Uncontrolled: `defaultChecked` sets the starting state only. */

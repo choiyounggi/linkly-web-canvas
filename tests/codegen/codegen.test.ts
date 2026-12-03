@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_TAGS,
@@ -23,10 +24,11 @@ import {
   isVoidTag as rendererIsVoidTag,
 } from '../../packages/renderer/src/tags';
 import { manifests } from '../../packages/ui-kit/src/manifests';
-import { formatDiagnostics, typecheck, uiKitSources } from './typecheck';
+import { formatDiagnostics, OPTIONS, typecheck, uiKitSources } from './typecheck';
 
 const FIXTURES = ['login', 'dashboard', 'table', 'responsive', 'states'] as const;
-const FIXTURE_DIR = fileURLToPath(new URL('../../fixtures/documents/', import.meta.url));
+const REPO = fileURLToPath(new URL('../..', import.meta.url));
+const FIXTURE_DIR = `${REPO}fixtures/documents/`;
 
 function loadFixture(name: string): CanvasDocument {
   const parsed = parseDocument(JSON.parse(readFileSync(`${FIXTURE_DIR}${name}.json`, 'utf8')));
@@ -59,12 +61,43 @@ const asFiles = (page: GeneratedPage): Record<string, string> =>
 describe('codegen golden files (ui-kit)', () => {
   it.each(FIXTURES)('%s matches its golden files', async (fixture) => {
     const page = await generateOnlyPage(loadFixture(fixture));
-    expect(page.files).toHaveLength(2);
+    expect(page.files).toHaveLength(3);
     for (const file of page.files) {
       await expect(file.content).toMatchFileSnapshot(
         `./__golden__/${fixture}/${basename(file.path)}.snap`,
       );
     }
+  });
+
+  it.each(FIXTURES)(
+    '%s declares the classes its CSS defines and its view uses',
+    async (fixture) => {
+      const [view, css, dts] = (await generateOnlyPage(loadFixture(fixture))).files.map(
+        (file) => file.content,
+      );
+      const fromView = new Set([...(view ?? '').matchAll(/\bstyles\.(\w+)/g)].map((m) => m[1]));
+      const fromCss = new Set(
+        [...(css ?? '').matchAll(/(?:^|\s)\.([A-Za-z_]\w*)/gm)].map((m) => m[1]),
+      );
+      const keys = [...(dts ?? '').matchAll(/readonly (\w+): string;/g)].map((m) => m[1]);
+      expect(keys.length).toBeGreaterThan(0);
+      expect(keys).toEqual([...keys].sort());
+      expect(new Set(keys)).toEqual(fromCss);
+      expect(new Set(keys)).toEqual(fromView);
+    },
+  );
+
+  it('type-checks with the compilerOptions of tsconfig.base.json', () => {
+    const base = JSON.parse(readFileSync(`${REPO}tsconfig.base.json`, 'utf8')) as {
+      compilerOptions: Record<string, unknown>;
+    };
+    expect(base.compilerOptions['noUncheckedIndexedAccess']).toBe(true);
+    expect(base.compilerOptions['exactOptionalPropertyTypes']).toBe(true);
+    expect(OPTIONS.strict).toBe(true);
+    expect(OPTIONS.noUncheckedIndexedAccess).toBe(true);
+    expect(OPTIONS.exactOptionalPropertyTypes).toBe(true);
+    expect(OPTIONS.verbatimModuleSyntax).toBe(true);
+    expect(OPTIONS.jsx).toBe(ts.JsxEmit.ReactJSX);
   });
 
   it('type-checks every fixture against the ui-kit sources with no diagnostics', async () => {
@@ -76,6 +109,29 @@ describe('codegen golden files (ui-kit)', () => {
     console.log(`type-check diagnostics: ${diagnostics.length}`);
     expect(formatDiagnostics(diagnostics)).toBe('');
     expect(diagnostics).toHaveLength(0);
+  });
+
+  it('applies both flags, and the .d.ts types styles.x as string', async () => {
+    const files = asFiles(await generateOnlyPage(loadFixture('login')));
+    const probe = {
+      'src/pages/Login/Probe.ts': [
+        "import styles from './Login.module.css';",
+        'export const cls: string = styles.loginForm;',
+        'export const optional: { a?: string } = { a: undefined };',
+        '',
+      ].join('\n'),
+    };
+    const withTypes = formatDiagnostics(typecheck({ ...files, ...probe }));
+    expect(withTypes).toContain('Probe.ts(3,14): error TS2375'); // exactOptionalPropertyTypes
+    expect(withTypes).not.toContain('Probe.ts(2,');
+    const withoutTypes = Object.fromEntries(
+      Object.entries(files).filter(([path]) => !path.endsWith('.d.ts')),
+    );
+    const wildcardOnly = formatDiagnostics(typecheck({ ...withoutTypes, ...probe }));
+    // noUncheckedIndexedAccess on the wildcard's index signature.
+    expect(wildcardOnly).toContain(
+      "Probe.ts(2,14): error TS2322: Type 'string | undefined' is not assignable to type 'string'.",
+    );
   });
 
   it('type-check catches a wrong prop type (the checker is not blind)', () => {

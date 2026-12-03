@@ -29,4 +29,11 @@ describe('names', () => {
     expect(namer.numbered('text')).toBe('text1');
     expect(namer.exact('frame1')).toBe('frame1_3');
   });
+
+  it('numbers an empty base or one that starts with a digit as component', () => {
+    const namer = createClassNamer();
+    expect(namer.numbered('3DCard')).toBe('component1');
+    expect(namer.numbered('')).toBe('component2');
+    expect(namer.numbered('card3D')).toBe('card3D1');
+  });
 });

@@ -26,10 +26,10 @@ const toItems = (value: unknown): ListItem[] =>
     : [];
 
 export type ListProps = RootAttributes & {
-  items?: ListItem[];
-  ordered?: boolean;
-  emptyText?: string;
-  className?: string;
+  items?: ListItem[] | undefined;
+  ordered?: boolean | undefined;
+  emptyText?: string | undefined;
+  className?: string | undefined;
 };
 
 export function List({

@@ -10,6 +10,7 @@ const generate = (doc: CanvasDocument, registry = testRegistry()) =>
   generatePage(doc, 'p1', { registry });
 const view = (page: GeneratedPage): string => page.files[0]?.content ?? '';
 const css = (page: GeneratedPage): string => page.files[1]?.content ?? '';
+const dts = (page: GeneratedPage): string => page.files[2]?.content ?? '';
 const viewOf = async (doc: CanvasDocument, registry = testRegistry()) =>
   view(await generate(doc, registry));
 
@@ -24,12 +25,13 @@ async function failure(doc: CanvasDocument, registry = testRegistry()): Promise<
 }
 
 describe('generatePage: files', () => {
-  it('writes the view and CSS Module under src/pages/<Name>/', async () => {
+  it('writes the view, CSS Module and its types under src/pages/<Name>/', async () => {
     const page = await generate(pageDoc([], [], { name: 'user list' }));
     expect(page.name).toBe('UserList');
     expect(page.files.map((f) => f.path)).toEqual([
       'src/pages/UserList/UserList.view.tsx',
       'src/pages/UserList/UserList.module.css',
+      'src/pages/UserList/UserList.module.css.d.ts',
     ]);
   });
 
@@ -48,6 +50,7 @@ describe('generatePage: files', () => {
       ].join('\n'),
     );
     expect(css(page)).toBe('');
+    expect(dts(page)).toBe('declare const styles: {};\nexport default styles;\n');
   });
 
   it('gives a styled root with no children a self-closing <main> with the root class', async () => {
@@ -187,6 +190,25 @@ describe('generatePage: nodes', () => {
     expect(css(page).match(/\.text1 \{/g)).toHaveLength(1);
   });
 
+  it('numbers a local instance whose component name starts with a digit as component<n>', async () => {
+    const doc = pageDoc(
+      ['i1'],
+      [
+        node('i1', {
+          kind: 'instance',
+          layout: NONE,
+          component: { source: 'local', id: 'c1' },
+          style: { width: 10 },
+        }),
+        text('cr', 'Card'),
+      ],
+      { components: { c1: { id: 'c1', name: '3D Card', root: 'cr' } } },
+    );
+    const page = await generate(doc);
+    expect(view(page)).toContain('<div className={styles.component1}>');
+    expect(css(page)).toContain('.component1 {');
+  });
+
   it('leaves out hidden nodes and their CSS', async () => {
     const page = await generate(
       pageDoc(
@@ -230,6 +252,10 @@ describe('generatePage: text', () => {
     ['two\nlines', `{'two\\nlines'}`],
     ['tab\there', `{'tab\\there'}`],
     ['a &amp; b', `{'a &amp; b'}`],
+    ['a{b', `{'a{b'}`],
+    ['a}b', `{'a}b'}`],
+    ['a  b', `{'a  b'}`],
+    ['a b', '<p>a b</p>'],
     ['it\'s "fine"', `<p>it's "fine"</p>`],
     ['한글 그대로', '<p>한글 그대로</p>'],
   ])('writes %j safely', async (value, expected) => {
@@ -346,6 +372,27 @@ describe('generatePage: style targets', () => {
     );
     expect(out).toContain('<div className={styles.chart1}>\n        <Chart />\n      </div>');
     expect(out).toContain('<div className={styles.grid1}>\n        <DataGrid />\n      </div>');
+  });
+
+  it('leaves out the children prop when the node has children, even all hidden', async () => {
+    const label = manifest({
+      name: 'Label',
+      canHaveChildren: true,
+      props: { children: { type: 'text' } },
+    });
+    const registry = testRegistry([{ id: 'labels', manifests: [label] }]);
+    const hiddenChild = pageDoc(
+      ['l'],
+      [
+        pack('l', 'Label', { props: { children: 'Hi' }, children: ['h'] }, 'labels'),
+        text('h', 'hidden', { meta: { hidden: true } }),
+      ],
+    );
+    const out = await viewOf(hiddenChild, registry);
+    expect(out).toContain('<Label />');
+    expect(out).not.toContain('Hi');
+    const noChild = pageDoc(['l'], [pack('l', 'Label', { props: { children: 'Hi' } }, 'labels')]);
+    expect(await viewOf(noChild, registry)).toContain('<Label children="Hi" />');
   });
 
   it('draws children only for components that can have them', async () => {
@@ -509,6 +556,29 @@ describe('generatePage: class names (T2.2)', () => {
     );
     expect(css(page)).toContain('.button1:hover {');
     expect(css(page)).toContain('@media (max-width: 767px) {\n  .button1 {');
+  });
+});
+
+describe('generatePage: CSS Module types', () => {
+  it('declares exactly the classes the CSS defines and the view uses, sorted', async () => {
+    const page = await generate(
+      pageDoc(
+        ['a', 'b', 'c', 'd'],
+        [
+          node('a', { meta: { name: 'Zeta' } }),
+          text('b', 'x', { style: RED }),
+          pack('c', 'Chart', { style: { width: 10 } }),
+          text('d', 'plain'),
+        ],
+      ),
+    );
+    const fromView = new Set([...view(page).matchAll(/styles\.(\w+)/g)].map((m) => m[1]));
+    const fromCss = new Set([...css(page).matchAll(/^\.(\w+) \{/gm)].map((m) => m[1]));
+    const keys = [...dts(page).matchAll(/readonly (\w+): string;/g)].map((m) => m[1]);
+    expect(keys).toEqual(['chart1', 'root', 'text1', 'zeta']);
+    expect(new Set(keys)).toEqual(fromCss);
+    expect(new Set(keys)).toEqual(fromView);
+    expect(dts(page)).toMatch(/^declare const styles: \{\n[\s\S]*\};\nexport default styles;\n$/);
   });
 });
 

@@ -1,0 +1,9 @@
+declare const styles: {
+  readonly heading1: string;
+  readonly input1: string;
+  readonly input2: string;
+  readonly loginForm: string;
+  readonly loginScreen: string;
+  readonly submit: string;
+};
+export default styles;

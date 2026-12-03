@@ -78,8 +78,11 @@ interface Context {
 
 /** Event props a native node may get: `onClick`, `onMouseEnter`, … */
 const NATIVE_EVENT = /^on[A-Z][A-Za-z]*$/;
-/** JSX text that must go in `{'…'}`: braces, angle brackets, outer spaces (and see needsStringLiteral). */
-const NEEDS_STRING = /[{}<>]|^\s|\s$/;
+/**
+ * JSX text that must go in `{'…'}`: braces, angle brackets, outer spaces, and
+ * runs of spaces Prettier would fold into one (and see needsStringLiteral).
+ */
+const NEEDS_STRING = /[{}<>]|^\s|\s$|\s{2}/;
 const PROBE_CLASS = 'probe';
 
 const importKey = (importPath: string, exportName: string): string =>
@@ -264,11 +267,12 @@ function packDrafts(
   const cls = classFor(ctx, node, camelCase(manifest.name));
   const children = manifest.canHaveChildren ? childDrafts(ctx, node, stack) : [];
 
+  // The node's own class and children win, as on the canvas: any child, even a hidden one.
+  const ownChildren = manifest.canHaveChildren && node.children.length > 0;
   const attrs = wrapped ? [] : classAttr(cls);
   for (const [name, spec] of Object.entries(manifest.props)) {
     if (spec.type === 'event' || !Object.hasOwn(node.props, name)) continue;
-    // The node's own class and children win, as on the canvas.
-    if ((name === 'className' && !wrapped) || (name === 'children' && children.length > 0)) {
+    if ((name === 'className' && !wrapped) || (name === 'children' && ownChildren)) {
       continue;
     }
     attrs.push(...propAttr(ctx, node, name, node.props[name]));
@@ -300,7 +304,7 @@ function localDrafts(
       node.id,
     );
   }
-  const cls = classFor(ctx, node, camelCase(def.name) || 'component');
+  const cls = classFor(ctx, node, camelCase(def.name));
   const inner = nodeDrafts(ctx, def.root, [...stack, componentId]);
   return [
     element(intrinsic('div'), classAttr(cls), [
@@ -451,6 +455,28 @@ function importStatements(
   ];
 }
 
+/** `declare const styles: { readonly <cls>: string; … }; export default styles;`, keys sorted. */
+function stylesDeclaration(classNames: readonly string[]): ts.Statement[] {
+  const members = [...classNames]
+    .sort(byCodeUnit)
+    .map((cls) =>
+      f.createPropertySignature(
+        [f.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
+        cls,
+        undefined,
+        f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+      ),
+    );
+  const styles = f.createVariableStatement(
+    [f.createModifier(ts.SyntaxKind.DeclareKeyword)],
+    f.createVariableDeclarationList(
+      [f.createVariableDeclaration('styles', undefined, f.createTypeLiteralNode(members))],
+      ts.NodeFlags.Const,
+    ),
+  );
+  return [styles, f.createExportAssignment(undefined, undefined, f.createIdentifier('styles'))];
+}
+
 const anyType = (): ts.TypeNode => f.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
 
 /** Bindings as required `any`, handlers as optional `(...args: any[]) => void`, sorted by name. */
@@ -535,8 +561,8 @@ function toTs(draft: JsxDraft, names: Map<string, string>): ts.JsxChild {
 }
 
 /**
- * One page as a view component and its CSS Module:
- * `src/pages/<Name>/<Name>.view.tsx` and `src/pages/<Name>/<Name>.module.css`.
+ * One page as a view component, its CSS Module and the module's types:
+ * `src/pages/<Name>/<Name>.view.tsx`, `<Name>.module.css` and `<Name>.module.css.d.ts`.
  * Expects a document that passes `parseDocument`. The same document and
  * registry always give the same bytes.
  */
@@ -593,6 +619,7 @@ export async function generatePage(
     [view],
   ]);
   const dir = `src/pages/${name}`;
+  const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
   return {
     name,
     files: [
@@ -600,6 +627,13 @@ export async function generatePage(
       {
         path: `${dir}/${cssFile}`,
         content: ctx.css.length === 0 ? '' : `${ctx.css.join('\n\n')}\n`,
+      },
+      {
+        path: `${dir}/${cssFile}.d.ts`,
+        content: await formatTsx(
+          printStatements([stylesDeclaration(classNames)]),
+          `${cssFile}.d.ts`,
+        ),
       },
     ],
   };

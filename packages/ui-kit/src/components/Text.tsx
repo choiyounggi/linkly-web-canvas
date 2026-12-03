@@ -14,8 +14,8 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
 
 export type TextProps = RootAttributes & {
   /** Line breaks are kept (`white-space: pre-wrap`). */
-  text?: string;
-  className?: string;
+  text?: string | undefined;
+  className?: string | undefined;
 };
 
 export function Text({ text = '텍스트', className, ...rest }: TextProps) {

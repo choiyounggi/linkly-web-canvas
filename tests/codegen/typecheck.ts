@@ -10,6 +10,13 @@ const UI_KIT_COMPONENTS = `${REPO}packages/ui-kit/src/components`;
 const REACT_TYPES = `${REPO}packages/ui-kit/node_modules/@types/react`;
 const PROJECT = '/virtual-project';
 
+export const formatDiagnostics = (diagnostics: readonly ts.Diagnostic[]): string =>
+  ts.formatDiagnostics(diagnostics, {
+    getCanonicalFileName: (name) => name,
+    getCurrentDirectory: () => PROJECT,
+    getNewLine: () => '\n',
+  });
+
 /** A CSS Module default-exports its class names, as Vite's client types declare. */
 const CSS_MODULES_DTS = [
   "declare module '*.module.css' {",
@@ -29,16 +36,27 @@ export function uiKitSources(): Record<string, string> {
   return out;
 }
 
-const OPTIONS: ts.CompilerOptions = {
-  strict: true,
-  jsx: ts.JsxEmit.ReactJSX,
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
+/** The repository's `tsconfig.base.json` compilerOptions, as tsc would read them. */
+function baseOptions(): ts.CompilerOptions {
+  const path = `${REPO}tsconfig.base.json`;
+  const { config, error } = ts.readConfigFile(path, (file) => ts.sys.readFile(file));
+  if (error !== undefined) throw new Error(formatDiagnostics([error]));
+  const { options, errors } = ts.convertCompilerOptionsFromJson(
+    (config as { compilerOptions?: unknown }).compilerOptions,
+    REPO,
+    path,
+  );
+  if (errors.length > 0) throw new Error(formatDiagnostics(errors));
+  return options;
+}
+
+/**
+ * The base options plus what the exported project adds: the DOM lib (as
+ * ui-kit's tsconfig does) and paths into the in-memory project.
+ */
+export const OPTIONS: ts.CompilerOptions = {
+  ...baseOptions(),
   lib: ['lib.es2023.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'],
-  types: [],
-  noEmit: true,
-  skipLibCheck: true,
   paths: {
     '@/*': [`${PROJECT}/src/*`],
     react: [`${REACT_TYPES}/index.d.ts`],
@@ -76,10 +94,3 @@ export function typecheck(files: Record<string, string>): readonly ts.Diagnostic
   const roots = [...memory.keys()].filter((path) => /\.tsx?$/.test(path));
   return ts.getPreEmitDiagnostics(ts.createProgram(roots, OPTIONS, host));
 }
-
-export const formatDiagnostics = (diagnostics: readonly ts.Diagnostic[]): string =>
-  ts.formatDiagnostics(diagnostics, {
-    getCanonicalFileName: (name) => name,
-    getCurrentDirectory: () => PROJECT,
-    getNewLine: () => '\n',
-  });

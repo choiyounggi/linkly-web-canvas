@@ -13,13 +13,13 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
   Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export type ButtonProps = RootAttributes & {
-  label?: string;
-  variant?: 'primary' | 'secondary' | 'ghost';
-  size?: 'sm' | 'md' | 'lg';
-  disabled?: boolean;
-  type?: 'button' | 'submit' | 'reset';
-  onClick?: () => void;
-  className?: string;
+  label?: string | undefined;
+  variant?: 'primary' | 'secondary' | 'ghost' | undefined;
+  size?: 'sm' | 'md' | 'lg' | undefined;
+  disabled?: boolean | undefined;
+  type?: 'button' | 'submit' | 'reset' | undefined;
+  onClick?: (() => void) | undefined;
+  className?: string | undefined;
 };
 
 export function Button({

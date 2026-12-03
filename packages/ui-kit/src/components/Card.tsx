@@ -13,9 +13,9 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
   Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export type CardProps = RootAttributes & {
-  variant?: 'outlined' | 'elevated';
-  children?: ReactNode;
-  className?: string;
+  variant?: 'outlined' | 'elevated' | undefined;
+  children?: ReactNode | undefined;
+  className?: string | undefined;
 };
 
 export function Card({ variant = 'outlined', children, className, ...rest }: CardProps) {

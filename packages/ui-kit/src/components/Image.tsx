@@ -13,10 +13,10 @@ const pick = (props: RootAttributes, pattern: RegExp): RootAttributes =>
   Object.fromEntries(Object.entries(props).filter(([key]) => pattern.test(key))) as RootAttributes;
 
 export type ImageProps = RootAttributes & {
-  src?: string;
-  alt?: string;
-  fit?: 'cover' | 'contain' | 'fill';
-  className?: string;
+  src?: string | undefined;
+  alt?: string | undefined;
+  fit?: 'cover' | 'contain' | 'fill' | undefined;
+  className?: string | undefined;
 };
 
 export function Image({ src = '', alt = '', fit = 'cover', className, ...rest }: ImageProps) {
