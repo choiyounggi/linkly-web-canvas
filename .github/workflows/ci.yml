@@ -31,6 +31,38 @@ jobs:
       - run: pnpm test
       - run: pnpm -r build
 
+  server-db:
+    name: server tests (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: linkly
+          POSTGRES_PASSWORD: linkly_ci_password
+          POSTGRES_DB: linkly
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U linkly -d linkly"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://linkly:linkly_ci_password@localhost:5432/linkly
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run --project @linkly/server --reporter=verbose 2>&1 | tee server-test.log
+        shell: bash
+      # Fails if the Postgres contract tests were skipped instead of run.
+      - run: 'grep -q "✓ .*contract: postgres" server-test.log'
+
   e2e:
     name: e2e (Playwright)
     runs-on: ubuntu-latest

@@ -30,3 +30,26 @@ export function parseHost(value: string | undefined): string {
   }
   return trimmed;
 }
+
+/**
+ * Parses DATABASE_URL. Missing or blank → undefined (the server then keeps
+ * projects in memory). Anything else must be a postgres:// or postgresql:// URL.
+ */
+export function parseDatabaseUrl(value: string | undefined): string | undefined {
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error('DATABASE_URL must be a postgres:// or postgresql:// URL.');
+  }
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    throw new Error(
+      `DATABASE_URL must be a postgres:// or postgresql:// URL, got protocol "${url.protocol}".`,
+    );
+  }
+  return trimmed;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HOST, DEFAULT_PORT, parseHost, parsePort } from './config';
+import { DEFAULT_HOST, DEFAULT_PORT, parseDatabaseUrl, parseHost, parsePort } from './config';
 
 describe('parsePort', () => {
   it('parses a valid port', () => {
@@ -44,5 +44,26 @@ describe('parseHost', () => {
 
   it('rejects a HOST with spaces inside', () => {
     expect(() => parseHost('local host')).toThrow('HOST must be a hostname or IP address');
+  });
+});
+
+describe('parseDatabaseUrl', () => {
+  it('returns undefined when DATABASE_URL is missing or blank (in-memory store)', () => {
+    expect(parseDatabaseUrl(undefined)).toBeUndefined();
+    expect(parseDatabaseUrl('')).toBeUndefined();
+    expect(parseDatabaseUrl('   ')).toBeUndefined();
+  });
+
+  it('uses the given postgres URL, trimmed', () => {
+    expect(parseDatabaseUrl(' postgres://u:p@localhost:5432/db ')).toBe(
+      'postgres://u:p@localhost:5432/db',
+    );
+    expect(parseDatabaseUrl('postgresql://localhost/db')).toBe('postgresql://localhost/db');
+  });
+
+  it('rejects a value that is not a postgres URL', () => {
+    expect(() => parseDatabaseUrl('localhost:5432')).toThrow('postgres:// or postgresql://');
+    expect(() => parseDatabaseUrl('mysql://localhost/db')).toThrow('got protocol "mysql:"');
+    expect(() => parseDatabaseUrl('not a url')).toThrow('DATABASE_URL must be');
   });
 });
