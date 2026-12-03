@@ -7,9 +7,10 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // The editor calls /api/projects…; the server (apps/server) serves /projects….
+    // LINKLY_API_TARGET points it elsewhere (the e2e tests use port 3100).
     proxy: {
       '/api': {
-        target: 'http://localhost:3000',
+        target: process.env['LINKLY_API_TARGET'] ?? 'http://localhost:3000',
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
