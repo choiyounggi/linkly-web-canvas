@@ -1,0 +1,88 @@
+// Reading nodes the way the editor panels need them. The canvas overlay
+// (T1.9), the property panel (T1.10) and the layer panel (T1.11) share these so
+// they agree on what is locked, what a node is called and where a style edit goes.
+import type { Breakpoint, CanvasNode, NodeId, Patch, SetStyleOp, Style } from '@linkly/ir';
+
+type Nodes = Readonly<Record<NodeId, CanvasNode>>;
+type GetParent = (id: NodeId) => NodeId | undefined;
+
+/** True when the node or any ancestor has `meta[flag]`. Unknown ids are false. */
+function inherited(
+  flag: 'locked' | 'hidden',
+  nodes: Nodes,
+  getParent: GetParent,
+  id: NodeId,
+): boolean {
+  let current: NodeId | undefined = id;
+  // A document with a parent cycle is invalid; the bound keeps a bad one from hanging the UI.
+  for (let steps = Object.keys(nodes).length; current !== undefined && steps >= 0; steps--) {
+    const node: CanvasNode | undefined = nodes[current];
+    if (node === undefined) return false;
+    if (node.meta?.[flag] === true) return true;
+    current = getParent(current);
+  }
+  return false;
+}
+
+/** Locked on the canvas: the node or an ancestor is locked. */
+export const isEffectivelyLocked = (nodes: Nodes, getParent: GetParent, id: NodeId): boolean =>
+  inherited('locked', nodes, getParent, id);
+
+/** Not drawn: the node or an ancestor is hidden. */
+export const isEffectivelyHidden = (nodes: Nodes, getParent: GetParent, id: NodeId): boolean =>
+  inherited('hidden', nodes, getParent, id);
+
+/**
+ * The style the node has at `breakpoint`, the same cascade the style compiler
+ * emits: tablet adds the tablet layer, mobile adds tablet then mobile.
+ */
+export function effectiveStyle(node: CanvasNode, breakpoint: Breakpoint): Style {
+  if (breakpoint === 'desktop') return node.style;
+  const tablet = node.responsive?.tablet;
+  const mobile = breakpoint === 'mobile' ? node.responsive?.mobile : undefined;
+  return { ...node.style, ...tablet, ...mobile };
+}
+
+/** A style edit made while viewing `breakpoint`: desktop edits the base style, others their layer. */
+export function styleOpAt(id: NodeId, breakpoint: Breakpoint, patch: Patch<Style>): SetStyleOp {
+  return breakpoint === 'desktop'
+    ? { t: 'setStyle', id, patch }
+    : { t: 'setStyle', id, bp: breakpoint, patch };
+}
+
+const TEXT_LABEL_MAX = 24;
+
+const FRAME_LABEL: Record<CanvasNode['layout']['mode'], string> = {
+  stack: 'Stack',
+  grid: 'Grid',
+  free: 'Frame',
+  none: 'Frame',
+};
+
+/**
+ * What the layer panel and the property panel call a node: its own name, or
+ * else a name from what it is (component name, the start of its text, its layout).
+ */
+export function nodeLabel(node: CanvasNode): string {
+  const name = node.meta?.name?.trim();
+  if (name) return name;
+  switch (node.kind) {
+    case 'instance':
+      if (node.component === undefined) return 'Instance';
+      return node.component.source === 'pack' ? node.component.name : node.component.id;
+    case 'text': {
+      const text = (node.text ?? '').replace(/\s+/g, ' ').trim();
+      if (text === '') return 'Text';
+      const chars = [...text];
+      return chars.length > TEXT_LABEL_MAX ? `${chars.slice(0, TEXT_LABEL_MAX).join('')}…` : text;
+    }
+    case 'image':
+      return 'Image';
+    case 'element':
+      return node.tag ? `<${node.tag}>` : 'Element';
+    case 'code-island':
+      return 'Code';
+    case 'frame':
+      return FRAME_LABEL[node.layout.mode];
+  }
+}

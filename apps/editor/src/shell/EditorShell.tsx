@@ -10,6 +10,7 @@ import { useEffect } from 'react';
 import { bindSelectionToDocument, selectionStore } from '../selection/selectionStore';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
+import { EditingAllowedContext, isEditingAllowed } from './editingAllowed';
 import { Inspector } from './Inspector';
 import { LeftPanel } from './LeftPanel';
 import { TopBar } from './TopBar';
@@ -31,31 +32,33 @@ export function EditorShell({
   // Deleted or reloaded nodes leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
   return (
-    <div className={styles.shell} data-testid="editor-shell">
-      <TopBar
-        breakpoint={breakpoint}
-        onBreakpointChange={setBreakpoint}
-        status={
-          save !== null &&
-          persistence !== undefined && (
-            <SaveStatus
-              state={save}
-              onReload={() => void persistence.reload()}
-              onRetry={() => persistence.retry()}
-            />
-          )
-        }
-        message={save !== null && <SaveMessages state={save} />}
-      />
-      <div className={styles.body}>
-        <LeftPanel paletteSource={paletteSource} />
-        {save === null || save.phase === 'ready' ? (
-          <CanvasArea breakpoint={breakpoint} />
-        ) : (
-          <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
-        )}
-        <Inspector />
+    <EditingAllowedContext value={isEditingAllowed(save)}>
+      <div className={styles.shell} data-testid="editor-shell">
+        <TopBar
+          breakpoint={breakpoint}
+          onBreakpointChange={setBreakpoint}
+          status={
+            save !== null &&
+            persistence !== undefined && (
+              <SaveStatus
+                state={save}
+                onReload={() => void persistence.reload()}
+                onRetry={() => persistence.retry()}
+              />
+            )
+          }
+          message={save !== null && <SaveMessages state={save} />}
+        />
+        <div className={styles.body}>
+          <LeftPanel paletteSource={paletteSource} />
+          {save === null || save.phase === 'ready' ? (
+            <CanvasArea breakpoint={breakpoint} />
+          ) : (
+            <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
+          )}
+          <Inspector />
+        </div>
       </div>
-    </div>
+    </EditingAllowedContext>
   );
 }
