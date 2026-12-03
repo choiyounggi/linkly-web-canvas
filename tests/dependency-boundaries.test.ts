@@ -1,17 +1,30 @@
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { cruise, type ICruiseResult, type IViolation } from 'dependency-cruiser';
+import { cruise, type ICruiseResult, type IModule, type IViolation } from 'dependency-cruiser';
 import extractDepcruiseOptions from 'dependency-cruiser/config-utl/extract-depcruise-options';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const CONFIG = join(ROOT, '.dependency-cruiser.cjs');
 const FIXTURES = join(ROOT, 'fixtures', 'boundary');
 
+interface Boundaries {
+  PACKAGE_ALLOWED: Record<string, string[]>;
+  PACKAGES: string[];
+  APP_ALLOWED: Record<string, string[]>;
+  APPS: string[];
+}
+const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS } = createRequire(import.meta.url)(
+  '../module-boundaries.cjs',
+) as Boundaries;
+
 interface CruiseOutcome {
   violations: IViolation[];
   modulesCruised: number;
+  dependenciesCruised: number;
+  modules: IModule[];
 }
 
 async function cruiseAt(baseDir: string, targets: string[]): Promise<CruiseOutcome> {
@@ -21,6 +34,8 @@ async function cruiseAt(baseDir: string, targets: string[]): Promise<CruiseOutco
   return {
     violations: result.summary.violations,
     modulesCruised: result.summary.totalCruised,
+    dependenciesCruised: result.summary.totalDependenciesCruised ?? 0,
+    modules: result.modules,
   };
 }
 
@@ -28,6 +43,62 @@ function topLevelDirs(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
+}
+
+const dirOf = (name: string): string => (APPS.includes(name) ? `apps/${name}` : `packages/${name}`);
+const entryOf = (name: string): string => `${dirOf(name)}/src/index.ts`;
+const WORKSPACE = '@linkly/';
+
+/**
+ * Writes a pnpm-shaped workspace with every package and app: each member has a
+ * package.json, a src/index.ts that imports `imports[member]` by bare
+ * specifier, a `workspace:*` dependency per `@linkly/x` import, and the
+ * node_modules/@linkly/x symlink pnpm would create. Any other specifier gets a
+ * stub package in the root node_modules whose entry file is `stubMain`.
+ */
+function writeWorkspace(
+  baseDir: string,
+  imports: Record<string, string[]>,
+  stubMain = 'index.js',
+): void {
+  const write = (path: string, content: string): void => {
+    mkdirSync(dirname(join(baseDir, path)), { recursive: true });
+    writeFileSync(join(baseDir, path), content);
+  };
+  for (const name of [...PACKAGES, ...APPS]) {
+    const specifiers = imports[name] ?? [];
+    const dependencies = Object.fromEntries(
+      specifiers.map((s) => [s, s.startsWith(WORKSPACE) ? 'workspace:*' : '1.0.0']),
+    );
+    write(
+      `${dirOf(name)}/package.json`,
+      JSON.stringify({
+        name: `${WORKSPACE}${name}`,
+        type: 'module',
+        exports: { '.': './src/index.ts' },
+        dependencies,
+      }),
+    );
+    write(
+      entryOf(name),
+      [
+        ...specifiers.map((s, i) => `import dep${i} from '${s}';`),
+        `export const PACKAGE_NAME = '${WORKSPACE}${name}';`,
+        `export const DEPS = [${specifiers.map((_, i) => `dep${i}`).join(', ')}];`,
+        '',
+      ].join('\n'),
+    );
+    for (const s of specifiers) {
+      if (s.startsWith(WORKSPACE)) {
+        const link = join(baseDir, dirOf(name), 'node_modules', s);
+        mkdirSync(dirname(link), { recursive: true });
+        symlinkSync(relative(dirname(link), join(baseDir, dirOf(s.slice(WORKSPACE.length)))), link);
+      } else {
+        write(`node_modules/${s}/package.json`, JSON.stringify({ name: s, main: stubMain }));
+        write(`node_modules/${s}/${stubMain}`, 'module.exports = {};\n');
+      }
+    }
+  }
 }
 
 /** Each fail fixture and the rule that must catch it. */
@@ -39,6 +110,29 @@ const FAIL_CASES: Record<string, string> = {
   circular: 'no-circular',
   'ir-imports-node-builtin': 'ir-external-only-zod',
 };
+
+/**
+ * One generated fail case per row of PACKAGE_ALLOWED / APP_ALLOWED: the member
+ * imports every workspace package it may not use (and every other app), each
+ * paired with the rule that must report it.
+ */
+const ROW_CASES: { from: string; forbidden: [target: string, rule: string][] }[] = [
+  ...PACKAGES.map((from) => ({
+    from,
+    forbidden: PACKAGES.filter((t) => t !== from && !(PACKAGE_ALLOWED[from] ?? []).includes(t)).map(
+      (t): [string, string] => [t, `${from}-allowed-deps`],
+    ),
+  })),
+  ...APPS.map((from) => ({
+    from,
+    forbidden: [
+      ...PACKAGES.filter((t) => !(APP_ALLOWED[from] ?? []).includes(t)).map(
+        (t): [string, string] => [t, `${from}-allowed-deps`],
+      ),
+      ...APPS.filter((t) => t !== from).map((t): [string, string] => [t, 'no-cross-app-import']),
+    ],
+  })),
+];
 
 describe('dependency boundaries', () => {
   it('has an expectation for every fail fixture on disk', () => {
@@ -64,10 +158,15 @@ describe('dependency boundaries', () => {
     expect(violations).toEqual([]);
   });
 
-  it('real packages/ and apps/ trees have 0 violations', async () => {
-    const { violations, modulesCruised } = await cruiseAt(ROOT, ['packages', 'apps']);
+  it('real packages/ and apps/ trees have 0 violations and cruise the style → ir edge', async () => {
+    const { violations, modulesCruised, modules } = await cruiseAt(ROOT, ['packages', 'apps']);
     expect(modulesCruised).toBeGreaterThan(20);
     expect(violations).toEqual([]);
+    const style = modules.find((m) => m.source === 'packages/style/src/index.ts');
+    expect(style?.dependencies.map((d) => [d.module, d.resolved])).toContainEqual([
+      '@linkly/ir',
+      'packages/ir/src/index.ts',
+    ]);
   });
 
   it('rejects a config file that does not exist', async () => {
@@ -75,4 +174,81 @@ describe('dependency boundaries', () => {
       extractDepcruiseOptions(join(ROOT, 'missing.dependency-cruiser.cjs')),
     ).rejects.toThrow();
   });
+});
+
+describe('dependency boundaries on generated pnpm workspaces (@linkly/x + workspace:*)', () => {
+  let scratch = '';
+  let counter = 0;
+  const workspace = (imports: Record<string, string[]>, stubMain?: string): string => {
+    const baseDir = join(scratch, String(counter++));
+    writeWorkspace(baseDir, imports, stubMain);
+    return baseDir;
+  };
+
+  beforeAll(() => {
+    mkdirSync(join(ROOT, 'fixtures', 'out'), { recursive: true });
+    scratch = mkdtempSync(join(ROOT, 'fixtures', 'out', 'boundary-'));
+  });
+
+  afterAll(() => {
+    if (scratch !== '') rmSync(scratch, { recursive: true, force: true });
+  });
+
+  it('generates a fail case for every table row, none of them empty', () => {
+    expect(ROW_CASES.map((c) => c.from)).toEqual([...PACKAGES, ...APPS]);
+    expect(ROW_CASES.length).toBe(11);
+    for (const { forbidden } of ROW_CASES) expect(forbidden.length).toBeGreaterThan(0);
+  });
+
+  it('every allowed edge resolves to packages/<x>/src and has 0 violations', async () => {
+    const allowed = { ...PACKAGE_ALLOWED, ...APP_ALLOWED };
+    const imports = Object.fromEntries(
+      Object.entries(allowed).map(([from, to]) => [from, to.map((t) => `${WORKSPACE}${t}`)]),
+    );
+    const { violations, modules } = await cruiseAt(workspace(imports), ['packages', 'apps']);
+    expect(violations).toEqual([]);
+
+    const edges = modules.flatMap((m) =>
+      m.dependencies.map((d) => [m.source, d.module, d.resolved, d.couldNotResolve]),
+    );
+    const expected = Object.entries(allowed).flatMap(([from, to]) =>
+      to.map((t) => [entryOf(from), `${WORKSPACE}${t}`, entryOf(t), false]),
+    );
+    expect(expected.length).toBeGreaterThan(0);
+    expect(edges.sort()).toEqual(expected.sort());
+  });
+
+  it.each(ROW_CASES.map((c) => [c.from, c.forbidden.length, c] as const))(
+    '%s importing its %i forbidden @linkly/* targets is reported per edge',
+    async (from, _count, { forbidden }) => {
+      const imports = { [from]: forbidden.map(([t]) => `${WORKSPACE}${t}`) };
+      const { violations } = await cruiseAt(workspace(imports), ['packages', 'apps']);
+      const reported = violations.map((v) => [v.rule.name, v.from, v.to]).sort();
+      const expected = forbidden.map(([t, rule]) => [rule, entryOf(from), entryOf(t)]).sort();
+      expect(reported).toEqual(expected);
+    },
+  );
+
+  // `dist/index.js` guards the exclude option: an npm entry inside dist/ must
+  // stay in the graph just like a top-level index.js.
+  const STUB_MAINS = ['index.js', 'dist/index.js'];
+
+  it.each(STUB_MAINS)('ir may import zod (npm entry %s)', async (stubMain) => {
+    const baseDir = workspace({ ir: ['zod'] }, stubMain);
+    const { violations, modules } = await cruiseAt(baseDir, ['packages']);
+    expect(violations).toEqual([]);
+    const ir = modules.find((m) => m.source === entryOf('ir'));
+    expect(ir?.dependencies.map((d) => d.resolved)).toEqual([`node_modules/zod/${stubMain}`]);
+  });
+
+  it.each(STUB_MAINS)(
+    'ir importing lodash (npm entry %s) is reported by ir-external-only-zod',
+    async (stubMain) => {
+      const baseDir = workspace({ ir: ['lodash'] }, stubMain);
+      const { violations } = await cruiseAt(baseDir, ['packages']);
+      expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+        ['ir-external-only-zod', entryOf('ir'), `node_modules/lodash/${stubMain}`],
+      ]);
+    },
+  );
 });

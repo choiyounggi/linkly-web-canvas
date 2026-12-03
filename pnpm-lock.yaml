@@ -95,7 +95,11 @@ importers:
 
   packages/renderer: {}
 
-  packages/style: {}
+  packages/style:
+    dependencies:
+      '@linkly/ir':
+        specifier: workspace:*
+        version: link:../ir
 
   packages/ui-kit: {}
 

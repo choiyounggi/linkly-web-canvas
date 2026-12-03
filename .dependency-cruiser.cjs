@@ -1,28 +1,9 @@
-// Module boundaries from docs/architecture.html ("모듈 구조") and
-// docs/implementation-plan.md (M0 T0.2). `pnpm depcheck` checks packages/ and
-// apps/; tests/dependency-boundaries.test.ts runs the same rules against the
-// fixtures in fixtures/boundary/.
+// `pnpm depcheck` checks packages/ and apps/ against the boundaries in
+// module-boundaries.cjs; tests/dependency-boundaries.test.ts runs the same
+// rules against fixtures/boundary/ and against trees it generates from the
+// tables.
 
-/** Workspace packages each package may import (itself is always allowed). */
-const PACKAGE_ALLOWED = {
-  ir: [],
-  style: ['ir'],
-  registry: ['ir'],
-  renderer: ['ir', 'style', 'registry'],
-  'canvas-runtime': ['renderer', 'ir', 'style', 'registry'],
-  codegen: ['ir', 'style', 'registry'],
-  importer: ['ir', 'registry'],
-  'pack-builder': ['registry'],
-  'ui-kit': ['registry'],
-};
-const PACKAGES = Object.keys(PACKAGE_ALLOWED);
-
-/** Workspace packages each app may import. */
-const APP_ALLOWED = {
-  editor: ['ir', 'style', 'registry', 'renderer', 'codegen'],
-  server: PACKAGES,
-};
-const APPS = Object.keys(APP_ALLOWED);
+const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS } = require('./module-boundaries.cjs');
 
 const escapeRe = (name) => name.replace(/[-]/g, '\\-');
 const alt = (names) => names.map(escapeRe).join('|');
@@ -108,8 +89,12 @@ module.exports = {
     },
   ],
   options: {
+    // node_modules stays in the graph (not followed) so rules on external
+    // packages, such as ir-external-only-zod, see the import at all. The
+    // exclude is anchored: an unanchored `dist/` would also drop every npm
+    // package whose entry file lives in its own dist/ folder.
     doNotFollow: { path: '(^|/)node_modules/' },
-    exclude: { path: '(^|/)(node_modules|dist|fixtures)/' },
+    exclude: { path: '^(fixtures/|(packages|apps)/[^/]+/dist/)' },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {
       exportsFields: ['exports'],
