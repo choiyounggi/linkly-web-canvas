@@ -1,0 +1,115 @@
+import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { describe, expect, it } from 'vitest';
+import { createCanvasStore } from '../canvas/canvasStore';
+import { createEditorStore, EditorStoreProvider } from '../store';
+import { smallDocument } from '../store/testDocument';
+import { CanvasArea } from './CanvasArea';
+import type { BreakpointId } from './breakpoints';
+
+function setup(breakpoint: BreakpointId = 'desktop', doc = smallDocument()) {
+  const store = createEditorStore({ doc });
+  const canvas = createCanvasStore();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <EditorStoreProvider store={store}>{children}</EditorStoreProvider>
+  );
+  const view = render(<CanvasArea breakpoint={breakpoint} canvasStore={canvas} />, { wrapper });
+  const frame = () => screen.getByTestId('canvas-frame') as HTMLIFrameElement;
+  return { store, canvas, view, frame };
+}
+
+const emptyDocument = () => {
+  const doc = smallDocument();
+  return { ...doc, nodes: { ...doc.nodes, root: { ...doc.nodes['root']!, children: [] } } };
+};
+
+describe('CanvasArea', () => {
+  it('embeds the runtime in a sandbox iframe (scripts only) with the editor origin', () => {
+    const { frame } = setup();
+    expect(frame().getAttribute('sandbox')).toBe('allow-scripts');
+    const src = new URL(frame().src);
+    expect(src.origin).toBe('http://localhost:5174');
+    expect(src.searchParams.get('editorOrigin')).toBe(window.location.origin);
+    expect(src.searchParams.get('nonce')).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it.each([
+    ['desktop', 1440],
+    ['tablet', 768],
+    ['mobile', 375],
+  ] as const)('sizes the frame %s to %ipx and keeps the label', (breakpoint, width) => {
+    const { frame } = setup(breakpoint);
+    expect(frame().parentElement?.style.width).toBe(`${width}px`);
+    expect(screen.getByTestId('canvas-label').textContent).toContain(`${width}px`);
+  });
+
+  it('is at least 600px tall and grows with the content height', () => {
+    const { frame, canvas } = setup();
+    expect(frame().parentElement?.style.height).toBe('600px');
+    act(() => canvas.setState({ contentHeight: 1200 }));
+    expect(frame().parentElement?.style.height).toBe('1200px');
+    act(() => canvas.setState({ contentHeight: 0 }));
+    expect(frame().parentElement?.style.height).toBe('600px');
+  });
+
+  it('shows loading until the runtime is ready', () => {
+    const { canvas } = setup();
+    expect(screen.getByTestId('canvas-runtime-loading').textContent).toBe('캔버스를 준비하는 중…');
+    act(() => canvas.setState({ status: 'ready' }));
+    expect(screen.queryByTestId('canvas-runtime-loading')).toBeNull();
+  });
+
+  it('shows the failure with 다시 시도, which loads a new iframe', async () => {
+    const user = userEvent.setup();
+    const { canvas, frame } = setup();
+    const first = frame();
+    act(() => canvas.setState({ status: 'failed', failure: 'timeout' }));
+    expect(screen.getByRole('alert').textContent).toContain('캔버스를 불러오지 못했습니다');
+    expect(first.hidden).toBe(true);
+    expect(screen.queryByTestId('canvas-runtime-loading')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '다시 시도' }));
+    expect(frame()).not.toBe(first);
+    expect(new URL(frame().src).searchParams.get('nonce')).not.toBe(
+      new URL(first.src).searchParams.get('nonce'),
+    );
+    expect(canvas.getState()).toMatchObject({ status: 'connecting', failure: null });
+    expect(screen.queryByTestId('canvas-runtime-failed')).toBeNull();
+  });
+
+  it('says the canvas reopened when the frame loads a second page', () => {
+    const { canvas, frame } = setup();
+    act(() => {
+      frame().dispatchEvent(new Event('load'));
+      frame().dispatchEvent(new Event('load'));
+    });
+    expect(canvas.getState()).toMatchObject({ status: 'failed', failure: 'navigated' });
+    expect(screen.getByRole('alert').textContent).toContain('캔버스가 예기치 않게 다시 열렸습니다');
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy();
+  });
+
+  it('shows the empty state over the frame only while the page root has no children', () => {
+    setup('desktop', emptyDocument());
+    expect(screen.getByTestId('canvas-empty').textContent).toBe(
+      '왼쪽 도구 모음에서 컴포넌트를 끌어다 놓으세요',
+    );
+  });
+
+  it('hides the empty state once the root has a child, and shows it for a page-less document', () => {
+    const { store } = setup('desktop', emptyDocument());
+    act(() => {
+      store.getState().dispatch({
+        t: 'insert',
+        parent: 'root',
+        index: 0,
+        nodes: [
+          { id: 'n1', kind: 'frame', props: {}, layout: { mode: 'none' }, style: {}, children: [] },
+        ],
+      });
+    });
+    expect(screen.queryByTestId('canvas-empty')).toBeNull();
+    act(() => store.getState().loadDocument({ ...smallDocument(), pages: {} }));
+    expect(screen.getByTestId('canvas-empty')).toBeTruthy();
+  });
+});

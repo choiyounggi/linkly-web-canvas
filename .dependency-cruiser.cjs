@@ -3,9 +3,16 @@
 // rules against fixtures/boundary/ and against trees it generates from the
 // tables.
 
-const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS } = require('./module-boundaries.cjs');
+const {
+  PACKAGE_ALLOWED,
+  PACKAGES,
+  APP_ALLOWED,
+  APPS,
+  CANVAS_RUNTIME_PROTOCOL,
+} = require('./module-boundaries.cjs');
 
 const escapeRe = (name) => name.replace(/[-]/g, '\\-');
+const escapePath = (path) => path.replace(/[.\-/]/g, '\\$&');
 const alt = (names) => names.map(escapeRe).join('|');
 
 // A target is matched both as a resolved path (packages/ir/src/index.ts) and
@@ -66,6 +73,25 @@ module.exports = {
       comment: 'An app may not import another app.',
       from: { path: '^apps/([^/]+)/' },
       to: { path: appTarget(APPS), pathNot: '^(apps/$1/|@linkly/$1(/|$))' },
+    },
+    {
+      name: 'editor-canvas-runtime-protocol-only',
+      severity: 'error',
+      comment:
+        'apps/editor may import only @linkly/canvas-runtime/protocol from canvas-runtime: the runtime runs inside the iframe.',
+      from: { path: '^apps/editor/' },
+      to: {
+        path: packageTarget(['canvas-runtime']),
+        pathNot: `^(${escapePath(CANVAS_RUNTIME_PROTOCOL.file)}|${escapePath(CANVAS_RUNTIME_PROTOCOL.specifier)})$`,
+      },
+    },
+    {
+      name: 'canvas-runtime-protocol-only-zod-and-ir',
+      severity: 'error',
+      comment:
+        'packages/canvas-runtime/src/protocol.ts is shared with the editor: it may import zod and @linkly/ir only.',
+      from: { path: `^${escapePath(CANVAS_RUNTIME_PROTOCOL.file)}$` },
+      to: { pathNot: '^(packages/ir/|@linkly/ir$)|(^|/)node_modules/zod/' },
     },
     {
       name: 'ir-external-only-zod',

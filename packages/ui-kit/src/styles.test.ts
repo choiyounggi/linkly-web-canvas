@@ -75,6 +75,14 @@ describe('UI_KIT_CSS', () => {
     }
   });
 
+  it('makes form controls inherit the font, before any component rule', () => {
+    const index = rules.findIndex((r) =>
+      r.selectors.includes(':where(input, textarea, select, button)'),
+    );
+    expect(index).toBe(0);
+    expect(rules[index]?.body.trim()).toBe('font: inherit;');
+  });
+
   it('uses tokens with a fallback and leaves box-sizing to the renderer', () => {
     expect(UI_KIT_CSS).toContain('var(--color-primary, #2563eb)');
     expect(UI_KIT_CSS).not.toMatch(/var\(--[a-z0-9-]+\)/);

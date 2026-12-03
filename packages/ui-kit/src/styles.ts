@@ -2,8 +2,14 @@
 // has specificity 0 and a node's own class (lc-<id>) always wins. Values read
 // design tokens (--color-primary, --space-2 …) with a fallback for projects
 // that have none. box-sizing comes from the renderer's base CSS.
+// Browsers give form controls their own font instead of the page's; the first
+// rule makes them inherit it, and component rules below still override it.
 
 export const UI_KIT_CSS = `
+:where(input, textarea, select, button) {
+  font: inherit;
+}
+
 :where(.lk-card) {
   padding: var(--space-4, 16px);
   border-radius: var(--radius-lg, 12px);
