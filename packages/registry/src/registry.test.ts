@@ -147,6 +147,33 @@ describe('createRegistry: registerPack errors', () => {
     expect(codeOf(() => createRegistry().registerPack(input as never))).toBe('INVALID_PACK');
   });
 
+  it('accepts JSX attribute names as provider prop keys', () => {
+    const registry = createRegistry();
+    const props = { 'data-testid': 'root', 'aria-label': '앱', _x: 1, theme: {} };
+    registry.registerPack(
+      pack('p', [], { providers: [{ importPath: 'x', exportName: 'P', props }] }),
+    );
+    expect(registry.packs()[0]!.providers![0]!.props).toEqual(props);
+  });
+
+  it.each<[string, string]>([
+    ['__proto__', '{"__proto__": 1}'],
+    ['constructor', '{"constructor": 1}'],
+    ['prototype', '{"prototype": 1}'],
+    ['-x', '{"-x": 1}'],
+    ['1x', '{"1x": 1}'],
+    ['a b', '{"a b": 1}'],
+    ['empty', '{"": 1}'],
+  ])('rejects provider prop key %s naming the path', (_case, json) => {
+    const props = JSON.parse(json) as Record<string, unknown>;
+    const key = Object.keys(props)[0]!;
+    expect(() =>
+      createRegistry().registerPack(
+        pack('p', [], { providers: [{ importPath: 'x', exportName: 'P', props }] }),
+      ),
+    ).toThrow(`INVALID_PACK: providers.0.props.${key}:`);
+  });
+
   it('rejects provider props that refer to themselves', () => {
     const props: Record<string, unknown> = {};
     props['self'] = props;
@@ -232,6 +259,17 @@ describe('createRegistry: categories, list and search', () => {
     expect(registry.list({ search: 'te' }).map((e) => e.manifest.name)).toEqual(['Text']);
   });
 
+  it('matches Korean in either Unicode form (NFD search, NFC label and the reverse)', () => {
+    const registry = createRegistry<Fake>();
+    const nfc = '버튼'.normalize('NFC');
+    const nfd = '버튼'.normalize('NFD');
+    expect(nfd).not.toBe(nfc);
+    registry.registerPack(pack('p', [component('Button', { label: nfc })]));
+    registry.registerPack(pack('q', [component('Card', { label: `${nfd} 카드` })]));
+    expect(registry.list({ search: nfd }).map((e) => e.manifest.name)).toEqual(['Button', 'Card']);
+    expect(registry.list({ search: nfc }).map((e) => e.manifest.name)).toEqual(['Button', 'Card']);
+  });
+
   it('treats an empty or blank search as no filter', () => {
     const registry = createRegistry<Fake>();
     registry.registerPack(uiKit());
@@ -301,6 +339,59 @@ describe('createRegistry: subscribe', () => {
     expect(onListenerError).toHaveBeenCalledTimes(2);
     expect(onListenerError).toHaveBeenNthCalledWith(1, boom, thrower);
     expect(registry.packs()).toEqual([]);
+  });
+
+  it('keeps notifying when onListenerError throws, and rethrows both errors in microtasks', () => {
+    const scheduled: (() => void)[] = [];
+    vi.stubGlobal('queueMicrotask', (callback: () => void) => scheduled.push(callback));
+    try {
+      const boom = new Error('boom');
+      const handlerBoom = new Error('handler boom');
+      const registry = createRegistry<Fake>({
+        onListenerError: () => {
+          throw handlerBoom;
+        },
+      });
+      const second = vi.fn();
+      registry.subscribe(() => {
+        throw boom;
+      });
+      registry.subscribe(second);
+      expect(() => registry.registerPack(pack('a'))).not.toThrow();
+      expect(registry.packs().map((p) => p.id)).toEqual(['a']);
+      expect(second).toHaveBeenCalledTimes(1);
+      expect(scheduled).toHaveLength(2);
+      expect(() => scheduled[0]!()).toThrow(boom);
+      expect(() => scheduled[1]!()).toThrow(handlerBoom);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('skips a listener that an earlier listener unsubscribed during the same notification', () => {
+    const registry = createRegistry<Fake>();
+    const second = vi.fn();
+    let unsubscribeSecond = (): void => {};
+    const first = vi.fn(() => unsubscribeSecond());
+    registry.subscribe(first);
+    unsubscribeSecond = registry.subscribe(second);
+    registry.registerPack(pack('a'));
+    registry.registerPack(pack('b'));
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it('treats each subscribe of the same function as its own subscription', () => {
+    const registry = createRegistry<Fake>();
+    const listener = vi.fn();
+    const stopFirst = registry.subscribe(listener);
+    registry.subscribe(listener);
+    registry.registerPack(pack('a'));
+    expect(listener).toHaveBeenCalledTimes(2);
+    stopFirst();
+    stopFirst();
+    registry.registerPack(pack('b'));
+    expect(listener).toHaveBeenCalledTimes(3);
   });
 
   it('by default rethrows a listener error in a microtask, not in the caller', () => {

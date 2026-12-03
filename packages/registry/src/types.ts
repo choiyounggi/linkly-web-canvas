@@ -90,6 +90,7 @@ export interface ComponentManifest {
   exportName?: string;
   /** Keys are JS identifiers other than `__proto__`, `constructor` and `prototype`. */
   props: Record<string, PropSpec>;
+  /** Same key rules as `props`; a name may not be both a prop and a slot. */
   slots?: Record<string, SlotSpec>;
   style: { target: StyleTarget };
   defaultSize: { width: Size; height: Size };
@@ -107,6 +108,7 @@ export interface RegisteredComponent<C = unknown> {
 export interface ProviderSpec {
   importPath: string;
   exportName: string;
+  /** Keys match `^[A-Za-z_][A-Za-z0-9_-]*$` (e.g. `data-testid`), not `__proto__`, `constructor`, `prototype`. */
   props?: Record<string, unknown>;
 }
 

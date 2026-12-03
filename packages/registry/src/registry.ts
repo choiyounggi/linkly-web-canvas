@@ -14,7 +14,10 @@ export const PRIORITY_CATEGORIES: readonly string[] = Object.freeze([
 export interface ListOptions {
   /** Only this category. An unknown category gives an empty list. */
   category?: string;
-  /** Case-insensitive substring of the name or label; outer spaces ignored; blank keeps everything. */
+  /**
+   * Case-insensitive substring of the name or label, compared after Unicode NFC
+   * normalization; outer spaces ignored; blank keeps everything.
+   */
   search?: string;
 }
 
@@ -35,6 +38,9 @@ export interface Registry<C = unknown> {
   /**
    * `listener` runs after every change; the returned function stops it. A
    * listener that throws goes to `onListenerError`; the others still run.
+   * Each call is its own subscription: subscribing one function twice runs it
+   * twice, and each returned function stops only its own subscription. A
+   * subscription stopped during a notification is skipped for the rest of it.
    */
   subscribe(listener: () => void): () => void;
 }
@@ -45,6 +51,8 @@ export interface RegistryOptions {
   /**
    * Receives what a subscriber threw. registerPack and unregisterPack still
    * return normally. Default: rethrow in a microtask, outside the caller's flow.
+   * If this handler throws, both the listener's error and the handler's error
+   * are rethrown that way, and the remaining listeners still run.
    */
   onListenerError?: (error: unknown, listener: Listener) => void;
 }
@@ -86,17 +94,26 @@ const freezePack = <C>(pack: ComponentPack<C>): ComponentPack<C> => {
 export function createRegistry<C = unknown>(options: RegistryOptions = {}): Registry<C> {
   const onListenerError = options.onListenerError ?? throwInMicrotask;
   const stored = new Map<string, StoredPack<C>>();
-  const listeners = new Set<Listener>();
+  // One token per subscribe call, so the same function can be subscribed twice.
+  const listeners = new Map<object, Listener>();
 
   const notify = (): void => {
-    for (const listener of [...listeners]) {
+    for (const [token, listener] of [...listeners]) {
+      if (!listeners.has(token)) continue;
       try {
         listener();
       } catch (error) {
-        onListenerError(error, listener);
+        try {
+          onListenerError(error, listener);
+        } catch (handlerError) {
+          throwInMicrotask(error);
+          throwInMicrotask(handlerError);
+        }
       }
     }
   };
+
+  const fold = (value: string): string => value.normalize('NFC').toLowerCase();
 
   const get = (ref: PackComponentRef): RegistryEntry<C> | undefined =>
     stored.get(ref.pack)?.byName.get(ref.name);
@@ -154,7 +171,7 @@ export function createRegistry<C = unknown>(options: RegistryOptions = {}): Regi
 
     list(options = {}) {
       const order = categories();
-      const needle = options.search?.trim().toLowerCase() ?? '';
+      const needle = fold(options.search?.trim() ?? '');
       const entries = [...stored.values()].flatMap(({ byName }) => [...byName.values()]);
       return entries
         .filter(({ manifest }) => {
@@ -163,8 +180,8 @@ export function createRegistry<C = unknown>(options: RegistryOptions = {}): Regi
           }
           return (
             needle === '' ||
-            manifest.name.toLowerCase().includes(needle) ||
-            (manifest.label?.toLowerCase().includes(needle) ?? false)
+            fold(manifest.name).includes(needle) ||
+            (manifest.label !== undefined && fold(manifest.label).includes(needle))
           );
         })
         .sort(
@@ -179,9 +196,10 @@ export function createRegistry<C = unknown>(options: RegistryOptions = {}): Regi
     packs: () => [...stored.values()].map(({ pack }) => pack),
 
     subscribe(listener) {
-      listeners.add(listener);
+      const token = {};
+      listeners.set(token, listener);
       return () => {
-        listeners.delete(listener);
+        listeners.delete(token);
       };
     },
   };

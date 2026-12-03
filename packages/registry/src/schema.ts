@@ -14,6 +14,8 @@ import type {
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
+// JSX attribute names such as `data-testid` and `aria-label`.
+const PROVIDER_PROP_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 // https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
@@ -25,6 +27,12 @@ const notBlank = z.string().regex(/\S/, 'must not be blank');
 export const propNameSchema = z
   .string()
   .regex(IDENTIFIER, 'must be a JS identifier')
+  .refine((name) => !FORBIDDEN_NAMES.has(name), 'is a reserved name');
+
+/** A provider prop key: a JSX attribute name (hyphens allowed), not a reserved name. */
+const providerPropKeySchema = z
+  .string()
+  .regex(PROVIDER_PROP_KEY, 'must match ^[A-Za-z_][A-Za-z0-9_-]*$')
   .refine((name) => !FORBIDDEN_NAMES.has(name), 'is a reserved name');
 
 export const componentNameSchema = z
@@ -141,24 +149,37 @@ const styleTarget = z.enum([
   'wrapper',
 ]) satisfies z.ZodType<StyleTarget>;
 
-export const componentManifestSchema: z.ZodType<ComponentManifest> = z.strictObject({
-  name: componentNameSchema,
-  label: notBlank.exactOptional(),
-  category: notBlank,
-  importPath: notBlank,
-  exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier').exactOptional(),
-  props: keyedRecord(propNameSchema, propSpecSchema),
-  slots: keyedRecord(propNameSchema, slotSchema).exactOptional(),
-  style: z.strictObject({ target: styleTarget }),
-  defaultSize: z.strictObject({ width: sizeSchema, height: sizeSchema }),
-  canHaveChildren: z.boolean(),
-  description: z.string().exactOptional(),
-});
+export const componentManifestSchema: z.ZodType<ComponentManifest> = z
+  .strictObject({
+    name: componentNameSchema,
+    label: notBlank.exactOptional(),
+    category: notBlank,
+    importPath: notBlank,
+    exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier').exactOptional(),
+    props: keyedRecord(propNameSchema, propSpecSchema),
+    slots: keyedRecord(propNameSchema, slotSchema).exactOptional(),
+    style: z.strictObject({ target: styleTarget }),
+    defaultSize: z.strictObject({ width: sizeSchema, height: sizeSchema }),
+    canHaveChildren: z.boolean(),
+    description: z.string().exactOptional(),
+  })
+  .superRefine((manifest, ctx) => {
+    // Generated code passes props and slots as one set of JSX attributes.
+    for (const name of Object.keys(manifest.slots ?? {})) {
+      if (Object.hasOwn(manifest.props, name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['slots', name],
+          message: `${JSON.stringify(name)} is also a prop`,
+        });
+      }
+    }
+  });
 
 const providerSchema: z.ZodType<ProviderSpec> = z.strictObject({
   importPath: notBlank,
   exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
-  props: keyedRecord(propNameSchema, z.unknown()).exactOptional(),
+  props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
 });
 
 const themeBridgeSchema = z.custom<ThemeBridge>(

@@ -146,6 +146,28 @@ describe('defineComponent', () => {
     expect(error.message).toContain(`${path}:`);
   });
 
+  it('rejects an unknown key at the manifest top level and inside a PropSpec, naming key and path', () => {
+    const top = rejection({ ...manifest(), lable: 'x' });
+    expect(top.code).toBe('INVALID_MANIFEST');
+    expect(top.message).toMatch(/\(root\): .*"lable"/);
+    const inSpec = rejection(withProp({ type: 'number', mni: 0 }, 'count'));
+    expect(inSpec.code).toBe('INVALID_MANIFEST');
+    expect(inSpec.message).toMatch(/props\.count: .*"mni"/);
+  });
+
+  it('rejects a name that is both a prop and a slot, naming slots.<name>', () => {
+    const error = rejection(
+      manifest({ props: { header: { type: 'text' } }, slots: { header: {}, footer: {} } }),
+    );
+    expect(error.code).toBe('INVALID_MANIFEST');
+    expect(error.message).toBe('INVALID_MANIFEST: slots.header: "header" is also a prop');
+  });
+
+  it('accepts props and slots with different names', () => {
+    const input = manifest({ props: { title: { type: 'text' } }, slots: { header: {} } });
+    expect(defineComponent(null, input).manifest.slots).toEqual({ header: {} });
+  });
+
   it('rejects an own __proto__ prop that a plain record would silently drop', () => {
     const props = JSON.parse('{"__proto__": {"type": "text"}}') as unknown;
     const error = rejection({ ...manifest(), props });
