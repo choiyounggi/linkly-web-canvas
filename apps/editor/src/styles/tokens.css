@@ -1,0 +1,41 @@
+/* Design tokens for the editor shell. Light theme only (M1): cool grays plus
+   one blue accent that marks the current selection. */
+:root {
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Apple SD Gothic Neo', 'Noto Sans KR',
+    'Malgun Gothic', sans-serif;
+
+  --color-bg: #eef1f5;
+  --color-surface: #ffffff;
+  --color-surface-raised: #f4f6f9;
+  --color-surface-hover: #e8ecf1;
+  --color-border: #d5dbe3;
+  --color-border-strong: #b4bdc9;
+  --color-text: #18202b;
+  --color-text-muted: #505b6a;
+  --color-accent: #2357d9;
+  --color-accent-weak: #e7eefc;
+  --color-on-accent: #ffffff;
+  --color-canvas-dot: #c3cad4;
+
+  --font-size-xs: 12px;
+  --font-size-sm: 13px;
+  --font-size-md: 14px;
+  --font-size-lg: 16px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  --topbar-height: 48px;
+  --left-panel-width: 260px;
+  --left-rail-width: 48px;
+  --right-panel-width: 280px;
+
+  --focus-ring: 2px solid var(--color-accent);
+}

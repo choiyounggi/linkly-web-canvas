@@ -1,0 +1,163 @@
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Palette } from '../palette/Palette';
+import type { PaletteSource } from '../palette/paletteSource';
+import { EmptyState } from './EmptyState';
+import { isTogglePanelShortcut, rovingIndex, togglePanelShortcutLabel } from './keyboard';
+import { readLeftPanelCollapsed, writeLeftPanelCollapsed } from './leftPanelStorage';
+import styles from './LeftPanel.module.css';
+
+const TABS = [
+  { id: 'tools', label: '도구', abbr: '도' },
+  { id: 'layers', label: '레이어', abbr: '레' },
+  { id: 'history', label: '기록', abbr: '기' },
+] as const;
+
+type TabId = (typeof TABS)[number]['id'];
+
+const PANEL_ID = 'left-panel';
+const tabId = (id: TabId) => `left-panel-tab-${id}`;
+const tabPanelId = (id: TabId) => `left-panel-tabpanel-${id}`;
+
+export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
+  const [collapsed, setCollapsed] = useState(readLeftPanelCollapsed);
+  const [activeTab, setActiveTab] = useState<TabId>('tools');
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const tabRefs = useRef(new Map<TabId, HTMLButtonElement>());
+
+  useEffect(() => {
+    writeLeftPanelCollapsed(collapsed);
+  }, [collapsed]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTogglePanelShortcut(event)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      const hadFocus = document.activeElement !== document.body;
+      flushSync(() => setCollapsed((value) => !value));
+      // The focused control (search box, tab) may have just unmounted.
+      if (hadFocus && document.activeElement === document.body) toggleRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const focusTab = (id: TabId) => tabRefs.current.get(id)?.focus();
+
+  const onTabKeyDown = (event: ReactKeyboardEvent, index: number) => {
+    const next = rovingIndex(event.key, index, TABS.length);
+    const tab = next === null ? undefined : TABS[next];
+    if (!tab) return;
+    event.preventDefault();
+    setActiveTab(tab.id);
+    focusTab(tab.id);
+  };
+
+  const openTab = (id: TabId) => {
+    flushSync(() => {
+      setActiveTab(id);
+      setCollapsed(false);
+    });
+    focusTab(id);
+  };
+
+  const shortcut = togglePanelShortcutLabel(navigator.platform);
+  const toggleLabel = collapsed ? '도구 모음 펼치기' : '도구 모음 접기';
+
+  return (
+    <aside
+      id={PANEL_ID}
+      className={collapsed ? styles.rail : styles.panel}
+      aria-label="도구 모음"
+      data-testid="left-panel"
+    >
+      <div className={styles.header}>
+        {collapsed ? null : (
+          <div role="tablist" aria-label="도구 모음 탭" className={styles.tablist}>
+            {TABS.map((tab, index) => {
+              const selected = tab.id === activeTab;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(element) => {
+                    if (element) tabRefs.current.set(tab.id, element);
+                    else tabRefs.current.delete(tab.id);
+                  }}
+                  type="button"
+                  role="tab"
+                  id={tabId(tab.id)}
+                  className={styles.tab}
+                  aria-selected={selected}
+                  aria-controls={tabPanelId(tab.id)}
+                  tabIndex={selected ? 0 : -1}
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(event) => onTabKeyDown(event, index)}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <button
+          ref={toggleRef}
+          type="button"
+          className={styles.toggle}
+          aria-label={toggleLabel}
+          aria-expanded={!collapsed}
+          aria-controls={PANEL_ID}
+          title={`${toggleLabel} (${shortcut})`}
+          onClick={() => setCollapsed((value) => !value)}
+        >
+          {collapsed ? '펼치기' : '접기'}
+        </button>
+      </div>
+      {collapsed ? (
+        <div className={styles.railTabs}>
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={styles.railTab}
+              data-active={tab.id === activeTab}
+              aria-label={tab.label}
+              title={tab.label}
+              onClick={() => openTab(tab.id)}
+            >
+              {tab.abbr}
+            </button>
+          ))}
+        </div>
+      ) : (
+        TABS.map((tab) => (
+          <div
+            key={tab.id}
+            role="tabpanel"
+            id={tabPanelId(tab.id)}
+            className={styles.tabpanel}
+            aria-labelledby={tabId(tab.id)}
+            hidden={tab.id !== activeTab}
+            tabIndex={tab.id === 'tools' ? undefined : 0}
+          >
+            {tab.id === 'tools' ? (
+              <Palette source={paletteSource} />
+            ) : tab.id === 'layers' ? (
+              <EmptyState
+                testId="layers-empty"
+                title="아직 요소가 없습니다"
+                hint="캔버스에 컴포넌트를 놓으면 여기에 층 구조가 보입니다."
+              />
+            ) : (
+              <EmptyState
+                testId="history-empty"
+                title="아직 변경 기록이 없습니다"
+                hint="편집할 때마다 여기에 순서대로 쌓입니다."
+              />
+            )}
+          </div>
+        ))
+      )}
+    </aside>
+  );
+}

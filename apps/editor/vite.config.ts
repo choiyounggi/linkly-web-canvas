@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     name: '@linkly/editor',
     include: ['src/**/*.test.{ts,tsx}'],
+    environment: 'jsdom',
+    setupFiles: ['src/test/setup.ts'],
   },
 });
