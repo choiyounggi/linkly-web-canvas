@@ -196,3 +196,62 @@ describe('props', () => {
     expect(result.error?.issues.map((i) => i.path)).toEqual([['nodes', 'a', 'props']]);
   });
 });
+
+describe('null prop values', () => {
+  it('a document rejects a null prop value at the props path', () => {
+    const result = documentSchema.safeParse({
+      ...sampleDocument(),
+      nodes: { a: node('a', { props: { label: null } }) },
+    });
+    expect(result.error?.issues.map((i) => i.path)).toEqual([['nodes', 'a', 'props']]);
+  });
+
+  it('an inserted node rejects a null prop value', () => {
+    const op = { t: 'insert', parent: 'a', index: 0, nodes: [node('b', { props: { x: null } })] };
+    expect(opSchema.safeParse(op).success).toBe(false);
+  });
+
+  it('a setProps patch still accepts null (it deletes the prop)', () => {
+    expect(opSchema.safeParse({ t: 'setProps', id: 'a', patch: { x: null } }).success).toBe(true);
+  });
+});
+
+/** Defines an own enumerable key, so `__proto__` does not hit the prototype setter. */
+const put = (target: Json, key: string, value: unknown): Json =>
+  Object.defineProperty(target, key, { value, enumerable: true, writable: true });
+
+describe.each(['__proto__', 'constructor', 'prototype'])('reserved name %s', (name) => {
+  it.each<[string, (doc: Json) => void]>([
+    ['as a node key and id', (doc) => put(doc.nodes as Json, name, node(name))],
+    ['as a child id', (doc) => set(doc, ['nodes', 'free', 'children'], [name])],
+    [
+      'as a props key',
+      (doc) => put((doc.nodes as Record<string, Json>).cta?.props as Json, name, 1),
+    ],
+    [
+      'as an event name',
+      (doc) => put((doc.nodes as Record<string, Json>).title?.events as Json, name, 'onGo'),
+    ],
+    ['as a token name', (doc) => put(doc.tokens as Json, name, { type: 'string', value: '' })],
+    [
+      'as a page key',
+      (doc) => put(doc.pages as Json, name, { id: 'p', name: 'P', route: '/p', root: 'free' }),
+    ],
+    ['as a page id', (doc) => set(doc, ['pages', 'page_home', 'id'], name)],
+    [
+      'as a component key and id',
+      (doc) => put(doc.components as Json, name, { id: name, name: 'C', root: 'free' }),
+    ],
+  ])('is rejected %s', (_where, edit) => {
+    const doc = clone();
+    edit(doc);
+    expect(documentSchema.safeParse(doc).success).toBe(false);
+  });
+
+  it('is rejected as a setEvent event name and a setToken name', () => {
+    expect(
+      opSchema.safeParse({ t: 'setEvent', id: 'a', event: name, handler: 'onGo' }).success,
+    ).toBe(false);
+    expect(opSchema.safeParse({ t: 'setToken', name, value: null }).success).toBe(false);
+  });
+});

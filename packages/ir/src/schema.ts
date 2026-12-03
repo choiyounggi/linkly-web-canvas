@@ -113,16 +113,47 @@ const metaFields = { name: z.string(), locked: z.boolean(), hidden: z.boolean() 
 export const nodeMetaSchema = z.strictObject(optionalFields(metaFields));
 export const nodeMetaPatchSchema = z.strictObject(patchFields(metaFields));
 
-// Documents are stored as JSON, so a prop value may not be undefined (use null in
-// setProps to delete a prop).
-const propsRecord = z
-  .record(z.string(), z.unknown())
-  .refine((props) => Object.values(props).every((value) => value !== undefined), {
-    message: 'undefined is not a value',
-  });
+// Names that would reach Object.prototype when used as a record key (`nodes[id] = …`).
+const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+/** A non-empty id, record key or name that is safe to use as an object key. */
+const safeName = z
+  .string()
+  .min(1)
+  .refine((value) => !RESERVED_NAMES.has(value), { message: 'reserved name' });
+
+/**
+ * z.record whose keys are safeName. zod's record skips an own `__proto__` key
+ * without checking it (the node or prop would silently vanish), so report it here.
+ */
+const safeRecord = <V extends z.ZodType>(value: V) =>
+  z.preprocess(
+    (input, ctx) => {
+      if (typeof input === 'object' && input !== null && Object.hasOwn(input, '__proto__')) {
+        ctx.addIssue({ code: 'custom', message: 'reserved name', path: ['__proto__'], input });
+      }
+      return input;
+    },
+    z.record(safeName, value),
+  );
+
+// Documents are stored as JSON, so a prop value may not be undefined. It may not
+// be null either: null in a setProps patch deletes the prop, so a stored null
+// could not be restored by an inverse op.
+const propsRecord = safeRecord(z.unknown()).refine(
+  (props) => Object.values(props).every((value) => value !== undefined && value !== null),
+  {
+    message: 'undefined and null are not prop values',
+  },
+);
+const propsPatch = safeRecord(z.unknown()).refine(
+  (props) => Object.values(props).every((value) => value !== undefined),
+  {
+    message: 'undefined is not a value (use null to delete a prop)',
+  },
+);
 
 export const nodeSchema = z.strictObject({
-  id: z.string().min(1),
+  id: safeName,
   kind: z.enum(['frame', 'text', 'image', 'element', 'instance', 'code-island']),
   tag: z.string().min(1).exactOptional(),
   component: componentRefSchema.exactOptional(),
@@ -143,8 +174,8 @@ export const nodeSchema = z.strictObject({
       }),
     )
     .exactOptional(),
-  events: z.record(z.string().min(1), z.string()).exactOptional(),
-  children: z.array(z.string().min(1)),
+  events: safeRecord(z.string()).exactOptional(),
+  children: z.array(safeName),
   meta: nodeMetaSchema.exactOptional(),
   source: z
     .strictObject({
@@ -162,24 +193,24 @@ export const tokenValueSchema = z.discriminatedUnion('type', [
 ]);
 
 export const pageSchema = z.strictObject({
-  id: z.string().min(1),
+  id: safeName,
   name: z.string().min(1),
   route: z.string().startsWith('/'),
-  root: z.string().min(1),
+  root: safeName,
 });
 
 export const componentDefSchema = z.strictObject({
-  id: z.string().min(1),
+  id: safeName,
   name: z.string().min(1),
-  root: z.string().min(1),
+  root: safeName,
 });
 
 export const documentSchema = z.strictObject({
   schemaVersion: z.literal(1),
-  pages: z.record(z.string(), pageSchema),
-  nodes: z.record(z.string(), nodeSchema),
-  components: z.record(z.string(), componentDefSchema),
-  tokens: z.record(z.string().min(1), tokenValueSchema),
+  pages: safeRecord(pageSchema),
+  nodes: safeRecord(nodeSchema),
+  components: safeRecord(componentDefSchema),
+  tokens: safeRecord(tokenValueSchema),
 });
 
 const id = z.string().min(1);
@@ -204,10 +235,10 @@ export const opSchema = z.discriminatedUnion('t', [
     }),
   z.strictObject({ t: z.literal('setLayout'), id, layout: layoutSchema }),
   z.strictObject({ t: z.literal('setText'), id, text: z.string().nullable() }),
-  z.strictObject({ t: z.literal('setProps'), id, patch: propsRecord }),
-  z.strictObject({ t: z.literal('setEvent'), id, event: id, handler: z.string().nullable() }),
+  z.strictObject({ t: z.literal('setProps'), id, patch: propsPatch }),
+  z.strictObject({ t: z.literal('setEvent'), id, event: safeName, handler: z.string().nullable() }),
   z.strictObject({ t: z.literal('setMeta'), id, patch: nodeMetaPatchSchema }),
-  z.strictObject({ t: z.literal('setToken'), name: id, value: tokenValueSchema.nullable() }),
+  z.strictObject({ t: z.literal('setToken'), name: safeName, value: tokenValueSchema.nullable() }),
   z.strictObject({ t: z.literal('addPage'), page: pageSchema, nodes: z.array(nodeSchema).min(1) }),
   z.strictObject({ t: z.literal('removePage'), id }),
 ]);

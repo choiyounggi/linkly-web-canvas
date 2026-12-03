@@ -1,6 +1,6 @@
 import { lookup, nodeTokenRefs } from './document';
 import { documentSchema } from './schema';
-import type { CanvasDocument, NodeId } from './types';
+import type { CanvasDocument, CanvasNode, NodeId } from './types';
 
 export type ValidationCode =
   | 'SCHEMA'
@@ -178,7 +178,33 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
 export type ParseResult =
   { ok: true; doc: CanvasDocument } | { ok: false; issues: ValidationIssue[] };
 
-/** zod schema check, then validateDocument. Each issue carries its path. */
+const isEmpty = (record: object): boolean => Object.keys(record).length === 0;
+
+/** Copy of `record` without the entries whose value is an empty object. */
+const withoutEmpty = <T extends object>(record: T): T =>
+  Object.fromEntries(Object.entries(record).filter(([, value]) => !isEmpty(value))) as T;
+
+/**
+ * Drops empty containers (`meta: {}`, `events: {}`, `responsive: {}`,
+ * `responsive.tablet: {}`, `states.hover: {}`, …). The op engine never leaves
+ * them behind, so without this an op and its inverse would not give back the
+ * parsed document.
+ */
+function normalizeNode(node: CanvasNode): CanvasNode {
+  const out: CanvasNode = { ...node };
+  if (out.responsive !== undefined) out.responsive = withoutEmpty(out.responsive);
+  if (out.states !== undefined) out.states = withoutEmpty(out.states);
+  for (const key of ['responsive', 'states', 'events', 'meta'] as const) {
+    const value = out[key];
+    if (value !== undefined && isEmpty(value)) delete out[key];
+  }
+  return out;
+}
+
+/**
+ * zod schema check, then validateDocument. Each issue carries its path. The
+ * returned document has its empty containers removed (see normalizeNode).
+ */
 export function parseDocument(json: unknown): ParseResult {
   const parsed = documentSchema.safeParse(json);
   if (!parsed.success) {
@@ -191,6 +217,12 @@ export function parseDocument(json: unknown): ParseResult {
       })),
     };
   }
-  const issues = validateDocument(parsed.data);
-  return issues.length === 0 ? { ok: true, doc: parsed.data } : { ok: false, issues };
+  const doc: CanvasDocument = {
+    ...parsed.data,
+    nodes: Object.fromEntries(
+      Object.entries(parsed.data.nodes).map(([key, node]) => [key, normalizeNode(node)]),
+    ),
+  };
+  const issues = validateDocument(doc);
+  return issues.length === 0 ? { ok: true, doc } : { ok: false, issues };
 }

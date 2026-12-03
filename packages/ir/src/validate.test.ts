@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { applyOp, applyOps } from './ops';
 import { node, sampleDocument } from './test-helpers';
-import type { CanvasDocument, CanvasNode } from './types';
+import type { CanvasDocument, CanvasNode, Op } from './types';
 import {
   isValidHandlerName,
   parseDocument,
@@ -172,6 +173,82 @@ describe('parseDocument', () => {
   });
 
   it.each([null, undefined, 42, 'doc', [], {}])('rejects %j', (json) => {
+    const result = parseDocument(json);
+    expect(result.ok).toBe(false);
+    expect(!result.ok && result.issues.every((i) => i.code === 'SCHEMA')).toBe(true);
+  });
+});
+
+describe('parseDocument normalization', () => {
+  /** sampleDocument with empty containers the op engine never produces. */
+  const withEmptyContainers = (): Record<string, unknown> => {
+    const json = JSON.parse(JSON.stringify(sampleDocument()));
+    Object.assign(json.nodes.caption, {
+      meta: {},
+      events: {},
+      responsive: { tablet: {} },
+      states: { hover: {} },
+    });
+    json.nodes.free.responsive = {};
+    json.nodes.hero.responsive.mobile = {};
+    json.nodes.hero.states.active = {};
+    return json;
+  };
+
+  it('drops empty meta, events, responsive and states and their empty entries', () => {
+    const result = parseDocument(withEmptyContainers());
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.doc).toStrictEqual(sampleDocument());
+  });
+
+  it('keeps a document with no nodes as is', () => {
+    const empty = { schemaVersion: 1, pages: {}, nodes: {}, components: {}, tokens: {} };
+    expect(parseDocument(empty)).toStrictEqual({ ok: true, doc: empty });
+  });
+
+  // Each op writes into a container that was empty before normalization.
+  const ops: Op[] = [
+    { t: 'setMeta', id: 'caption', patch: { name: 'Caption' } },
+    { t: 'setEvent', id: 'caption', event: 'onClick', handler: 'onCaption' },
+    { t: 'setStyle', id: 'caption', bp: 'tablet', patch: { width: 10 } },
+    { t: 'setStyle', id: 'caption', state: 'hover', patch: { opacity: 0.5 } },
+    { t: 'setStyle', id: 'free', bp: 'mobile', patch: { height: 'hug' } },
+    { t: 'setStyle', id: 'hero', bp: 'mobile', patch: { width: 20 } },
+    { t: 'setStyle', id: 'hero', state: 'active', patch: { zIndex: 1 } },
+  ];
+
+  it.each(ops.map((op) => [`${op.t} ${JSON.stringify(op)}`, op] as const))(
+    'a normalized document round-trips %s',
+    (_name, op) => {
+      const result = parseDocument(withEmptyContainers());
+      if (!result.ok) throw new Error('expected a valid document');
+      const { doc, inverse } = applyOp(result.doc, op);
+      expect(applyOp(doc, inverse).doc).toStrictEqual(result.doc);
+    },
+  );
+
+  it('the raw document would not round-trip, which is why parseDocument normalizes', () => {
+    const raw = withEmptyContainers() as unknown as CanvasDocument;
+    const { doc, inverses } = applyOps(raw, ops);
+    expect(applyOps(doc, inverses).doc).not.toStrictEqual(raw);
+  });
+});
+
+describe('parseDocument rejections', () => {
+  it('rejects a null prop value with a SCHEMA issue at the props path', () => {
+    const json = JSON.parse(JSON.stringify(sampleDocument()));
+    json.nodes.cta.props.label = null;
+    expect(parseDocument(json)).toEqual({
+      ok: false,
+      issues: [{ code: 'SCHEMA', path: ['nodes', 'cta', 'props'], message: expect.any(String) }],
+    });
+  });
+
+  it.each(['__proto__', 'constructor', 'prototype'])('rejects a node keyed %s', (name) => {
+    const json = JSON.parse(
+      `{"schemaVersion":1,"pages":{},"components":{},"tokens":{},` +
+        `"nodes":{"${name}":${JSON.stringify(node(name))}}}`,
+    );
     const result = parseDocument(json);
     expect(result.ok).toBe(false);
     expect(!result.ok && result.issues.every((i) => i.code === 'SCHEMA')).toBe(true);

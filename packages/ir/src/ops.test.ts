@@ -590,3 +590,33 @@ describe('applyOp prop values', () => {
     });
   });
 });
+
+describe('applyOp reserved names', () => {
+  /** An object with `key` as an own property, even for `__proto__`. */
+  const own = (key: string, value: unknown): Record<string, unknown> =>
+    JSON.parse(`{${JSON.stringify(key)}:${JSON.stringify(value)}}`) as Record<string, unknown>;
+
+  describe.each(['__proto__', 'constructor', 'prototype'])('%s', (name) => {
+    it.each<[string, Op]>([
+      [
+        'insert a node with that id',
+        { t: 'insert', parent: 'free', index: 0, nodes: [node(name)] },
+      ],
+      [
+        'insert a node with that props key',
+        { t: 'insert', parent: 'free', index: 0, nodes: [node('a', { props: own(name, 1) })] },
+      ],
+      ['setProps with that key', { t: 'setProps', id: 'cta', patch: own(name, 'x') }],
+      ['setEvent with that event name', { t: 'setEvent', id: 'cta', event: name, handler: 'onGo' }],
+      ['setToken with that name', { t: 'setToken', name, value: { type: 'string', value: 'x' } }],
+      [
+        'addPage with that page id',
+        { t: 'addPage', page: { id: name, name: 'P', route: '/p', root: 'r' }, nodes: [node('r')] },
+      ],
+    ])('%s → INVALID_OP', (_name, op) => {
+      const doc = deepFreeze(sampleDocument());
+      expectOpError(() => applyOp(doc, op), 'INVALID_OP');
+      expect(Object.getPrototypeOf(doc.nodes)).toBe(Object.prototype);
+    });
+  });
+});
