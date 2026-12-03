@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_dashboard": {
+      "id": "page_dashboard",
+      "name": "Dashboard",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 24,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": ["n_title", "n_cards"]
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "text",
+      "tag": "h1",
+      "text": "대시보드",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 28, "fontWeight": 700 },
+      "children": []
+    },
+    "n_cards": {
+      "id": "n_cards",
+      "kind": "frame",
+      "tag": "section",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 16,
+        "align": "stretch",
+        "justify": "space-between",
+        "wrap": false
+      },
+      "style": {},
+      "children": ["n_card_users", "n_card_orders", "n_card_revenue"],
+      "meta": { "name": "Stat Cards" }
+    },
+    "n_card_users": {
+      "id": "n_card_users",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": { "variant": "elevated" },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": ["n_users_label", "n_users_value"]
+    },
+    "n_users_label": {
+      "id": "n_users_label",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "가입자" },
+      "layout": { "mode": "none" },
+      "style": { "color": "#57606a" },
+      "children": []
+    },
+    "n_users_value": {
+      "id": "n_users_value",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "1,234", "level": "2" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_card_orders": {
+      "id": "n_card_orders",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": { "variant": "elevated" },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": ["n_orders_label", "n_orders_value"]
+    },
+    "n_orders_label": {
+      "id": "n_orders_label",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "주문" },
+      "layout": { "mode": "none" },
+      "style": { "color": "#57606a" },
+      "children": []
+    },
+    "n_orders_value": {
+      "id": "n_orders_value",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "56", "level": "2" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_card_revenue": {
+      "id": "n_card_revenue",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Card" },
+      "props": { "variant": "outlined" },
+      "layout": { "mode": "none" },
+      "style": { "width": "fill" },
+      "children": ["n_revenue_label", "n_revenue_value"]
+    },
+    "n_revenue_label": {
+      "id": "n_revenue_label",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "매출" },
+      "layout": { "mode": "none" },
+      "style": { "color": "#57606a" },
+      "children": []
+    },
+    "n_revenue_value": {
+      "id": "n_revenue_value",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "₩7,890,000", "level": "2" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {}
+}
