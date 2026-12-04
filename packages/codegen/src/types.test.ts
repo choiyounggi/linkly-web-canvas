@@ -17,6 +17,9 @@ const KIT: { id: string; manifests: ComponentManifest[] } = {
         people: { type: 'data', shape: 'array', fields: { name: 'string', age: 'number' } },
         owner: { type: 'data', shape: 'object', fields: { admin: 'boolean' } },
         footer: { type: 'slot' },
+        tone: { type: 'enum', options: ['ghost', 'solid'] },
+        mode: { type: 'enum', options: ['dark', 'light'] },
+        rows: { type: 'data', shape: 'array' },
         onPick: { type: 'event', signature: '(id: string, index: number) => void' },
         onBroken: { type: 'event', signature: 'void; import x' },
         onSelect: { type: 'event', signature: '(value: string) => void' },
@@ -101,19 +104,104 @@ describe('props interface: binding types', () => {
     expect(out).toContain('  series: Array<Record<string, unknown>>;');
   });
 
-  it('gives a path used with two types the union of both, each member once', async () => {
+  it('gives a path used as an enum and as text the enum, which fits both props', async () => {
     const out = await viewOf(
       pageDoc(
         ['a', 'b', 'c'],
         [
           pack('a', 'Button', { props: { label: { bind: 'value' } } }),
-          pack('b', 'Button', { props: { count: { bind: 'value' }, disabled: { bind: 'v2' } } }),
-          pack('c', 'Button', { props: { label: { bind: 'value' }, variant: { bind: 'v2' } } }),
+          pack('b', 'Button', { props: { variant: { bind: 'value' } } }),
+          pack('c', 'Button', { props: { label: { bind: 'value' } } }),
         ],
       ),
     );
-    expect(out).toContain("  v2: boolean | 'primary' | 'ghost';");
-    expect(out).toContain('  value: string | number;');
+    expect(out).toContain("  value: 'primary' | 'ghost';");
+  });
+
+  it('gives a slot used as text string, and data with fields over data without', async () => {
+    const out = await viewOf(
+      pageDoc(
+        ['p', 'b', 'q'],
+        [
+          kit('p', { props: { footer: { bind: 'note' }, rows: { bind: 'list' } } }),
+          pack('b', 'Button', { props: { label: { bind: 'note' } } }),
+          kit('q', { props: { people: { bind: 'list' } } }),
+        ],
+      ),
+    );
+    expect(out).toContain('  list: Array<{ name: string; age: number }>;');
+    expect(out).toContain('  note: string;');
+    expect(out).not.toContain('ReactNode');
+  });
+
+  it('gives two enums on one path the options they share', async () => {
+    const out = await viewOf(
+      pageDoc(
+        ['b', 'p'],
+        [
+          pack('b', 'Button', { props: { variant: { bind: 'tone' } } }),
+          kit('p', { props: { tone: { bind: 'tone' } } }),
+        ],
+      ),
+    );
+    expect(out).toContain("  tone: 'ghost';");
+  });
+
+  it('rejects a path used as a number and as text, naming the path and both nodes', async () => {
+    const error = await failure(
+      pageDoc(
+        ['a', 'b'],
+        [
+          pack('a', 'Button', { props: { label: { bind: 'stats.value' } } }),
+          pack('b', 'Button', { props: { count: { bind: 'stats.value' } } }),
+        ],
+      ),
+    );
+    expect(error.code).toBe('BIND_TYPE_CONFLICT');
+    expect(error.nodeId).toBe('b');
+    expect(error.message).toContain('binding stats.value on node b needs number');
+    expect(error.message).toContain('string for node a');
+  });
+
+  it('rejects two enums with no option in common, naming the use that clashes', async () => {
+    const error = await failure(
+      pageDoc(
+        ['a', 'b', 'p'],
+        [
+          pack('a', 'Button', { props: { label: { bind: 'tone' } } }),
+          pack('b', 'Button', { props: { variant: { bind: 'tone' } } }),
+          kit('p', { props: { mode: { bind: 'tone' } } }),
+        ],
+      ),
+    );
+    expect(error.code).toBe('BIND_TYPE_CONFLICT');
+    expect(error.nodeId).toBe('p');
+    expect(error.message).toContain(
+      'needs "dark" | "light", which does not fit "primary" | "ghost" for node b',
+    );
+  });
+
+  it('rejects data used both as an array and as an object, and fields that differ', async () => {
+    const shapes = await failure(
+      pageDoc(
+        ['p', 'q'],
+        [
+          kit('p', { props: { people: { bind: 'x' } } }),
+          kit('q', { props: { owner: { bind: 'x' } } }),
+        ],
+      ),
+    );
+    expect(shapes.code).toBe('BIND_TYPE_CONFLICT');
+    const slot = await failure(
+      pageDoc(
+        ['p', 'q'],
+        [
+          kit('p', { props: { footer: { bind: 'x' } } }),
+          kit('q', { props: { rows: { bind: 'x' } } }),
+        ],
+      ),
+    );
+    expect(slot.code).toBe('BIND_TYPE_CONFLICT');
   });
 
   it('types image src and alt bindings as string', async () => {

@@ -19,11 +19,14 @@ export type BindType =
       fields?: Readonly<Record<string, DataFieldType>> | undefined;
     };
 
-/** A binding path segment: the types used right here (a leaf) or the fields read below it. */
+/** A binding path segment: used right here as a value (a leaf) or with fields read below it. */
 export interface BindTree {
   /** The first node (tree order) that used this path or a path below it. */
   nodeId: NodeId;
-  types: BindType[];
+  /** Each use of this path as a value, in tree order. */
+  uses: { type: BindType; nodeId: NodeId }[];
+  /** The one type that fits every use (set once there is a use). */
+  type?: BindType;
   children: Map<string, BindTree>;
 }
 
@@ -43,10 +46,43 @@ export function bindTypeOf(spec: Exclude<PropSpec, { type: 'event' }>): BindType
   }
 }
 
+const sameFields = (
+  a: Readonly<Record<string, DataFieldType>>,
+  b: Readonly<Record<string, DataFieldType>>,
+): boolean =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([name, field]) => Object.hasOwn(b, name) && b[name] === field);
+
+/**
+ * The narrower of two types when one fits where the other is expected, so a
+ * value of it can be passed to both uses; undefined when neither does. Two
+ * enums give the options they share (none: undefined). A union would not do:
+ * `number | string` fits neither a number prop nor a text prop.
+ */
+export function narrowerType(a: BindType, b: BindType): BindType | undefined {
+  // A ReactNode slot takes text, numbers, booleans and enum values, not data.
+  if (a.kind === 'node') return b.kind === 'array' || b.kind === 'object' ? undefined : b;
+  if (b.kind === 'node') return narrowerType(b, a);
+  if (a.kind === 'literals' && b.kind === 'literals') {
+    const options = a.options.filter((option) => b.options.includes(option));
+    return options.length > 0 ? { kind: 'literals', options } : undefined;
+  }
+  if (a.kind === 'literals') return b.kind === 'string' ? a : undefined;
+  if (b.kind === 'literals') return narrowerType(b, a);
+  if (a.kind !== b.kind) return undefined;
+  if (a.kind !== 'array' && a.kind !== 'object') return a;
+  // Data of one shape: fields fit `Record<string, unknown>`, so they are narrower.
+  const bFields = (b as typeof a).fields;
+  if (a.fields === undefined) return b;
+  if (bFields === undefined) return a;
+  return sameFields(a.fields, bFields) ? a : undefined;
+}
+
 /**
  * Records that `node` uses `parts` as `type`. Throws INVALID_BINDING when a
  * path is used both as a value and as an object with fields (`user` and
- * `user.name`): no one type fits both.
+ * `user.name`), and BIND_TYPE_CONFLICT when no one type fits all its uses
+ * (see narrowerType).
  */
 export function addBinding(
   roots: Map<string, BindTree>,
@@ -59,11 +95,11 @@ export function addBinding(
   parts.forEach((part, index) => {
     tree = level.get(part);
     if (tree === undefined) {
-      tree = { nodeId, types: [], children: new Map() };
+      tree = { nodeId, uses: [], children: new Map() };
       level.set(part, tree);
     }
     const isLeaf = index === parts.length - 1;
-    if (isLeaf ? tree.children.size > 0 : tree.types.length > 0) {
+    if (isLeaf ? tree.children.size > 0 : tree.uses.length > 0) {
       const path = parts.slice(0, index + 1).join('.');
       throw new CodegenError(
         'INVALID_BINDING',
@@ -73,7 +109,20 @@ export function addBinding(
     }
     level = tree.children;
   });
-  (tree as BindTree).types.push(type);
+  const leaf = tree as BindTree;
+  const merged = leaf.type === undefined ? type : narrowerType(leaf.type, type);
+  if (merged === undefined) {
+    // The first earlier use that alone clashes; with none, enums that share no option between them.
+    const other = (leaf.uses.find((use) => narrowerType(use.type, type) === undefined) ??
+      leaf.uses[0]) as BindTree['uses'][number];
+    throw new CodegenError(
+      'BIND_TYPE_CONFLICT',
+      `binding ${parts.join('.')} on node ${nodeId} needs ${describe(type)}, which does not fit ${describe(other.type)} for node ${other.nodeId}`,
+      nodeId,
+    );
+  }
+  leaf.uses.push({ type, nodeId });
+  leaf.type = merged;
 }
 
 const keyword = (kind: ts.KeywordTypeSyntaxKind): ts.TypeNode => f.createKeywordTypeNode(kind);
@@ -138,7 +187,10 @@ function typeNodes(type: BindType): ts.TypeNode[] {
 const sortedEntries = (map: Map<string, BindTree>): [string, BindTree][] =>
   [...map.entries()].sort(([a], [b]) => byCodeUnit(a, b));
 
-/** A leaf's types as one type (a union when they differ), an object type for fields read below. */
+/** `string`, `'a' | 'b'`: a type as the generated file writes it, for messages. */
+const describe = (type: BindType): string => typeNodes(type).map(printNode).join(' | ');
+
+/** A leaf's type (a union of literals for an enum), an object type for fields read below. */
 export function bindTypeNode(tree: BindTree): ts.TypeNode {
   if (tree.children.size > 0) {
     return objectType(
@@ -147,18 +199,13 @@ export function bindTypeNode(tree: BindTree): ts.TypeNode {
       ),
     );
   }
-  const unique = new Map<string, ts.TypeNode>();
-  for (const node of tree.types.flatMap(typeNodes)) {
-    const key = printNode(node);
-    if (!unique.has(key)) unique.set(key, node);
-  }
-  const nodes = [...unique.values()];
+  const nodes = typeNodes(tree.type as BindType);
   return nodes.length === 1 ? (nodes[0] as ts.TypeNode) : f.createUnionTypeNode(nodes);
 }
 
 /** Whether the binding needs `ReactNode` from react. */
 export const usesNode = (tree: BindTree): boolean =>
-  tree.types.some((type) => type.kind === 'node') || [...tree.children.values()].some(usesNode);
+  tree.type?.kind === 'node' || [...tree.children.values()].some(usesNode);
 
 const FIELD_EXAMPLE: Record<DataFieldType, () => ts.Expression> = {
   string: () => f.createStringLiteral(''),
@@ -196,7 +243,7 @@ function typeExample(type: BindType): ts.Expression {
   }
 }
 
-/** An empty value of the binding's type (its first type when a union), for the developer file. */
+/** An empty value of the binding's type, for the developer file. */
 export function bindExample(tree: BindTree): ts.Expression {
   if (tree.children.size > 0) {
     return f.createObjectLiteralExpression(
@@ -206,5 +253,5 @@ export function bindExample(tree: BindTree): ts.Expression {
       false,
     );
   }
-  return typeExample(tree.types[0] as BindType);
+  return typeExample(tree.type as BindType);
 }

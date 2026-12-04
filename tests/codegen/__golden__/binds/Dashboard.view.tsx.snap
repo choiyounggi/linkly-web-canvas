@@ -1,0 +1,35 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: fa272d683a1d16c3
+import styles from './Dashboard.module.css';
+import { Card } from '@/design/components/Card';
+import { Heading } from '@/design/components/Heading';
+import { Text } from '@/design/components/Text';
+import { Textarea } from '@/design/components/Textarea';
+
+export interface DashboardViewProps {
+  level: '1' | '2' | '3' | '4' | '5' | '6';
+  noteRows: number;
+}
+
+export function DashboardView(props: DashboardViewProps) {
+  return (
+    <main className={styles.root}>
+      <h1 className={styles.text1}>대시보드</h1>
+      <section className={styles.statCards}>
+        <Card className={styles.card1} variant="elevated">
+          <Text className={styles.text2} text={props.level} />
+          <Heading text="1,234" level={props.level} />
+        </Card>
+        <Card className={styles.card2} variant="elevated">
+          <Text className={styles.text3} text="주문" />
+          <Heading text="56" level="2" />
+          <Textarea className={styles.textarea1} rows={props.noteRows} />
+        </Card>
+        <Card className={styles.card3} variant="outlined">
+          <Text className={styles.text4} text="매출" />
+          <Heading text="₩7,890,000" level="2" />
+        </Card>
+      </section>
+    </main>
+  );
+}

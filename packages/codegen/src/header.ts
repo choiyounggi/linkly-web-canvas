@@ -17,6 +17,10 @@ const HEADER_PATTERN: Record<CommentStyle, RegExp> = {
 
 export const normalizeNewlines = (text: string): string => text.replace(/\r\n?/g, '\n');
 
+/** `text` without the one UTF-8 byte order mark some editors save at the start of a file. */
+export const stripBom = (text: string): string =>
+  text.startsWith('\uFEFF') ? text.slice(1) : text;
+
 export const commentStyleFor = (path: string): CommentStyle =>
   path.endsWith('.css') ? 'block' : 'line';
 
@@ -35,12 +39,15 @@ export async function withHeader(body: string, style: CommentStyle): Promise<str
   return `${comment(HEADER_TEXT, style)}\n${comment(`lc-hash: ${hash}`, style)}\n${body}`;
 }
 
-/** The hash a file's header records and the body after it, or undefined when there is no header. */
+/**
+ * The hash a file's header records and the body after it, or undefined when
+ * there is no header. A byte order mark before the header is ignored.
+ */
 export function readHeader(
   content: string,
   style: CommentStyle,
 ): { hash: string; body: string } | undefined {
-  const normalized = normalizeNewlines(content);
+  const normalized = normalizeNewlines(stripBom(content));
   const match = HEADER_PATTERN[style].exec(normalized);
   if (match === null) return undefined;
   return { hash: match[1] as string, body: normalized.slice(match[0].length) };

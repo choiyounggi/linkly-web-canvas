@@ -119,6 +119,24 @@ describe('planPageWrite', () => {
     expect(result.conflicts).toEqual([]);
   });
 
+  it('treats a file an editor saved with a byte order mark as untouched and unchanged', async () => {
+    const page = await generate(doc('Go'));
+    const files = disk(await plan(page));
+    files.set(VIEW, `\uFEFF${files.get(VIEW) ?? ''}`);
+    files.set(CSS, `\uFEFF${(files.get(CSS) ?? '').replace(/\n/g, '\r\n')}`);
+    const result = await plan(page, files);
+    expect(result.unchanged).toEqual([VIEW, CSS, DTS]);
+    expect(result.conflicts).toEqual([]);
+  });
+
+  it('still reports a hand-edited file saved with a byte order mark as MODIFIED', async () => {
+    const page = await generate(doc('Go'));
+    const files = disk(await plan(page));
+    files.set(VIEW, `\uFEFF${(files.get(VIEW) ?? '').replace('busy', 'idle')}`);
+    const result = await plan(page, files);
+    expect(result.conflicts).toEqual([{ path: VIEW, reason: 'MODIFIED' }]);
+  });
+
   it('writes a generated file that went missing, and a missing developer file', async () => {
     const page = await generate(doc('Go'));
     const files = disk(await plan(page), { [CSS]: undefined, [DEVELOPER]: undefined });

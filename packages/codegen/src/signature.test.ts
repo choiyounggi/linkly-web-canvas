@@ -36,8 +36,18 @@ describe('eventType', () => {
     expect(
       await printed('(done: (ok: boolean) => void, items: readonly (string & {})[]) => unknown'),
     ).toBe('(done: (ok: boolean) => void, items: readonly (string & {})[]) => unknown');
-    expect(await printed('((value: React.ChangeEvent) => Promise<void>)')).toBe(
-      '(value: React.ChangeEvent) => Promise<void>',
+    expect(await printed('((value: Partial<{ a: string }>) => Promise<void>)')).toBe(
+      '(value: Partial<{ a: string }>) => Promise<void>',
+    );
+  });
+
+  it('keeps references to global types a generated file needs no import for', async () => {
+    expect(await printed('(items: Array<string>) => void')).toBe('(items: Array<string>) => void');
+    expect(await printed('(counts: Record<string, number>) => void')).toBe(
+      '(counts: Record<string, number>) => void',
+    );
+    expect(await printed('(a: ReadonlyArray<Readonly<{ at: Date }>>) => Promise<void>')).toBe(
+      '(a: ReadonlyArray<Readonly<{ at: Date }>>) => Promise<void>',
     );
   });
 
@@ -59,6 +69,13 @@ describe('eventType', () => {
     '(x: `a${string}`) => void',
     '(() => void) | (() => void)',
     'new () => void',
+    // A name the generated file has no import for: tsc would fail with TS2304.
+    '(row: TableRow) => void',
+    '(event: React.MouseEvent) => void',
+    '(x: Array<TableRow>) => void',
+    '(x: globalThis.Date) => void',
+    // TypeScript recovers this into one function type, but reports a diagnostic.
+    '(x: Array<string) => void',
   ])('rejects %j as INVALID_EVENT_SIGNATURE on the node', (signature) => {
     const error = failure(signature);
     expect(error.code).toBe('INVALID_EVENT_SIGNATURE');

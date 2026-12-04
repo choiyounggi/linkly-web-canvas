@@ -47,6 +47,12 @@ describe('withHeader and readHeader', () => {
     });
   });
 
+  it('ignores one byte order mark before the header, but not a second one', async () => {
+    const file = await withHeader(BODY, 'line');
+    expect(readHeader(`\uFEFF${file}`, 'line')).toEqual({ hash: await hashBody(BODY), body: BODY });
+    expect(readHeader(`\uFEFF\uFEFF${file}`, 'line')).toBeUndefined();
+  });
+
   it('reads an empty body, with or without the line break after the hash', async () => {
     const file = await withHeader('', 'block');
     expect(readHeader(file, 'block')?.body).toBe('');

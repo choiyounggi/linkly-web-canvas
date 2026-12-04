@@ -243,6 +243,38 @@ describe('codegen golden files (ui-kit)', () => {
     expect(developer).toContain("const users: UserListViewProps['users'] = [];");
   });
 
+  it('gives a path bound as an enum and as text the enum, keeps a number binding, and type-checks', async () => {
+    const doc = loadFixture('dashboard');
+    const nodeAt = (id: string) => doc.nodes[id] as CanvasDocument['nodes'][string];
+    // One path for Heading's level (an enum) and Text's text (text): `level` must fit both.
+    nodeAt('n_users_value').props = { ...nodeAt('n_users_value').props, level: { bind: 'level' } };
+    nodeAt('n_users_label').props = { text: { bind: 'level' } };
+    doc.nodes['n_note'] = {
+      ...nodeAt('n_orders_label'),
+      id: 'n_note',
+      component: { source: 'pack', pack: '@linkly/ui-kit', name: 'Textarea' },
+      props: { rows: { bind: 'noteRows' } },
+      events: {},
+      meta: {},
+    };
+    nodeAt('n_card_orders').children.push('n_note');
+    const page = await generateOnlyPage(doc);
+    for (const file of page.files) {
+      await expect(file.content).toMatchFileSnapshot(
+        `./__golden__/binds/${basename(file.path)}.snap`,
+      );
+    }
+    const [view, , , developer] = page.files.map((file) => file.content);
+    expect(view).toContain("  level: '1' | '2' | '3' | '4' | '5' | '6';");
+    expect(view).toContain('  noteRows: number;');
+    expect(developer).toContain("const level: DashboardViewProps['level'] = '1';");
+    expect(developer).toContain("const noteRows: DashboardViewProps['noteRows'] = 0;");
+    // The developer file's example values are checked too.
+    const diagnostics = typecheck({ ...uiKitSources(), ...asFiles(page) });
+    expect(formatDiagnostics(diagnostics)).toBe('');
+    expect(diagnostics).toHaveLength(0);
+  });
+
   it('rejects a ui-kit event whose signature is not a function type', async () => {
     const broken = {
       id: 'broken',

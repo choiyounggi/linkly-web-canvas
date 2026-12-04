@@ -1,5 +1,5 @@
 import type { GeneratedFile, GeneratedPage } from './generate';
-import { commentStyleFor, hashBody, normalizeNewlines, readHeader } from './header';
+import { commentStyleFor, hashBody, normalizeNewlines, readHeader, stripBom } from './header';
 
 export interface WriteConflict {
   path: string;
@@ -48,7 +48,7 @@ export async function planPageWrite(
       plan.conflicts.push({ path: file.path, reason: 'NO_HEADER' });
     } else if ((await hashBody(header.body)) !== header.hash) {
       plan.conflicts.push({ path: file.path, reason: 'MODIFIED' });
-    } else if (normalizeNewlines(existing) === normalizeNewlines(file.content)) {
+    } else if (normalizeNewlines(stripBom(existing)) === normalizeNewlines(file.content)) {
       plan.unchanged.push(file.path);
     } else {
       plan.writes.push(file);

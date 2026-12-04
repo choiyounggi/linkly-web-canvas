@@ -25,10 +25,24 @@ const KEYWORDS = new Set<ts.SyntaxKind>([
   ts.SyntaxKind.NeverKeyword,
 ]);
 
-const entityName = (name: ts.EntityName): ts.EntityName =>
-  ts.isIdentifier(name)
-    ? f.createIdentifier(name.text)
-    : f.createQualifiedName(entityName(name.left), name.right.text);
+/**
+ * Global types a generated file can name without an import. Any other name
+ * (`TableRow`, `React.MouseEvent`) would not resolve there.
+ */
+const GLOBAL_TYPES = new Set([
+  'Array',
+  'ReadonlyArray',
+  'Record',
+  'Partial',
+  'Readonly',
+  'Promise',
+  'Date',
+]);
+
+function typeName(name: ts.EntityName): ts.Identifier {
+  if (!ts.isIdentifier(name) || !GLOBAL_TYPES.has(name.text)) throw new Unsupported();
+  return f.createIdentifier(name.text);
+}
 
 function propertyName(name: ts.PropertyName): ts.PropertyName {
   if (ts.isIdentifier(name)) return f.createIdentifier(name.text);
@@ -101,7 +115,7 @@ function type(node: ts.TypeNode): ts.TypeNode {
   }
   if (ts.isFunctionTypeNode(node)) return functionType(node);
   if (ts.isTypeReferenceNode(node)) {
-    return f.createTypeReferenceNode(entityName(node.typeName), node.typeArguments?.map(type));
+    return f.createTypeReferenceNode(typeName(node.typeName), node.typeArguments?.map(type));
   }
   if (ts.isArrayTypeNode(node)) return f.createArrayTypeNode(type(node.elementType));
   if (ts.isTupleTypeNode(node)) return f.createTupleTypeNode(node.elements.map(tupleElement));
@@ -144,8 +158,9 @@ function functionType(node: ts.FunctionTypeNode): ts.FunctionTypeNode {
  * The handler type a manifest `signature` describes, e.g. `(value: string) => void`.
  * Throws INVALID_EVENT_SIGNATURE (on `nodeId`) unless the text parses
  * without diagnostics as exactly one function type made of plain type forms
- * (keywords, references, literals, arrays, tuples, unions, intersections,
- * object types, nested function types) whose parameters all have types.
+ * (keywords, references to GLOBAL_TYPES, literals, arrays, tuples, unions,
+ * intersections, object types, nested function types) whose parameters all
+ * have types.
  */
 export function eventType(signature: string, nodeId: NodeId): ts.FunctionTypeNode {
   const invalid = (): CodegenError =>

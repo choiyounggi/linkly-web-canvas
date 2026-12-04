@@ -1,0 +1,59 @@
+/* 자동 생성 파일. 캔버스에서 수정하세요. */
+/* lc-hash: 033aa07eac4cb7fa */
+.root {
+  padding-top: 32px;
+  padding-right: 32px;
+  padding-bottom: 32px;
+  padding-left: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.text1 {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.statCards {
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+  align-items: stretch;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+}
+
+.card1 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.text2 {
+  color: #57606a;
+}
+
+.card2 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.text3 {
+  color: #57606a;
+}
+
+.textarea1 {
+  color: #57606a;
+}
+
+.card3 {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.text4 {
+  color: #57606a;
+}
