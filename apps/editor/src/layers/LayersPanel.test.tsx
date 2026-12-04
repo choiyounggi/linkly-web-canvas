@@ -59,6 +59,10 @@ describe('LayersPanel states', () => {
     expect(row('a').getAttribute('aria-expanded')).toBe('true');
     expect(row('a1').getAttribute('aria-level')).toBe('2');
     expect(row('a1').style.paddingLeft).toBe('12px');
+    // Each row sits at index × 28px.
+    expect(row('a').style.top).toBe('0px');
+    expect(row('a1').style.top).toBe('28px');
+    expect(row('label').style.top).toBe('84px');
     expect(row('b').hasAttribute('aria-expanded')).toBe(false);
     expect(within(row('label')).getByText('Hello')).toBeTruthy();
     expect(within(row('a')).getByRole('button', { name: '접기' })).toBeTruthy();
@@ -246,10 +250,66 @@ describe('LayersPanel keyboard', () => {
     expect(document.activeElement).toBe(row('a'));
   });
 
+  it('ignores Alt+↓ on the last of its siblings', async () => {
+    const { dispatch, row, user } = setup();
+    row('label').focus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    row('a1').focus();
+    await user.keyboard('{Alt>}{ArrowDown}{/Alt}');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('marks handled keys as handled and leaves Delete to the canvas keymap', () => {
     const { row } = setup();
     expect(fireEvent.keyDown(row('a'), { key: 'ArrowDown' })).toBe(false);
     expect(fireEvent.keyDown(row('a1'), { key: 'Delete' })).toBe(true);
+  });
+});
+
+describe('LayersPanel focus when the focused row goes away', () => {
+  const remove = (store: ReturnType<typeof setup>['store'], id: NodeId) =>
+    act(() => store.getState().dispatch({ t: 'remove', id }));
+
+  it('moves focus to the row now at that place, and the arrow keys keep working', async () => {
+    const { store, row, user } = setup();
+    row('a1').focus();
+    remove(store, 'a1');
+    expect(rowIds()).toEqual(['a', 'b', 'label']);
+    expect(document.activeElement).toBe(row('b'));
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(row('label'));
+  });
+
+  it('moves focus to the last row when the last row goes, then to the empty state', () => {
+    const { store, row } = setup();
+    row('label').focus();
+    remove(store, 'label');
+    expect(document.activeElement).toBe(row('b'));
+    remove(store, 'b');
+    expect(document.activeElement).toBe(row('a1'));
+    remove(store, 'a');
+    const empty = screen.getByTestId('layers-empty');
+    expect(empty.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(empty);
+  });
+
+  it('leaves focus alone when it is outside the tree', () => {
+    const { store, row } = setup();
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    try {
+      row('a1').focus();
+      outside.focus();
+      remove(store, 'a1');
+      expect(document.activeElement).toBe(outside);
+      remove(store, 'a');
+      remove(store, 'b');
+      remove(store, 'label');
+      expect(screen.getByTestId('layers-empty')).toBeTruthy();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      outside.remove();
+    }
   });
 });
 
@@ -309,6 +369,32 @@ describe('LayersPanel rename', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(dispatch).toHaveBeenCalledTimes(1);
     expect(meta('b')?.name).toBe('x'.repeat(64));
+  });
+
+  it.each([
+    [
+      'cuts after the 64th character, never inside an emoji',
+      'x'.repeat(63) + '😀😀',
+      'x'.repeat(63) + '😀',
+    ],
+    [
+      'drops a joined emoji past the 64th character whole',
+      'x'.repeat(63) + '😀👨‍👩‍👧‍👦',
+      'x'.repeat(63) + '😀',
+    ],
+    [
+      'keeps a joined emoji that is the 64th character whole',
+      'x'.repeat(63) + '👨‍👩‍👧‍👦y',
+      'x'.repeat(63) + '👨‍👩‍👧‍👦',
+    ],
+    ['keeps 64 Korean characters as they are', '가'.repeat(64), '가'.repeat(64)],
+  ])('%s', async (_, typed, saved) => {
+    const { row, meta, user } = setup();
+    await user.dblClick(within(row('b')).getByText('Stack'));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(meta('b')?.name).toBe(saved);
   });
 
   it('keeps the tree keys out of the field while typing', async () => {

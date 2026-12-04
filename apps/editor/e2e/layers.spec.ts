@@ -37,7 +37,7 @@ test.beforeEach(async ({ page }) => {
     .toBe('ready');
 });
 
-test('reorders, renames and hides a node from the layer panel, then undoes the hide', async ({
+test('reorders, renames and hides a node from the layer panel, undoes the hide, and keeps focus when the focused node is removed', async ({
   page,
 }) => {
   await page.getByRole('tab', { name: '레이어' }).click();
@@ -129,4 +129,16 @@ test('reorders, renames and hides a node from the layer panel, then undoes the h
     'false',
   );
   expect((await node(page, TEXTS[0]!))?.meta.hidden).toBeUndefined();
+
+  // Rows: stack, text 3, text 1, text 2. Removing the focused text 1 elsewhere moves focus to
+  // the row now at its place, and the arrow keys still reach the tree.
+  await row(page, TEXTS[0]!).focus();
+  const removed = await page.evaluate(
+    (id) => (window as DevWindow).__linklyStore!.getState().dispatch({ t: 'remove', id }).ok,
+    TEXTS[0]!,
+  );
+  expect(removed).toBe(true);
+  await expect(row(page, TEXTS[1]!)).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(row(page, TEXTS[2]!)).toBeFocused();
 });

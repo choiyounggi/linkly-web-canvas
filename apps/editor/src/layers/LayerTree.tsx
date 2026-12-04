@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type RefObject,
 } from 'react';
 import { isEffectivelyHidden, isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
 import { selectionStore, useSelection } from '../selection/selectionStore';
@@ -27,10 +28,24 @@ import styles from './LayersPanel.module.css';
 
 /** Pointer travel (px) before a press on a row becomes a drag. */
 const DRAG_THRESHOLD = 4;
-/** Longest layer name; longer input is cut. */
+/** Longest layer name in characters (graphemes); longer input is cut. */
 export const NAME_MAX_LENGTH = 64;
 /** Used until the tree has been measured (and in jsdom, which has no layout). */
 const FALLBACK_VIEWPORT = 600;
+
+const graphemes = new Intl.Segmenter('ko', { granularity: 'grapheme' });
+
+/** The first `max` characters as a person counts them: never half of an emoji. */
+export function cutToGraphemes(text: string, max: number): string {
+  let end = 0;
+  let count = 0;
+  for (const { index, segment } of graphemes.segment(text)) {
+    if (count === max) break;
+    end = index + segment.length;
+    count++;
+  }
+  return text.slice(0, end);
+}
 
 interface Press {
   id: NodeId;
@@ -40,8 +55,19 @@ interface Press {
   drop: LayerDrop | null;
 }
 
-/** The rows of the page root `rootId`, which has at least one child. */
-export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId }) {
+/**
+ * The rows of the page root `rootId`, which has at least one child. `focusInside` is kept true
+ * while DOM focus is in the tree, so the panel can catch focus when the last row goes away.
+ */
+export function LayerTree({
+  doc,
+  rootId,
+  focusInside,
+}: {
+  doc: CanvasDocument;
+  rootId: NodeId;
+  focusInside: RefObject<boolean>;
+}) {
   const editor = useEditorStoreApi();
   const editingAllowed = useEditingAllowed();
   const selected = useSelection((state) => state.selected);
@@ -65,6 +91,8 @@ export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId
   const pendingFocus = useRef(false);
   const pendingReveal = useRef<NodeId | null>(null);
   const collapsedRef = useRef(collapsed);
+  /** The row index DOM focus sat on at the last commit: where focus goes if that row vanishes. */
+  const lastFocusIndex = useRef(0);
 
   const rows = useMemo(() => flattenTree(doc, rootId, collapsed), [doc, rootId, collapsed]);
   const rowIndex = useMemo(() => new Map(rows.map((row, index) => [row.id, index])), [rows]);
@@ -134,6 +162,20 @@ export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId
     if (tabId !== null) rowRefs.current.get(tabId)?.focus();
   });
 
+  // The focused row went away (deleted, undone, folded away) and took focus to the page body:
+  // focus the row now at its place, or the last row. Focus outside the tree is left alone.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return;
+    const active = document.activeElement;
+    if (active !== null && container.contains(active)) {
+      noteFocus(active);
+      return;
+    }
+    if (!focusInside.current) return;
+    focusRow(Math.min(lastFocusIndex.current, rows.length - 1));
+  });
+
   // Escape cancels a drag wherever focus is.
   const dragging = drag !== null;
   useEffect(() => {
@@ -173,6 +215,13 @@ export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId
     return element.scrollTop;
   }
 
+  /** Remembers the index of the row holding `element`, which has focus. */
+  function noteFocus(element: Element) {
+    const id = element.closest<HTMLElement>('[data-node-id]')?.dataset['nodeId'];
+    const index = id === undefined ? undefined : rowIndex.get(id);
+    if (index !== undefined) lastFocusIndex.current = index;
+  }
+
   const focusRow = (index: number) => {
     const row = rows[Math.max(0, Math.min(rows.length - 1, index))];
     if (row === undefined) return;
@@ -207,7 +256,7 @@ export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId
     setRenamingId(null);
     pendingFocus.current = refocus;
     if (value === null || !editingAllowed) return;
-    const name = value.trim().slice(0, NAME_MAX_LENGTH).trim();
+    const name = cutToGraphemes(value.trim(), NAME_MAX_LENGTH).trim();
     if (name === '') {
       if (node.meta?.name !== undefined)
         dispatch({ t: 'setMeta', id: node.id, patch: { name: null } });
@@ -382,6 +431,16 @@ export function LayerTree({ doc, rootId }: { doc: CanvasDocument; rootId: NodeId
       data-keymap-scope="selection"
       data-drop={drag === null ? undefined : drag.drop.kind}
       onKeyDown={onKeyDown}
+      onFocus={(event) => {
+        focusInside.current = true;
+        noteFocus(event.target);
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (next instanceof Node && event.currentTarget.contains(next)) return;
+        // A blur from a row being removed is not focus leaving: that row is no longer connected.
+        if (next !== null || event.target.isConnected) focusInside.current = false;
+      }}
       onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
     >
       <div className={styles.content} style={{ height: rows.length * ROW_HEIGHT }}>
