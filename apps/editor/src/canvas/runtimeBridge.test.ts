@@ -325,3 +325,45 @@ describe('firstRootId', () => {
     expect(firstRootId({ ...smallDocument(), pages: {} })).toBeNull();
   });
 });
+
+describe('text editing through the bridge', () => {
+  it('sends startTextEdit and cancelTextEdit once the runtime is ready', () => {
+    expect(bridge!.startTextEdit('label')).toBe(false);
+    expect(posted).toEqual([]);
+    ready();
+    expect(bridge!.startTextEdit('label')).toBe(true);
+    bridge!.cancelTextEdit();
+    expect(types().slice(-2)).toEqual(['startTextEdit', 'cancelTextEdit']);
+    expect(posted.at(-2)).toMatchObject({ type: 'startTextEdit', id: 'label' });
+  });
+
+  it('passes textEditEnd to onTextEditEnd', () => {
+    bridge?.dispose();
+    const ends: unknown[] = [];
+    bridge = createRuntimeBridge({
+      iframe,
+      nonce: NONCE,
+      store,
+      canvasStore: canvas,
+      onTextEditEnd: (end) => ends.push(end),
+    });
+    send({ type: 'textEditEnd', id: 'label', text: 'Bye', committed: true });
+    expect(ends).toEqual([{ id: 'label', text: 'Bye', committed: true }]);
+  });
+
+  it('drops a textEditEnd with too long text or a wrong nonce', () => {
+    bridge?.dispose();
+    const ends: unknown[] = [];
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    bridge = createRuntimeBridge({
+      iframe,
+      nonce: NONCE,
+      store,
+      canvasStore: canvas,
+      onTextEditEnd: (end) => ends.push(end),
+    });
+    send({ type: 'textEditEnd', id: 'label', text: 'x'.repeat(10001), committed: true });
+    send({ type: 'textEditEnd', id: 'label', text: 'x', committed: true }, 'other-nonce');
+    expect(ends).toEqual([]);
+  });
+});

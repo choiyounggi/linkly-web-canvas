@@ -11,6 +11,9 @@ import {
   paletteEntrySchema,
   PROTOCOL_VERSION,
   runtimeMessageSchema,
+  TEXT_EDIT_MAX_LENGTH,
+  textEditEndMessageSchema,
+  textEditProp,
   type PalettePropSpec,
 } from './protocol';
 
@@ -35,6 +38,8 @@ const EDITOR_CASES = [
   [{ type: 'applyOps', ops: [{ t: 'remove', id: 'n1' }], docVersion: 1 }, 'ops'],
   [{ type: 'setRoot', rootId }, 'rootId'],
   [{ type: 'hitTest', requestId: 1, x: 10, y: 20 }, 'x'],
+  [{ type: 'startTextEdit', id: 'n1' }, 'id'],
+  [{ type: 'cancelTextEdit' }, 'type'],
 ] as const;
 
 const RUNTIME_CASES = [
@@ -54,6 +59,7 @@ const RUNTIME_CASES = [
   [{ type: 'hit', requestId: 1, nodeIds: ['inner', 'outer'] }, 'nodeIds'],
   [{ type: 'error', scope: 'op', code: 'NODE_NOT_FOUND', message: 'no n1' }, 'scope'],
   [{ type: 'needLoad' }, 'type'],
+  [{ type: 'textEditEnd', id: 'n1', text: '새 글', committed: true }, 'committed'],
 ] as const;
 
 const without = (body: object, key: string) =>
@@ -252,5 +258,43 @@ describe('describeIssue', () => {
     const result = editorMessageSchema.safeParse(42);
     expect(result.success).toBe(false);
     if (!result.success) expect(describeIssue(result.error)).toMatch(/^\(root\): /);
+  });
+});
+
+describe('text edit messages', () => {
+  const end = (text: string) => ({
+    ...RUNTIME_ENVELOPE,
+    type: 'textEditEnd',
+    id: 'n1',
+    text,
+    committed: true,
+  });
+
+  it('accepts text up to 10000 characters, including empty text', () => {
+    expect(TEXT_EDIT_MAX_LENGTH).toBe(10000);
+    expect(textEditEndMessageSchema.safeParse(end('a'.repeat(10000))).success).toBe(true);
+    expect(textEditEndMessageSchema.safeParse(end('')).success).toBe(true);
+  });
+
+  it('rejects 10001 characters, a non-boolean committed, an empty id and extra fields', () => {
+    expect(textEditEndMessageSchema.safeParse(end('a'.repeat(10001))).success).toBe(false);
+    expect(textEditEndMessageSchema.safeParse({ ...end('x'), committed: 'yes' }).success).toBe(
+      false,
+    );
+    expect(textEditEndMessageSchema.safeParse({ ...end('x'), id: '' }).success).toBe(false);
+    expect(
+      editorMessageSchema.safeParse({ ...ENVELOPE, type: 'startTextEdit', id: 'n1', text: 'x' })
+        .success,
+    ).toBe(false);
+    expect(
+      editorMessageSchema.safeParse({ ...ENVELOPE, type: 'startTextEdit', id: '' }).success,
+    ).toBe(false);
+  });
+
+  it('picks the text prop, else label, else none for in-place editing', () => {
+    expect(textEditProp({ text: { type: 'text' }, label: { type: 'text' } })).toBe('text');
+    expect(textEditProp({ label: { type: 'text' }, text: { type: 'boolean' } })).toBe('label');
+    expect(textEditProp({ label: { type: 'enum', options: [] } })).toBeNull();
+    expect(textEditProp({})).toBeNull();
   });
 });

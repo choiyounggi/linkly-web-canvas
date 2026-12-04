@@ -88,6 +88,20 @@ export const paletteEntrySchema = z.strictObject({
 });
 export type PaletteEntry = z.infer<typeof paletteEntrySchema>;
 
+/**
+ * The prop in-place text editing changes on a pack component: `text` when it
+ * is a text prop, else `label` when that is; null when the component has neither.
+ */
+export function textEditProp(props: Readonly<Record<string, PalettePropSpec>>): string | null {
+  for (const name of ['text', 'label']) {
+    if (Object.hasOwn(props, name) && props[name]?.type === 'text') return name;
+  }
+  return null;
+}
+
+/** The longest text one in-place edit may send back. */
+export const TEXT_EDIT_MAX_LENGTH = 10000;
+
 // ---------------------------------------------------------------------------
 // Editor → runtime. `docVersion` is the editor store's docVersion: `load` sets
 // it, and each `applyOps` must carry exactly the previous one + 1.
@@ -129,11 +143,30 @@ export const hitTestMessageSchema = z.strictObject({
   y: z.number(),
 });
 
+/**
+ * Starts in-place text editing of a node: the runtime lays an editable copy
+ * over it and answers with `textEditEnd` when the edit ends, or at once when it
+ * cannot edit that node.
+ */
+export const startTextEditMessageSchema = z.strictObject({
+  ...envelope,
+  type: z.literal('startTextEdit'),
+  id: nodeIdSchema,
+});
+
+/** Ends the current text edit without keeping it (`textEditEnd` with committed: false). */
+export const cancelTextEditMessageSchema = z.strictObject({
+  ...envelope,
+  type: z.literal('cancelTextEdit'),
+});
+
 export const editorMessageSchema = z.discriminatedUnion('type', [
   loadMessageSchema,
   applyOpsMessageSchema,
   setRootMessageSchema,
   hitTestMessageSchema,
+  startTextEditMessageSchema,
+  cancelTextEditMessageSchema,
 ]);
 export type EditorMessage = z.infer<typeof editorMessageSchema>;
 
@@ -204,12 +237,25 @@ export const needLoadMessageSchema = z.strictObject({
   type: z.literal('needLoad'),
 });
 
+/**
+ * A text edit ended. committed: Enter or leaving the field (keep `text`);
+ * false: Escape, cancelTextEdit, the node went away, or it could not start.
+ */
+export const textEditEndMessageSchema = z.strictObject({
+  ...runtimeEnvelope,
+  type: z.literal('textEditEnd'),
+  id: nodeIdSchema,
+  text: z.string().max(TEXT_EDIT_MAX_LENGTH),
+  committed: z.boolean(),
+});
+
 export const runtimeMessageSchema = z.discriminatedUnion('type', [
   readyMessageSchema,
   rectsMessageSchema,
   hitMessageSchema,
   errorMessageSchema,
   needLoadMessageSchema,
+  textEditEndMessageSchema,
 ]);
 export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
 
