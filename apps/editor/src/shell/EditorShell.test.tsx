@@ -1,6 +1,7 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
 import { staticPaletteSource } from '../palette/paletteSource';
 import type { Persistence, PersistenceState } from '../persistence';
 import { EditorStoreProvider } from '../store';
@@ -67,6 +68,45 @@ describe('EditorShell', () => {
     render(<EditorShell paletteSource={{ list: () => [] }} />, { wrapper: EditorStoreProvider });
     expect(screen.getByTestId('palette-empty')).toBeTruthy();
     expect(screen.queryAllByTestId('palette-item')).toEqual([]);
+  });
+
+  it('offers the runtime palette by default: before it arrives only the layout presets can be used', () => {
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
+    const item = (name: string) => screen.getByRole('button', { name });
+    expect(item('Stack').getAttribute('aria-disabled')).toBeNull();
+    expect(item('Button').getAttribute('aria-disabled')).toBe('true');
+
+    act(() =>
+      canvasStore.setState({
+        palette: [
+          {
+            pack: '@linkly/ui-kit',
+            name: 'Chip',
+            category: '기본',
+            defaultSize: { width: 'hug', height: 'hug' },
+            canHaveChildren: false,
+            props: {},
+          },
+        ],
+      }),
+    );
+    expect(screen.getAllByTestId('palette-item').map((i) => i.textContent)).toEqual([
+      'Frame',
+      'Stack',
+      'Grid',
+      'Chip',
+    ]);
+    expect(item('Chip').getAttribute('aria-disabled')).toBeNull();
+    act(() => canvasStore.setState(initialCanvasState()));
+  });
+
+  it('toggles the left panel with ⌘\\ through the editor keymap', () => {
+    render(<EditorShell />, { wrapper: EditorStoreProvider });
+    const toggle = () => screen.getByRole('button', { name: /^도구 모음 (접기|펼치기)$/ });
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', metaKey: true });
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', metaKey: true });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
   });
 
   it('throws when rendered without an EditorStoreProvider', () => {

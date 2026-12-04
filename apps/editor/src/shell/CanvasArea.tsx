@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
+import { CanvasOverlay } from '../canvas/CanvasOverlay';
 import {
   canvasStore as defaultCanvasStore,
   type CanvasStore,
@@ -7,8 +8,17 @@ import {
 } from '../canvas/canvasStore';
 import { createRuntimeBridge, firstRootId } from '../canvas/runtimeBridge';
 import { canvasRuntimeUrl, newNonce } from '../canvas/runtimeUrl';
+import { useCanvasController, type CanvasController } from '../canvas/useCanvasController';
+import {
+  effectiveZoom,
+  fitZoom,
+  viewStore as defaultViewStore,
+  type ViewStore,
+} from '../canvas/viewStore';
+import { selectionStore } from '../selection/selectionStore';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { BREAKPOINTS, type BreakpointId } from './breakpoints';
+import { useEditingAllowed } from './editingAllowed';
 import styles from './CanvasArea.module.css';
 
 /** The iframe is never shorter than this, so an empty page still has room to drop into. */
@@ -30,12 +40,26 @@ function newRuntimeFrame(): { nonce: string; src: string } {
 export function CanvasArea({
   breakpoint,
   canvasStore = defaultCanvasStore,
+  viewStore = defaultViewStore,
+  controller,
 }: {
   breakpoint: BreakpointId;
   canvasStore?: CanvasStore;
+  viewStore?: ViewStore;
+  /** EditorShell shares its controller with the keymap; standalone, CanvasArea makes one. */
+  controller?: CanvasController;
 }) {
   const current = BREAKPOINTS.find((item) => item.id === breakpoint) ?? BREAKPOINTS[0];
   const store = useEditorStoreApi();
+  const editingAllowed = useEditingAllowed();
+  const ownController = useCanvasController({
+    editor: store,
+    canvas: canvasStore,
+    view: viewStore,
+    editingAllowed,
+  });
+  const { commands, gesture, bridge: bridgeRef } = controller ?? ownController;
+  const rootId = useEditorStore((state) => firstRootId(state.doc));
   const isEmpty = useEditorStore((state) => {
     const root = firstRootId(state.doc);
     return root === null || (state.doc.nodes[root]?.children.length ?? 0) === 0;
@@ -43,41 +67,117 @@ export function CanvasArea({
   const status = useStore(canvasStore, (state) => state.status);
   const failure = useStore(canvasStore, (state) => state.failure);
   const contentHeight = useStore(canvasStore, (state) => state.contentHeight);
+  const zoom = useStore(viewStore, effectiveZoom);
+  const editingText = useStore(selectionStore, (state) => state.editingText !== null);
   // Replaced by 다시 시도: a new iframe (keyed by the nonce) and a new bridge.
   const [{ nonce, src }, setRuntimeFrame] = useState(newRuntimeFrame);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const frameBoxRef = useRef<HTMLDivElement>(null);
+  const height = Math.max(CANVAS_MIN_HEIGHT, contentHeight);
 
   // A layout effect runs in the same task that inserts the iframe, before the
   // browser can fire its first `load`, which the bridge must count.
   useLayoutEffect(() => {
     const iframe = iframeRef.current;
     if (iframe === null) return;
-    const bridge = createRuntimeBridge({ iframe, nonce, store, canvasStore });
-    return () => bridge.dispose();
-  }, [store, canvasStore, nonce]);
+    const bridge = createRuntimeBridge({
+      iframe,
+      nonce,
+      store,
+      canvasStore,
+      onTextEditEnd: (end) => {
+        commands.finishTextEdit(end);
+        // The edit had focus inside the iframe: give it back to the editor page
+        // so its keys (⌘Z, Delete) work again.
+        if (document.activeElement === iframe) iframe.blur();
+        window.focus();
+      },
+    });
+    bridgeRef.current = bridge;
+    return () => {
+      bridge.dispose();
+      if (bridgeRef.current === bridge) bridgeRef.current = null;
+      // An edit in the old iframe can no longer end by itself.
+      selectionStore.getState().setEditingText(null);
+    };
+  }, [store, canvasStore, nonce, commands, bridgeRef]);
+
+  // The runtime stopped: nothing can end an edit in it.
+  useEffect(() => {
+    if (status !== 'ready') selectionStore.getState().setEditingText(null);
+  }, [status]);
+
+  // Fit zoom follows the visible width and the frame width.
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (viewport === null) return;
+    const measure = () => viewStore.getState().setFit(fitZoom(viewport.clientWidth, current.width));
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [viewStore, current.width]);
+
+  // Another breakpoint: back to fitting the frame.
+  const shownBreakpoint = useRef(breakpoint);
+  useEffect(() => {
+    if (shownBreakpoint.current === breakpoint) return;
+    shownBreakpoint.current = breakpoint;
+    viewStore.getState().zoomFit();
+  }, [breakpoint, viewStore]);
 
   return (
     <main className={styles.canvas} aria-label="캔버스" aria-busy={status === 'connecting'}>
-      <p className={styles.label} data-testid="canvas-label">
-        {current.name} · {current.width}px
-      </p>
-      <div className={styles.viewport}>
+      <div className={styles.labels}>
+        <p className={styles.label} data-testid="canvas-label">
+          {current.name} · {current.width}px
+        </p>
+        <p className={styles.label} data-testid="canvas-zoom">
+          {Math.round(zoom * 100)}%
+        </p>
+      </div>
+      <div className={styles.viewport} ref={viewportRef}>
         <div className={styles.stage}>
           <div
-            className={styles.frame}
-            style={{ width: current.width, height: Math.max(CANVAS_MIN_HEIGHT, contentHeight) }}
+            ref={frameBoxRef}
+            className={styles.frameBox}
+            style={{ width: current.width * zoom, height: height * zoom }}
           >
-            {/* allow-scripts only: no allow-same-origin, so the runtime gets an opaque origin. */}
-            <iframe
-              key={nonce}
-              ref={iframeRef}
-              className={styles.iframe}
-              title="캔버스 미리보기"
-              sandbox="allow-scripts"
-              src={src}
-              hidden={status === 'failed'}
-              data-testid="canvas-frame"
-            />
+            <div
+              className={styles.frame}
+              style={{
+                width: current.width,
+                height,
+                ...(zoom !== 1 && { transform: `scale(${zoom})` }),
+              }}
+            >
+              {/* allow-scripts only: no allow-same-origin, so the runtime gets an opaque origin. */}
+              <iframe
+                key={nonce}
+                ref={iframeRef}
+                className={styles.iframe}
+                title="캔버스 미리보기"
+                sandbox="allow-scripts"
+                src={src}
+                hidden={status === 'failed'}
+                style={{ pointerEvents: editingText ? 'auto' : 'none' }}
+                data-testid="canvas-frame"
+              />
+              {status === 'ready' && rootId !== null && (
+                <CanvasOverlay
+                  rootId={rootId}
+                  zoom={zoom}
+                  frameRef={frameBoxRef}
+                  viewportRef={viewportRef}
+                  canvasStore={canvasStore}
+                  commands={commands}
+                  gesture={gesture}
+                  editingText={editingText}
+                />
+              )}
+            </div>
           </div>
         </div>
       </div>

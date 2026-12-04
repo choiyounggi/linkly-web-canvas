@@ -68,3 +68,14 @@
   border-color: var(--color-border-strong);
   background: var(--color-surface-hover);
 }
+
+.item[aria-disabled='true'] {
+  border-style: dashed;
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.item:not([aria-disabled='true']) {
+  cursor: grab;
+  touch-action: none;
+}

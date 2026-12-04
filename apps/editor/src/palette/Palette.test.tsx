@@ -110,11 +110,39 @@ describe('Palette', () => {
     expect((search() as HTMLInputElement).value).toBe('tex');
   });
 
-  it('does nothing yet when an item is clicked', async () => {
+  it('inserts an item on Enter, not on a click, and never a disabled one', async () => {
+    const user = userEvent.setup();
+    const inserted: string[] = [];
+    const actions = {
+      canCreate: (id: string) => id !== 'button',
+      insert: (id: string) => inserted.push(id),
+    };
+    render(
+      <Palette source={staticPaletteSource} query="" onQueryChange={() => {}} actions={actions} />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Stack' }));
+    expect(inserted).toEqual([]);
+
+    screen.getByRole('button', { name: 'Stack' }).focus();
+    await user.keyboard('{Enter}');
+    expect(inserted).toEqual(['stack']);
+
+    const disabled = screen.getByRole('button', { name: 'Button' });
+    expect(disabled.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Stack' }).getAttribute('aria-disabled')).toBeNull();
+    disabled.focus();
+    await user.keyboard('{Enter}');
+    expect(inserted).toEqual(['stack']);
+  });
+
+  it('leaves every item enabled and inert without actions', async () => {
     const user = userEvent.setup();
     renderPalette(staticPaletteSource);
-    await user.click(screen.getByRole('button', { name: 'Button' }));
+    const item = screen.getByRole('button', { name: 'Grid' });
+    expect(item.getAttribute('aria-disabled')).toBeNull();
+    item.focus();
+    await user.keyboard('{Enter}');
     expect(itemNames()).toHaveLength(ALL);
-    expect(screen.getByRole('button', { name: 'Button' }).getAttribute('type')).toBe('button');
   });
 });

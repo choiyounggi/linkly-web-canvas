@@ -1,11 +1,25 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { createRef } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { staticPaletteSource } from '../palette/paletteSource';
-import { LeftPanel } from './LeftPanel';
+import { installKeymap } from './keymap';
+import { LeftPanel, type LeftPanelHandle } from './LeftPanel';
 import { LEFT_PANEL_COLLAPSED_KEY } from './leftPanelStorage';
 
-const renderPanel = () => render(<LeftPanel paletteSource={staticPaletteSource} />);
+let uninstall: (() => void) | null = null;
+afterEach(() => {
+  uninstall?.();
+  uninstall = null;
+});
+
+/** The panel with the editor keymap wired to it, as EditorShell does. */
+const renderPanel = () => {
+  const ref = createRef<LeftPanelHandle>();
+  const view = render(<LeftPanel ref={ref} paletteSource={staticPaletteSource} />);
+  uninstall = installKeymap(window, () => ({ togglePanel: () => ref.current?.toggle() }));
+  return view;
+};
 const toggle = () => screen.getByRole('button', { name: /^도구 모음 (접기|펼치기)$/ });
 const search = () => screen.getByLabelText('컴포넌트 검색') as HTMLInputElement;
 const itemNames = () => screen.queryAllByTestId('palette-item').map((item) => item.textContent);
@@ -157,10 +171,8 @@ describe('LeftPanel tabs', () => {
   it('moves between tabs with arrow keys, wrapping at the ends', async () => {
     const user = userEvent.setup();
     renderPanel();
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['도구', '레이어', '기록']);
-
     await user.click(screen.getByRole('tab', { name: '도구' }));
+    expect(isShown(search())).toBe(true);
     await user.keyboard('{ArrowRight}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '레이어' }));
     expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
@@ -200,11 +212,31 @@ describe('LeftPanel tabs', () => {
     expect(screen.getAllByRole('tabpanel')).toHaveLength(1);
   });
 
-  it('ignores keys that do not move between tabs', async () => {
+  it('keeps the selected tab, its panel and focus when Enter or a letter is pressed on it', async () => {
     const user = userEvent.setup();
     renderPanel();
-    await user.click(screen.getByRole('tab', { name: '도구' }));
+    const layers = screen.getByRole('tab', { name: '레이어' });
+    await user.click(layers);
+
     await user.keyboard('{Enter}x');
-    expect(screen.getByRole('tab', { name: '도구' }).getAttribute('aria-selected')).toBe('true');
+
+    expect(layers.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(layers);
+    expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
+    expect(isShown(search())).toBe(false);
+    expect(screen.getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+  });
+
+  it('marks only the active tab with aria-current on the collapsed rail', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    await user.click(screen.getByRole('tab', { name: '기록' }));
+    await user.click(toggle());
+
+    const current = screen
+      .getAllByRole('button')
+      .filter((button) => button.getAttribute('aria-current') === 'true')
+      .map((button) => button.getAttribute('aria-label'));
+    expect(current).toEqual(['기록']);
   });
 });

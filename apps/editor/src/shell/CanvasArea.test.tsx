@@ -2,7 +2,9 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
+import { CanvasDndProvider } from '../canvas/CanvasDndProvider';
 import { createCanvasStore } from '../canvas/canvasStore';
+import { createViewStore } from '../canvas/viewStore';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { smallDocument } from '../store/testDocument';
 import { CanvasArea } from './CanvasArea';
@@ -11,12 +13,18 @@ import type { BreakpointId } from './breakpoints';
 function setup(breakpoint: BreakpointId = 'desktop', doc = smallDocument()) {
   const store = createEditorStore({ doc });
   const canvas = createCanvasStore();
+  const viewStore = createViewStore();
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <EditorStoreProvider store={store}>{children}</EditorStoreProvider>
+    <EditorStoreProvider store={store}>
+      <CanvasDndProvider>{children}</CanvasDndProvider>
+    </EditorStoreProvider>
   );
-  const view = render(<CanvasArea breakpoint={breakpoint} canvasStore={canvas} />, { wrapper });
+  const view = render(
+    <CanvasArea breakpoint={breakpoint} canvasStore={canvas} viewStore={viewStore} />,
+    { wrapper },
+  );
   const frame = () => screen.getByTestId('canvas-frame') as HTMLIFrameElement;
-  return { store, canvas, view, frame };
+  return { store, canvas, view, frame, viewStore };
 }
 
 const emptyDocument = () => {
