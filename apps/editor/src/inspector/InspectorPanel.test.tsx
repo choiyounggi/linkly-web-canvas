@@ -1,0 +1,595 @@
+import type { PaletteEntry } from '@linkly/canvas-runtime/protocol';
+import type { Breakpoint, CanvasDocument, CanvasNode, Op } from '@linkly/ir';
+import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
+import { selectionStore } from '../selection/selectionStore';
+import { EditingAllowedContext } from '../shell/editingAllowed';
+import { createEditorStore, EditorStoreProvider } from '../store';
+import { frame, text } from '../store/testDocument';
+import { InspectorPanel } from './InspectorPanel';
+
+const WIDGET: PaletteEntry = {
+  pack: '@test/pack',
+  name: 'Widget',
+  category: 'test',
+  defaultSize: { width: 'hug', height: 'hug' },
+  canHaveChildren: true,
+  props: {
+    label: { type: 'text', label: '글자', default: '버튼' },
+    body: { type: 'text', multiline: true },
+    variant: { type: 'enum', options: ['primary', 'ghost'], default: 'primary' },
+    disabled: { type: 'boolean', default: false },
+    count: { type: 'number', min: 0, max: 10, step: 1 },
+    onClick: { type: 'event', signature: '() => void' },
+    items: { type: 'data', shape: 'array' },
+    content: { type: 'slot' },
+  },
+};
+
+const widget = (extra: Partial<CanvasNode> = {}): CanvasNode => ({
+  id: 'w',
+  kind: 'instance',
+  component: { source: 'pack', pack: '@test/pack', name: 'Widget' },
+  props: { label: 'Save' },
+  layout: { mode: 'none' },
+  style: { width: 120 },
+  responsive: { tablet: { height: 40 } },
+  children: [],
+  ...extra,
+});
+
+function makeDoc(extraNodes: CanvasNode[] = [], tokens: CanvasDocument['tokens'] = TOKENS) {
+  const nodes: Record<string, CanvasNode> = {
+    root: frame('root', { children: ['w', 'f', 't', 'free', ...extraNodes.map((n) => n.id)] }),
+    w: widget(),
+    f: frame('f'),
+    t: text('t', 'Hello'),
+    free: frame('free', { layout: { mode: 'free' }, children: ['p'] }),
+    p: frame('p', { style: { x: 10, y: 20 } }),
+  };
+  for (const node of extraNodes) nodes[node.id] = node;
+  return {
+    schemaVersion: 1 as const,
+    pages: { home: { id: 'home', name: 'Home', route: '/', root: 'root' } },
+    nodes,
+    components: {},
+    tokens,
+  };
+}
+
+const TOKENS: CanvasDocument['tokens'] = {
+  'color.primary': { type: 'color', value: '#2357d9' },
+  'space.4': { type: 'number', value: 16, unit: 'px' },
+  'font.body': { type: 'string', value: 'system-ui' },
+};
+
+interface SetupOptions {
+  doc?: CanvasDocument;
+  select?: string[];
+  palette?: PaletteEntry[] | null;
+  breakpoint?: Breakpoint;
+  allowed?: boolean;
+}
+
+function setup({
+  doc = makeDoc(),
+  select = ['w'],
+  palette = [WIDGET],
+  breakpoint = 'desktop',
+  allowed = true,
+}: SetupOptions = {}) {
+  const store = createEditorStore({ doc });
+  const realDispatch = store.getState().dispatch;
+  const dispatch = vi.fn(realDispatch);
+  store.setState({ dispatch, breakpoint });
+  canvasStore.setState({ palette });
+  selectionStore.getState().select(select);
+  render(
+    <EditorStoreProvider store={store}>
+      <EditingAllowedContext value={allowed}>
+        <InspectorPanel />
+      </EditingAllowedContext>
+    </EditorStoreProvider>,
+  );
+  return { store, dispatch, user: userEvent.setup() };
+}
+
+afterEach(() => {
+  act(() => {
+    selectionStore.getState().clear();
+    canvasStore.setState(initialCanvasState());
+  });
+});
+
+const fieldEl = (key: string): HTMLElement => {
+  const found = screen
+    .queryAllByTestId('inspector-field')
+    .find((element) => element.dataset['field'] === key);
+  if (found === undefined) throw new Error(`no field ${key}`);
+  return found;
+};
+const fieldKeys = () =>
+  screen.queryAllByTestId('inspector-field').map((element) => element.dataset['field']);
+const textbox = (key: string) => within(fieldEl(key)).getByRole('textbox') as HTMLInputElement;
+const ops = (dispatch: ReturnType<typeof vi.fn>): Op[] =>
+  dispatch.mock.calls.map((call) => call[0] as Op);
+
+async function typeInto(user: ReturnType<typeof userEvent.setup>, key: string, value: string) {
+  const input = textbox(key);
+  await user.clear(input);
+  await user.type(input, value);
+  return input;
+}
+
+describe('InspectorPanel states', () => {
+  it('shows the empty state with nothing selected', () => {
+    setup({ select: [] });
+    expect(screen.getByTestId('inspector-empty')).toBeTruthy();
+    expect(fieldKeys()).toEqual([]);
+  });
+
+  it('shows "N개 선택됨" and no fields for several selected nodes', () => {
+    setup({ select: ['w', 'f'] });
+    expect(screen.getByTestId('inspector-multi').textContent).toContain('2개 선택됨');
+    expect(fieldKeys()).toEqual([]);
+    expect(screen.queryByTestId('inspector-empty')).toBeNull();
+  });
+
+  it('shows the primary node label and kind in the head', () => {
+    setup();
+    expect(screen.getByTestId('inspector-node-label').textContent).toBe('Widget');
+    expect(screen.getByText('컴포넌트 · @test/pack/Widget')).toBeTruthy();
+  });
+
+  it('shows only layout and style for a frame (no props)', () => {
+    setup({ select: ['f'] });
+    expect(screen.queryByRole('heading', { name: '컴포넌트' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: '텍스트' })).toBeNull();
+    expect(screen.getByRole('heading', { name: '레이아웃' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '스타일' })).toBeTruthy();
+    expect(fieldKeys().every((key) => /^(layout|style)\./.test(key ?? ''))).toBe(true);
+  });
+
+  it('says the component info is loading while the palette is null, keeping style', () => {
+    setup({ palette: null });
+    expect(screen.getByTestId('inspector-props-loading').textContent).toBe(
+      '컴포넌트 정보를 불러오는 중',
+    );
+    expect(fieldKeys().some((key) => key?.startsWith('props.'))).toBe(false);
+    expect(fieldEl('style.width')).toBeTruthy();
+  });
+
+  it('names an unknown component and keeps style', () => {
+    setup({ palette: [] });
+    expect(screen.getByTestId('inspector-props-unknown').textContent).toBe(
+      '알 수 없는 컴포넌트 @test/pack/Widget',
+    );
+    expect(fieldEl('style.width')).toBeTruthy();
+  });
+
+  it('shows the text section for a text node and no layout section (layout none)', () => {
+    setup({ select: ['t'] });
+    expect(screen.getByRole('heading', { name: '텍스트' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: '레이아웃' })).toBeNull();
+  });
+
+  it('puts x and y first in the style section under a free parent', () => {
+    setup({ select: ['p'] });
+    const style = fieldKeys().filter((key) => key?.startsWith('style.'));
+    expect(style.slice(0, 3)).toEqual(['style.x', 'style.y', 'style.width']);
+    expect(textbox('style.x').value).toBe('10');
+  });
+
+  it('has no x and y outside a free parent', () => {
+    setup({ select: ['f'] });
+    expect(fieldKeys()).not.toContain('style.x');
+  });
+
+  it('disables every control and button when editing is not allowed', () => {
+    setup({ allowed: false });
+    const controls = [
+      ...screen.getAllByRole('textbox'),
+      ...screen.getAllByRole('combobox'),
+      ...screen.getAllByRole('checkbox'),
+      ...screen.getAllByRole('button'),
+    ] as HTMLInputElement[];
+    expect(controls.length).toBeGreaterThan(10);
+    expect(controls.filter((control) => !control.disabled)).toEqual([]);
+  });
+});
+
+describe('component props', () => {
+  it('shows the matching control for each PropSpec type', () => {
+    setup();
+    expect(textbox('props.label').tagName).toBe('INPUT');
+    expect(textbox('props.label').value).toBe('Save');
+    expect(textbox('props.body').tagName).toBe('TEXTAREA');
+    expect(within(fieldEl('props.variant')).getByRole('combobox')).toBeTruthy();
+    expect(within(fieldEl('props.disabled')).getByRole('checkbox')).toBeTruthy();
+    expect(textbox('props.count').tagName).toBe('INPUT');
+    expect(textbox('props.onClick').tagName).toBe('INPUT');
+    expect(textbox('props.items').tagName).toBe('INPUT');
+    expect(within(fieldEl('props.content')).queryByRole('textbox')).toBeNull();
+    expect(fieldEl('props.content').textContent).toContain('캔버스에서 안에 넣으세요');
+    expect(screen.getByLabelText('글자')).toBe(textbox('props.label'));
+  });
+
+  it('text: Enter makes one setProps and one undo step', async () => {
+    const { store, dispatch, user } = setup();
+    await typeInto(user, 'props.label', 'Go{Enter}');
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { label: 'Go' } }]);
+    expect(store.getState().doc.nodes['w']?.props['label']).toBe('Go');
+    expect(store.getState().undoStack).toHaveLength(1);
+  });
+
+  it('text: leaving the field confirms too', async () => {
+    const { dispatch, user } = setup();
+    await typeInto(user, 'props.label', 'Blur');
+    await user.tab();
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { label: 'Blur' } }]);
+  });
+
+  it('multiline text: Enter is a new line, ⌘Enter confirms', async () => {
+    const { dispatch, user } = setup();
+    const area = textbox('props.body');
+    await user.type(area, 'a{Enter}b');
+    expect(dispatch).not.toHaveBeenCalled();
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { body: 'a\nb' } }]);
+  });
+
+  it('enum: picking an option makes setProps', async () => {
+    const { dispatch, user } = setup();
+    const select = within(fieldEl('props.variant')).getByRole('combobox') as HTMLSelectElement;
+    expect(select.value).toBe('primary');
+    await user.selectOptions(select, 'ghost');
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { variant: 'ghost' } }]);
+  });
+
+  it('boolean: a click dispatches right away', async () => {
+    const { dispatch, user } = setup();
+    await user.click(within(fieldEl('props.disabled')).getByRole('checkbox'));
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { disabled: true } }]);
+  });
+
+  it('number: a valid number makes setProps, an empty field removes the prop', async () => {
+    const { dispatch, user } = setup();
+    await typeInto(user, 'props.count', '3{Enter}');
+    await typeInto(user, 'props.count', '{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setProps', id: 'w', patch: { count: 3 } },
+      { t: 'setProps', id: 'w', patch: { count: null } },
+    ]);
+  });
+
+  it('event: a handler name makes setEvent, an empty field removes it', async () => {
+    const { store, dispatch, user } = setup();
+    await typeInto(user, 'props.onClick', 'onSave{Enter}');
+    expect(store.getState().doc.nodes['w']?.events).toEqual({ onClick: 'onSave' });
+    await typeInto(user, 'props.onClick', '{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setEvent', id: 'w', event: 'onClick', handler: 'onSave' },
+      { t: 'setEvent', id: 'w', event: 'onClick', handler: null },
+    ]);
+  });
+
+  it('data: a path binds the prop; the chip unbinds it', async () => {
+    const { dispatch, user } = setup();
+    await typeInto(user, 'props.items', 'user.items{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setProps', id: 'w', patch: { items: { bind: 'user.items' } } },
+    ]);
+    expect(within(fieldEl('props.items')).getByTestId('inspector-chip').textContent).toBe(
+      '데이터: user.items',
+    );
+    await user.click(within(fieldEl('props.items')).getByRole('button', { name: /연결 해제/ }));
+    expect(ops(dispatch)[1]).toEqual({ t: 'setProps', id: 'w', patch: { items: null } });
+    expect(textbox('props.items').value).toBe('');
+  });
+
+  it('a bound text prop shows a chip and 연결 해제 sets null', async () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ props: { label: { bind: 'user.name' } } });
+    const { dispatch, user } = setup({ doc });
+    expect(within(fieldEl('props.label')).getByTestId('inspector-chip').textContent).toBe(
+      '데이터: user.name',
+    );
+    await user.click(within(fieldEl('props.label')).getByRole('button', { name: /연결 해제/ }));
+    expect(ops(dispatch)).toEqual([{ t: 'setProps', id: 'w', patch: { label: null } }]);
+  });
+});
+
+describe('validation', () => {
+  it('refuses abc in a number field: aria-invalid, message, no dispatch', async () => {
+    const { dispatch, user } = setup();
+    const input = await typeInto(user, 'style.paddingTop', 'abc{Enter}');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    const message = document.getElementById(input.getAttribute('aria-describedby') ?? '');
+    expect(message?.textContent).toBe('숫자를 입력하세요');
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('refuses abc in a size field with the size message', async () => {
+    const { dispatch, user } = setup();
+    const input = await typeInto(user, 'style.width', 'abc{Enter}');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(within(fieldEl('style.width')).getByText(/fill, hug, 50%/)).toBeTruthy();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['props.count', '11', '0~10 사이 값'],
+    ['props.count', '1.5', '1 단위 값'],
+    ['style.opacity', '1.5', '0~1 사이 값'],
+    ['style.background', 'red', '#rgb, #rrggbb, #rrggbbaa 형식의 색을 입력하세요'],
+    ['style.color', '#12', '#rgb, #rrggbb, #rrggbbaa 형식의 색을 입력하세요'],
+    ['props.onClick', 'class', '예약어는 이름으로 쓸 수 없습니다'],
+    ['props.onClick', '1abc', '영문자로 시작하는 이름을 입력하세요 (영문자·숫자·_·$)'],
+    ['props.items', 'user..name', 'user.name 같은 데이터 경로를 입력하세요'],
+  ])('refuses %s = %j with %j', async (key, value, message) => {
+    const { dispatch, user } = setup();
+    const input = await typeInto(user, key, `${value}{Enter}`);
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)?.textContent).toBe(
+      message,
+    );
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty grid columns field and an empty gap', async () => {
+    const doc = makeDoc([
+      frame('g', { layout: { mode: 'grid', columns: '1fr', rowGap: 0, columnGap: 0 } }),
+    ]);
+    const { dispatch, user } = setup({ doc, select: ['g'] });
+    const columns = await typeInto(user, 'layout.columns', '{Enter}');
+    expect(columns.getAttribute('aria-invalid')).toBe('true');
+    const gap = await typeInto(user, 'layout.rowGap', '{Enter}');
+    expect(gap.getAttribute('aria-invalid')).toBe('true');
+    expect(within(fieldEl('layout.rowGap')).getByText('값을 입력하세요')).toBeTruthy();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('clears the error once a valid value is confirmed', async () => {
+    const { dispatch, user } = setup();
+    await typeInto(user, 'style.paddingTop', 'abc{Enter}');
+    const input = await typeInto(user, 'style.paddingTop', '8px{Enter}');
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+    expect(input.getAttribute('aria-describedby')).toBeNull();
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { paddingTop: 8 } }]);
+  });
+});
+
+describe('confirming', () => {
+  it('Escape puts the document value back and makes no op', async () => {
+    const { dispatch, user } = setup();
+    const onWindowKey = vi.fn();
+    window.addEventListener('keydown', onWindowKey);
+    const input = await typeInto(user, 'props.label', 'Draft');
+    onWindowKey.mockClear();
+    await user.keyboard('{Escape}');
+    window.removeEventListener('keydown', onWindowKey);
+    expect(input.value).toBe('Save');
+    expect(onWindowKey).not.toHaveBeenCalled();
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('Escape also clears an error', async () => {
+    const { user } = setup();
+    const input = await typeInto(user, 'style.paddingTop', 'abc{Enter}');
+    await user.keyboard('{Escape}');
+    expect(input.getAttribute('aria-invalid')).toBeNull();
+    expect(input.value).toBe('');
+  });
+
+  it('confirming the same value makes no op, even when written as 120px', async () => {
+    const { dispatch, user } = setup();
+    await typeInto(user, 'props.label', 'Save{Enter}');
+    await typeInto(user, 'style.width', '120px{Enter}');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(textbox('style.width').value).toBe('120');
+  });
+
+  it('shows the previous value after undo', async () => {
+    const { store, user } = setup();
+    await typeInto(user, 'props.label', 'Go{Enter}');
+    await user.tab();
+    expect(textbox('props.label').value).toBe('Go');
+    act(() => {
+      store.getState().undo();
+    });
+    expect(textbox('props.label').value).toBe('Save');
+  });
+
+  it('shows the new node values when the selection moves', () => {
+    const doc = makeDoc([frame('f2', { style: { width: 300 } })]);
+    setup({ doc, select: ['f'] });
+    expect(textbox('style.width').value).toBe('');
+    act(() => selectionStore.getState().select(['f2']));
+    expect(textbox('style.width').value).toBe('300');
+  });
+});
+
+describe('style and breakpoints', () => {
+  it('on tablet writes the tablet layer and marks the overridden field', async () => {
+    const { store, dispatch, user } = setup({ breakpoint: 'tablet' });
+    expect(fieldEl('style.width').dataset['overridden']).toBeUndefined();
+    expect(fieldEl('style.height').dataset['overridden']).toBe('true');
+    await typeInto(user, 'style.width', '200{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', bp: 'tablet', patch: { width: 200 } },
+    ]);
+    expect(store.getState().doc.nodes['w']?.style.width).toBe(120);
+    expect(fieldEl('style.width').dataset['overridden']).toBe('true');
+
+    await user.click(within(fieldEl('style.width')).getByRole('button', { name: /기본값으로/ }));
+    expect(ops(dispatch)[1]).toEqual({
+      t: 'setStyle',
+      id: 'w',
+      bp: 'tablet',
+      patch: { width: null },
+    });
+    expect(textbox('style.width').value).toBe('120');
+    expect(fieldEl('style.width').dataset['overridden']).toBeUndefined();
+  });
+
+  it('on desktop has no overridden fields and edits the base style', async () => {
+    const { dispatch, user } = setup();
+    expect(fieldEl('style.height').dataset['overridden']).toBeUndefined();
+    await typeInto(user, 'style.height', 'fill{Enter}');
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { height: 'fill' } }]);
+  });
+
+  it('a select style field sets the value and 기본 removes it', async () => {
+    const { dispatch, user } = setup();
+    const select = within(fieldEl('style.textAlign')).getByRole('combobox');
+    await user.selectOptions(select, 'center');
+    await user.selectOptions(select, '');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', patch: { textAlign: 'center' } },
+      { t: 'setStyle', id: 'w', patch: { textAlign: null } },
+    ]);
+  });
+
+  it('a bound style value shows a chip; 연결 해제 removes it', async () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ style: { background: { bind: 'theme.bg' } } });
+    const { dispatch, user } = setup({ doc });
+    expect(within(fieldEl('style.background')).getByTestId('inspector-chip').textContent).toBe(
+      '데이터: theme.bg',
+    );
+    await user.click(
+      within(fieldEl('style.background')).getByRole('button', { name: /연결 해제/ }),
+    );
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { background: null } }]);
+  });
+});
+
+describe('tokens', () => {
+  it('lists only color tokens for a color field; picking one sets { token }', async () => {
+    const { dispatch, user } = setup();
+    await user.click(screen.getByRole('button', { name: '배경색 토큰 고르기' }));
+    const list = screen.getByRole('listbox', { name: '배경색 토큰' });
+    expect(
+      within(list)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['color.primary#2357d9']);
+    await user.click(within(list).getByRole('option'));
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', patch: { background: { token: 'color.primary' } } },
+    ]);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(within(fieldEl('style.background')).getByTestId('inspector-chip').textContent).toBe(
+      'color.primary',
+    );
+  });
+
+  it('토큰 해제 writes the token value as a fixed value', async () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ style: { paddingTop: { token: 'space.4' } } });
+    const { dispatch, user } = setup({ doc });
+    await user.click(
+      within(fieldEl('style.paddingTop')).getByRole('button', { name: /토큰 해제/ }),
+    );
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { paddingTop: 16 } }]);
+    expect(textbox('style.paddingTop').value).toBe('16');
+  });
+
+  it('lists only number tokens for a number field, choosable with the keyboard', async () => {
+    const doc = makeDoc([frame('s')]);
+    const { dispatch, user } = setup({ doc, select: ['s'] });
+    await user.click(screen.getByRole('button', { name: '간격 토큰 고르기' }));
+    const options = within(screen.getByRole('listbox')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['space.416px']);
+    options[0]!.focus();
+    await user.keyboard('{Enter}');
+    expect(ops(dispatch)).toEqual([
+      {
+        t: 'setLayout',
+        id: 's',
+        layout: {
+          mode: 'stack',
+          direction: 'column',
+          gap: { token: 'space.4' },
+          align: 'stretch',
+          justify: 'start',
+          wrap: false,
+        },
+      },
+    ]);
+  });
+
+  it('warns on a token the document does not have', () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ style: { color: { token: 'color.gone' } } });
+    setup({ doc });
+    expect(within(fieldEl('style.color')).getByTestId('inspector-chip').textContent).toBe(
+      'color.gone · 없는 토큰',
+    );
+  });
+
+  it('says there is no token to use when none fits', async () => {
+    const { user } = setup({ doc: makeDoc([], {}) });
+    await user.click(screen.getByRole('button', { name: '글자색 토큰 고르기' }));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(within(fieldEl('style.color')).getByText('사용할 수 있는 토큰이 없습니다')).toBeTruthy();
+  });
+});
+
+describe('layout', () => {
+  it('switching the mode sets that mode defaults', async () => {
+    const { dispatch, user } = setup({ select: ['f'] });
+    await user.selectOptions(within(fieldEl('layout.mode')).getByRole('combobox'), 'grid');
+    expect(ops(dispatch)).toEqual([
+      {
+        t: 'setLayout',
+        id: 'f',
+        layout: { mode: 'grid', columns: 'repeat(2, 1fr)', rowGap: 0, columnGap: 0 },
+      },
+    ]);
+    expect(fieldKeys()).toContain('layout.columns');
+  });
+
+  it('offers none only for a node without children', () => {
+    setup({ select: ['free'] });
+    const options = within(within(fieldEl('layout.mode')).getByRole('combobox'))
+      .getAllByRole('option')
+      .map((option) => (option as HTMLOptionElement).value);
+    expect(options).toEqual(['stack', 'grid', 'free']);
+  });
+
+  it('stack fields edit the layout', async () => {
+    const { dispatch, user } = setup({ select: ['f'] });
+    await typeInto(user, 'layout.gap', '8{Enter}');
+    await user.click(within(fieldEl('layout.wrap')).getByRole('checkbox'));
+    expect(ops(dispatch).map((op) => (op.t === 'setLayout' ? op.layout : null))).toEqual([
+      expect.objectContaining({ gap: 8, wrap: false }),
+      expect.objectContaining({ gap: 8, wrap: true }),
+    ]);
+  });
+
+  it('notes on tablet that layout applies to every screen size', () => {
+    setup({ select: ['f'], breakpoint: 'tablet' });
+    expect(screen.getByTestId('inspector-layout-note').textContent).toBe(
+      '레이아웃은 모든 화면 크기에 함께 적용됩니다',
+    );
+  });
+
+  it('has no note on desktop', () => {
+    setup({ select: ['f'] });
+    expect(screen.queryByTestId('inspector-layout-note')).toBeNull();
+  });
+});
+
+describe('text node', () => {
+  it('⌘Enter in the text field makes setText', async () => {
+    const { dispatch, user } = setup({ select: ['t'] });
+    await typeInto(user, 'text', 'Bye');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(ops(dispatch)).toEqual([{ t: 'setText', id: 't', text: 'Bye' }]);
+  });
+});
