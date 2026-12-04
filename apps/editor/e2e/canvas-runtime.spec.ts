@@ -167,8 +167,9 @@ test('Tablet makes the iframe 768px wide and applies the tablet style', async ({
   await expect.poll(() => rectWidth(page, 'n_e2ebutton3')).toBe(120);
 
   await page.getByRole('radio', { name: 'Tablet' }).click();
+  // offsetWidth: the frame's own width. On screen it is drawn at the fit zoom.
   await expect
-    .poll(() => page.getByTestId('canvas-frame').evaluate((e) => e.getBoundingClientRect().width))
+    .poll(() => page.getByTestId('canvas-frame').evaluate((e) => (e as HTMLElement).offsetWidth))
     .toBe(768);
   await expect.poll(() => rectWidth(page, 'n_e2ebutton3')).toBe(200);
   await expect(
@@ -246,7 +247,8 @@ test('clicking a Link on the canvas does not navigate the frame', async ({ page 
   ).toBe(true);
   const link = page.frameLocator('[data-testid="canvas-frame"]').locator('a[href]');
   await expect(link).toHaveText('Go away');
-  await link.click();
+  // The editor overlay takes pointer clicks over the canvas, so click inside the frame directly.
+  await link.evaluate((element) => (element as HTMLElement).click());
   await page.waitForTimeout(500);
   expect(requested).toBe(false);
   expect(runtimeFrame(page)).toBeDefined();
