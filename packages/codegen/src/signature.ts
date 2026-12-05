@@ -29,18 +29,21 @@ const KEYWORDS = new Set<ts.SyntaxKind>([
  * Global types a generated file can name without an import. Any other name
  * (`TableRow`, `React.MouseEvent`) would not resolve there.
  */
-const GLOBAL_TYPES = new Set([
-  'Array',
-  'ReadonlyArray',
-  'Record',
-  'Partial',
-  'Readonly',
-  'Promise',
-  'Date',
+const GLOBAL_TYPES = new Map([
+  ['Array', 1],
+  ['ReadonlyArray', 1],
+  ['Record', 2],
+  ['Partial', 1],
+  ['Readonly', 1],
+  ['Promise', 1],
+  ['Date', 0],
 ]);
 
-function typeName(name: ts.EntityName): ts.Identifier {
-  if (!ts.isIdentifier(name) || !GLOBAL_TYPES.has(name.text)) throw new Unsupported();
+/** The name, if it is a global type given exactly its number of type arguments. */
+function typeName(name: ts.EntityName, typeArgumentCount: number): ts.Identifier {
+  if (!ts.isIdentifier(name) || GLOBAL_TYPES.get(name.text) !== typeArgumentCount) {
+    throw new Unsupported();
+  }
   return f.createIdentifier(name.text);
 }
 
@@ -115,7 +118,10 @@ function type(node: ts.TypeNode): ts.TypeNode {
   }
   if (ts.isFunctionTypeNode(node)) return functionType(node);
   if (ts.isTypeReferenceNode(node)) {
-    return f.createTypeReferenceNode(typeName(node.typeName), node.typeArguments?.map(type));
+    return f.createTypeReferenceNode(
+      typeName(node.typeName, node.typeArguments?.length ?? 0),
+      node.typeArguments?.map(type),
+    );
   }
   if (ts.isArrayTypeNode(node)) return f.createArrayTypeNode(type(node.elementType));
   if (ts.isTupleTypeNode(node)) return f.createTupleTypeNode(node.elements.map(tupleElement));

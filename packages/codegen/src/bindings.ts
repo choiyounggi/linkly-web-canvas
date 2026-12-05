@@ -112,12 +112,16 @@ export function addBinding(
   const leaf = tree as BindTree;
   const merged = leaf.type === undefined ? type : narrowerType(leaf.type, type);
   if (merged === undefined) {
-    // The first earlier use that alone clashes; with none, enums that share no option between them.
-    const other = (leaf.uses.find((use) => narrowerType(use.type, type) === undefined) ??
-      leaf.uses[0]) as BindTree['uses'][number];
+    // The first earlier use that alone clashes. With none, only the type narrowed from all
+    // earlier uses clashes (enums that each share an option with it, but not with every one).
+    const other = leaf.uses.find((use) => narrowerType(use.type, type) === undefined);
+    const against =
+      other === undefined
+        ? `${describe(leaf.type as BindType)} narrowed from nodes ${leaf.uses.map((use) => use.nodeId).join(', ')}`
+        : `${describe(other.type)} for node ${other.nodeId}`;
     throw new CodegenError(
       'BIND_TYPE_CONFLICT',
-      `binding ${parts.join('.')} on node ${nodeId} needs ${describe(type)}, which does not fit ${describe(other.type)} for node ${other.nodeId}`,
+      `binding ${parts.join('.')} on node ${nodeId} needs ${describe(type)}, which does not fit ${against}`,
       nodeId,
     );
   }

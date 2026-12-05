@@ -74,6 +74,11 @@ describe('eventType', () => {
     '(event: React.MouseEvent) => void',
     '(x: Array<TableRow>) => void',
     '(x: globalThis.Date) => void',
+    // A global type with the wrong number of type arguments: tsc would fail with TS2314.
+    '(x: Array<string, number>) => void',
+    '(x: Array) => void',
+    '(x: Record<string>) => void',
+    '(x: Date<string>) => void',
     // TypeScript recovers this into one function type, but reports a diagnostic.
     '(x: Array<string) => void',
   ])('rejects %j as INVALID_EVENT_SIGNATURE on the node', (signature) => {

@@ -19,6 +19,9 @@ const KIT: { id: string; manifests: ComponentManifest[] } = {
         footer: { type: 'slot' },
         tone: { type: 'enum', options: ['ghost', 'solid'] },
         mode: { type: 'enum', options: ['dark', 'light'] },
+        abx: { type: 'enum', options: ['a', 'b', 'x'] },
+        bcx: { type: 'enum', options: ['b', 'c', 'x'] },
+        ac: { type: 'enum', options: ['a', 'c'] },
         rows: { type: 'data', shape: 'array' },
         onPick: { type: 'event', signature: '(id: string, index: number) => void' },
         onBroken: { type: 'event', signature: 'void; import x' },
@@ -161,6 +164,25 @@ describe('props interface: binding types', () => {
     expect(error.nodeId).toBe('b');
     expect(error.message).toContain('binding stats.value on node b needs number');
     expect(error.message).toContain('string for node a');
+  });
+
+  it('names the narrowed type when no single earlier use clashes', async () => {
+    // {a,b,x} ∩ {b,c,x} = {b,x}; {a,c} overlaps each of them alone but not {b,x}.
+    const error = await failure(
+      pageDoc(
+        ['k1', 'k2', 'k3'],
+        [
+          kit('k1', { props: { abx: { bind: 'letter' } } }),
+          kit('k2', { props: { bcx: { bind: 'letter' } } }),
+          kit('k3', { props: { ac: { bind: 'letter' } } }),
+        ],
+      ),
+    );
+    expect(error.code).toBe('BIND_TYPE_CONFLICT');
+    expect(error.nodeId).toBe('k3');
+    expect(error.message).toContain(
+      'needs "a" | "c", which does not fit "b" | "x" narrowed from nodes k1, k2',
+    );
   });
 
   it('rejects two enums with no option in common, naming the use that clashes', async () => {
