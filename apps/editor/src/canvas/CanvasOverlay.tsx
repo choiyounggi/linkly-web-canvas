@@ -48,6 +48,8 @@ export const DRAG_THRESHOLD = 3;
 export const SNAP_PX = 4;
 /** Handle size in screen px. */
 export const HANDLE_PX = 8;
+/** Below this many screen px on an axis, the middle handles on that axis are hidden. */
+export const MID_HANDLE_MIN_PX = 24;
 
 type Rects = Readonly<Record<NodeId, Rect>>;
 
@@ -113,6 +115,19 @@ const HANDLE_POS: Record<ResizeHandle, [number, number]> = {
   w: [0, 0.5],
   nw: [0, 0],
 };
+
+/**
+ * The handles drawn for a selection box this big on screen: the corners
+ * always; n and s only when it is wide enough, e and w only when tall enough,
+ * so a small box is not covered.
+ */
+export function visibleHandles(screenWidth: number, screenHeight: number): ResizeHandle[] {
+  return RESIZE_HANDLES.filter((handle) => {
+    if (handle === 'n' || handle === 's') return screenWidth >= MID_HANDLE_MIN_PX;
+    if (handle === 'e' || handle === 'w') return screenHeight >= MID_HANDLE_MIN_PX;
+    return true;
+  });
+}
 
 const box = (rect: Rect): CSSProperties => ({
   left: rect.x,
@@ -667,7 +682,7 @@ export function CanvasOverlay({
         );
       })}
       {showHandles &&
-        RESIZE_HANDLES.map((handle) => {
+        visibleHandles(primaryRect.width * zoom, primaryRect.height * zoom).map((handle) => {
           const [fx, fy] = HANDLE_POS[handle];
           const size = HANDLE_PX * inverse;
           return (

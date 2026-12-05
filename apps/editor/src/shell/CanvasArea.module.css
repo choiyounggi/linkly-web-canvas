@@ -1,5 +1,5 @@
 /* The label sits on top; the viewport below scrolls the page frame; the
-   overlay (empty, loading, failed) stays centred over the visible part. */
+   overlay (empty, loading, failed) stays centred over the visible frame. */
 .canvas {
   position: relative;
   display: flex;
@@ -68,17 +68,17 @@
   border: 0;
 }
 
+/* Centred in the whole canvas until CanvasArea places it over the visible
+   part of the frame (inline left/top/width/height). */
 .overlay {
   position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-3);
-  padding: 0 var(--space-6);
-  transform: translateY(-50%);
+  padding: var(--space-4);
   pointer-events: none;
 }
 

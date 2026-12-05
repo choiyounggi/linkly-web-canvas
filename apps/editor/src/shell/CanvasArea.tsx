@@ -30,6 +30,30 @@ const FAILURE_TEXT: Record<RuntimeFailure, string> = {
   navigated: '캔버스가 예기치 않게 다시 열렸습니다',
 };
 
+type Box = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom'>;
+
+/**
+ * Where the frame shows inside the viewport, relative to the canvas element.
+ * Null when nothing of it shows or nothing is laid out.
+ */
+export function visibleFrameArea(
+  canvas: Box,
+  viewport: Box,
+  frame: Box,
+): { left: number; top: number; width: number; height: number } | null {
+  const left = Math.max(viewport.left, frame.left);
+  const right = Math.min(viewport.right, frame.right);
+  const top = Math.max(viewport.top, frame.top);
+  const bottom = Math.min(viewport.bottom, frame.bottom);
+  if (right <= left || bottom <= top) return null;
+  return {
+    left: left - canvas.left,
+    top: top - canvas.top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
 /** Every iframe gets its own one-time nonce, carried in its URL. */
 function newRuntimeFrame(): { nonce: string; src: string } {
   const nonce = newNonce();
@@ -74,6 +98,8 @@ export function CanvasArea({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameBoxRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLElement>(null);
+  const hintsRef = useRef<HTMLDivElement>(null);
   const height = Math.max(CANVAS_MIN_HEIGHT, contentHeight);
 
   // A layout effect runs in the same task that inserts the iframe, before the
@@ -120,6 +146,42 @@ export function CanvasArea({
     return () => observer.disconnect();
   }, [viewStore, current.width]);
 
+  // The hints (empty, loading, failed) sit in the middle of the part of the
+  // frame that is visible: a zoomed-out frame can be shorter than the
+  // viewport, a zoomed-in one taller. Written to the DOM, not state, so
+  // scrolling does not re-render the canvas.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    const viewport = viewportRef.current;
+    const frameBox = frameBoxRef.current;
+    const hints = hintsRef.current;
+    if (canvas === null || viewport === null || frameBox === null || hints === null) return;
+    const place = () => {
+      const area = visibleFrameArea(
+        canvas.getBoundingClientRect(),
+        viewport.getBoundingClientRect(),
+        frameBox.getBoundingClientRect(),
+      );
+      // Not measured (no layout) or the frame scrolled out: the CSS default, the whole canvas.
+      hints.style.right = area === null ? '' : 'auto';
+      hints.style.bottom = area === null ? '' : 'auto';
+      for (const side of ['left', 'top', 'width', 'height'] as const) {
+        hints.style[side] = area === null ? '' : `${area[side]}px`;
+      }
+    };
+    place();
+    viewport.addEventListener('scroll', place, { passive: true });
+    if (typeof ResizeObserver !== 'function') {
+      return () => viewport.removeEventListener('scroll', place);
+    }
+    const observer = new ResizeObserver(place);
+    for (const element of [canvas, viewport, frameBox]) observer.observe(element);
+    return () => {
+      viewport.removeEventListener('scroll', place);
+      observer.disconnect();
+    };
+  }, []);
+
   // Another breakpoint: back to fitting the frame.
   const shownBreakpoint = useRef(breakpoint);
   useEffect(() => {
@@ -129,7 +191,12 @@ export function CanvasArea({
   }, [breakpoint, viewStore]);
 
   return (
-    <main className={styles.canvas} aria-label="캔버스" aria-busy={status === 'connecting'}>
+    <main
+      ref={canvasRef}
+      className={styles.canvas}
+      aria-label="캔버스"
+      aria-busy={status === 'connecting'}
+    >
       <div className={styles.labels}>
         <p className={styles.label} data-testid="canvas-label">
           {current.name} · {current.width}px
@@ -181,7 +248,7 @@ export function CanvasArea({
           </div>
         </div>
       </div>
-      <div className={styles.overlay}>
+      <div ref={hintsRef} className={styles.overlay} data-testid="canvas-hints">
         {status === 'failed' ? (
           <div className={styles.box} data-testid="canvas-runtime-failed" role="alert">
             <p>{FAILURE_TEXT[failure ?? 'timeout']}</p>

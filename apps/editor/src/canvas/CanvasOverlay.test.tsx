@@ -337,6 +337,25 @@ describe('canvas overlay at 50% zoom', () => {
     expect(screen.getByTestId('resize-handle-se').style.width).toBe('16px');
   });
 
+  it('hides the middle handles on an axis under 24 screen px, never the corners', () => {
+    const { canvas } = half();
+    const shown = () =>
+      screen
+        .getAllByTestId(/^resize-handle-/)
+        .map((handle) => handle.dataset['handle'])
+        .sort();
+    // q: 23.5 × 24 screen px, too narrow for n and s, just tall enough for e and w.
+    act(() => canvas.setState({ rects: { ...RECTS, q: r(300, 300, 47, 48) } }));
+    act(() => selectionStore.getState().select(['q']));
+    expect(shown()).toEqual(['e', 'ne', 'nw', 'se', 'sw', 'w']);
+    // t1: 200 × 15 screen px.
+    act(() => selectionStore.getState().select(['t1']));
+    expect(shown()).toEqual(['n', 'ne', 'nw', 's', 'se', 'sw']);
+    // p: 50 × 25 screen px, all eight.
+    act(() => selectionStore.getState().select(['p']));
+    expect(shown()).toHaveLength(8);
+  });
+
   it('snaps within 4 screen px, which is 8 document px', () => {
     const { store, overlay } = half();
     // p's right edge 110 + 184 = 294 lands 6 document px (3 screen px) from q's left edge 300.
