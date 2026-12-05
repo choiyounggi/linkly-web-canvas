@@ -8,8 +8,10 @@ import { CanvasArea } from '../shell/CanvasArea';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
+import { createCanvasCommands, createGestureSlot } from './canvasCommands';
 import { CanvasDndProvider } from './CanvasDndProvider';
 import { createCanvasStore } from './canvasStore';
+import type { CanvasController } from './useCanvasController';
 import { createViewStore } from './viewStore';
 
 const r = (x: number, y: number, width: number, height: number): Rect => ({ x, y, width, height });
@@ -52,6 +54,19 @@ function setup({ allowed = true } = {}) {
   const store = createEditorStore({ doc: document_() });
   const canvas = createCanvasStore();
   const view = createViewStore();
+  // The keymap's commands, shared with the overlay as EditorShell does.
+  const gesture = createGestureSlot();
+  const bridge: CanvasController['bridge'] = { current: null };
+  const commands = createCanvasCommands({
+    editor: store,
+    selection: selectionStore,
+    canvas,
+    view,
+    gesture,
+    getBridge: () => bridge.current,
+    isEditingAllowed: () => allowed,
+  });
+  const controller: CanvasController = { commands, gesture, bridge, setEditingAllowed() {} };
   const wrapper = ({ children }: { children: ReactNode }) => (
     <EditorStoreProvider store={store}>
       <EditingAllowedContext value={allowed}>
@@ -59,12 +74,20 @@ function setup({ allowed = true } = {}) {
       </EditingAllowedContext>
     </EditorStoreProvider>
   );
-  render(<CanvasArea breakpoint="desktop" canvasStore={canvas} viewStore={view} />, { wrapper });
+  render(
+    <CanvasArea
+      breakpoint="desktop"
+      canvasStore={canvas}
+      viewStore={view}
+      controller={controller}
+    />,
+    { wrapper },
+  );
   // The bridge resets the canvas store when it starts: the runtime "answers" after that.
   act(() => canvas.setState({ status: 'ready', rects: RECTS, palette: [] }));
   const overlay = screen.getByTestId('canvas-overlay');
   const dispatch = vi.spyOn(store.getState(), 'dispatch');
-  return { store, canvas, view, overlay, dispatch };
+  return { store, canvas, view, overlay, dispatch, commands, gesture };
 }
 
 const at = (x: number, y: number, extra: Record<string, unknown> = {}) => ({
@@ -87,7 +110,27 @@ const click = (target: Element, x: number, y: number, extra = {}) => {
   fireEvent.pointerUp(target, at(x, y, extra));
 };
 
+/** Holds animation frames until `run()`, so a drag's flush happens only when a test says. */
+function holdFrames() {
+  const pending = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    pending.set(++next, callback);
+    return next;
+  });
+  const cancelled = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    pending.delete(id);
+  });
+  const run = () => {
+    const callbacks = [...pending.values()];
+    pending.clear();
+    act(() => callbacks.forEach((callback) => callback(0)));
+  };
+  return { run, cancelled, pending };
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   act(() => {
     selectionStore.getState().clear();
     selectionStore.getState().setHovered(null);
@@ -210,5 +253,98 @@ describe('canvas overlay drags', () => {
     drag(overlay, [50, 10], [50, 70]);
     expect(dispatch).not.toHaveBeenCalled();
     expect(screen.queryByTestId('resize-handle-se')).toBeNull();
+  });
+});
+
+describe('canvas overlay while a drag holds a transaction', () => {
+  it('rolls the drag back and cancels its frame when the overlay goes away mid-drag', () => {
+    const frames = holdFrames();
+    const { store, canvas, overlay, dispatch, gesture } = setup();
+    drag(overlay, [50, 130], [73, 135]);
+    frames.run();
+    const afterFirst = store.getState().doc;
+    expect(afterFirst.nodes['p']?.style).toMatchObject({ x: 33, y: 15 });
+
+    fireEvent.pointerDown(overlay, at(50, 130));
+    fireEvent.pointerMove(overlay, at(90, 140));
+    frames.run();
+    fireEvent.pointerMove(overlay, at(120, 150));
+    expect(store.getState().transaction).not.toBeNull();
+    expect(frames.pending.size).toBe(1);
+    const calls = dispatch.mock.calls.length;
+    frames.cancelled.mockClear();
+
+    // The runtime navigated away: the overlay unmounts with no pointerup.
+    act(() => canvas.setState({ status: 'failed', failure: 'navigated' }));
+    expect(screen.queryByTestId('canvas-overlay')).toBeNull();
+    expect(store.getState().transaction).toBeNull();
+    expect(frames.cancelled).toHaveBeenCalledTimes(1);
+    expect(frames.pending.size).toBe(0);
+    expect(store.getState().doc.nodes['p']).toEqual(afterFirst.nodes['p']);
+    expect(gesture.cancel()).toBe(false);
+    frames.run();
+    expect(dispatch.mock.calls.length).toBe(calls);
+
+    expect(store.getState().undo().ok).toBe(true);
+    expect(store.getState().doc.nodes['p']?.style).toMatchObject({ x: 10, y: 10 });
+  });
+
+  it('makes no op from Delete, ⌘D, arrows, Enter or a palette insert during a free move', () => {
+    const frames = holdFrames();
+    const { store, overlay, dispatch, commands } = setup();
+    const before = store.getState().doc;
+    fireEvent.pointerDown(overlay, at(50, 130));
+    fireEvent.pointerMove(overlay, at(73, 135));
+    expect(store.getState().transaction).not.toBeNull();
+    expect(selectionStore.getState().selected).toEqual(['p']);
+
+    commands.deleteSelection();
+    commands.duplicate();
+    commands.nudge('ArrowRight', true);
+    expect(commands.startTextEdit('t1')).toBe(false);
+    expect(commands.insertFromPalette('frame')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    // The drag's own flush still goes through.
+    frames.run();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(overlay, at(73, 135));
+    expect(store.getState().transaction).toBeNull();
+    expect(store.getState().doc.nodes['p']?.style).toMatchObject({ x: 33, y: 15 });
+    expect(store.getState().undoStack).toHaveLength(1);
+
+    store.getState().undo();
+    expect(store.getState().doc.nodes).toEqual(before.nodes);
+  });
+});
+
+describe('canvas overlay at 50% zoom', () => {
+  // jsdom puts the frame at client (0, 0): client px = document px × 0.5.
+  const half = () => {
+    const result = setup();
+    act(() => result.view.setState({ zoom: 0.5 }));
+    return result;
+  };
+
+  it('turns client px into document px for clicks, and keeps handles 8 screen px', () => {
+    const { overlay } = half();
+    // Client (25, 20) is document (50, 40): t2. At zoom 1 it would be t1.
+    click(overlay, 25, 20);
+    expect(selectionStore.getState().selected).toEqual(['t2']);
+    click(overlay, 25, 65);
+    expect(selectionStore.getState().selected).toEqual(['p']);
+    // 16 document px × 0.5 = 8 screen px.
+    expect(screen.getByTestId('resize-handle-se').style.width).toBe('16px');
+  });
+
+  it('snaps within 4 screen px, which is 8 document px', () => {
+    const { store, overlay } = half();
+    // p's right edge 110 + 184 = 294 lands 6 document px (3 screen px) from q's left edge 300.
+    fireEvent.pointerDown(overlay, at(25, 65));
+    fireEvent.pointerMove(overlay, at(70, 65));
+    fireEvent.pointerMove(overlay, at(117, 65));
+    expect(screen.getAllByTestId('canvas-snap-guide')).toHaveLength(1);
+    fireEvent.pointerUp(overlay, at(117, 65));
+    expect(store.getState().doc.nodes['p']?.style.x).toBe(10 + 184 + 6);
   });
 });

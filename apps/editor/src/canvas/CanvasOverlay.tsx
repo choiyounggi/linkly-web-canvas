@@ -5,7 +5,14 @@
 import type { Rect } from '@linkly/canvas-runtime/protocol';
 import { useDndMonitor, type DragMoveEvent } from '@dnd-kit/core';
 import type { CanvasDocument, NodeId, Op } from '@linkly/ir';
-import { useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
 import { useStore } from 'zustand';
 import { effectiveStyle, isEffectivelyLocked, styleOpAt } from '../model/nodeModel';
 import type { PaletteDragData } from '../palette/Palette';
@@ -87,6 +94,14 @@ interface View {
 }
 
 const EMPTY_VIEW: View = { marquee: null, insertion: null, guides: [], sized: null };
+
+/** A scheduled flush, with the API that scheduled it: the two id spaces are separate. */
+type FrameHandle = { api: 'animationFrame' | 'timeout'; id: number };
+
+function cancelFrame(handle: FrameHandle): void {
+  if (handle.api === 'animationFrame') window.cancelAnimationFrame(handle.id);
+  else window.clearTimeout(handle.id);
+}
 
 const HANDLE_POS: Record<ResizeHandle, [number, number]> = {
   n: [0.5, 0],
@@ -190,7 +205,7 @@ export function CanvasOverlay({
   const hovered = useStore(selection, (state) => state.hovered);
   const [view, setView] = useState<View>(EMPTY_VIEW);
   const gesture = useRef<Gesture | null>(null);
-  const frame = useRef<number | null>(null);
+  const frame = useRef<FrameHandle | null>(null);
 
   const toDoc = (clientX: number, clientY: number): Point => {
     const rect = frameRef.current?.getBoundingClientRect();
@@ -211,17 +226,37 @@ export function CanvasOverlay({
     if (frame.current !== null) return;
     frame.current =
       typeof window.requestAnimationFrame === 'function'
-        ? window.requestAnimationFrame(flush)
-        : window.setTimeout(flush, 16);
+        ? { api: 'animationFrame', id: window.requestAnimationFrame(flush) }
+        : { api: 'timeout', id: window.setTimeout(flush, 16) };
   };
 
   const stopFrame = (): void => {
     if (frame.current === null) return;
-    if (typeof window.cancelAnimationFrame === 'function')
-      window.cancelAnimationFrame(frame.current);
-    window.clearTimeout(frame.current);
+    cancelFrame(frame.current);
     frame.current = null;
   };
+
+  // Unmounted mid-gesture (the runtime failed, the root went away, 다시 시도):
+  // no pointerup will come, so drop the pending flush and roll back the drag's
+  // transaction, or undo, redo and autosave stay blocked by it.
+  useEffect(() => {
+    const scheduled = frame;
+    const inProgress = gesture;
+    return () => {
+      if (scheduled.current !== null) cancelFrame(scheduled.current);
+      scheduled.current = null;
+      const current = inProgress.current;
+      inProgress.current = null;
+      if (current === null) return;
+      gestureSlot.register(null);
+      if (
+        (current.kind === 'freeMove' || current.kind === 'resize') &&
+        editor.getState().transaction !== null
+      ) {
+        editor.getState().cancelTransaction();
+      }
+    };
+  }, [editor, gestureSlot]);
 
   const end = (): void => {
     gesture.current = null;

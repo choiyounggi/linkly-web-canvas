@@ -116,6 +116,20 @@ describe('installKeymap', () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
+  it('ignores Delete typed into an input inside a selection scope', () => {
+    const remove = vi.fn();
+    setup({ delete: remove });
+    const tree = document.createElement('div');
+    tree.dataset['keymapScope'] = 'selection';
+    const rename = document.createElement('input');
+    tree.append(rename);
+    document.body.append(tree);
+    rename.focus();
+    const event = press({ key: 'Delete' }, rename);
+    expect(remove).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('ignores keys during IME composition (한글 입력) and already handled keys', () => {
     const remove = vi.fn();
     const nudge = vi.fn();

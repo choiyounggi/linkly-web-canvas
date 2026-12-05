@@ -140,6 +140,13 @@ describe('computeInsertionIndex', () => {
     expect(computeInsertionIndex(column, stacked, { x: 50, y: 99 })).toBe(3);
   });
 
+  it('puts a point exactly on a child centre after that child', () => {
+    // stacked[1] centre y = 30; cells[0] centre (25, 25).
+    expect(computeInsertionIndex(column, stacked, { x: 50, y: 30 })).toBe(2);
+    const cells = [r(0, 0, 50, 50), r(50, 0, 50, 50)];
+    expect(computeInsertionIndex(grid, cells, { x: 25, y: 25 })).toBe(1);
+  });
+
   it('uses x in a row', () => {
     const inRow = [r(0, 0, 20, 20), r(20, 0, 20, 20)];
     expect(computeInsertionIndex(row, inRow, { x: 25, y: 300 })).toBe(1);
@@ -184,6 +191,12 @@ describe('computeSnap', () => {
     const result = computeSnap(r(203, 300, 40, 40), [sibling], 4);
     expect(result.dx).toBe(-3); // left edge 203 → sibling's right edge 200
     expect(result.dy).toBe(0);
+    expect(result.guides).toEqual([{ axis: 'x', at: 200, from: 100, to: 340 }]);
+  });
+
+  it('snaps at exactly the threshold', () => {
+    const result = computeSnap(r(204, 300, 40, 40), [sibling], 4);
+    expect(result.dx).toBe(-4);
     expect(result.guides).toEqual([{ axis: 'x', at: 200, from: 100, to: 340 }]);
   });
 

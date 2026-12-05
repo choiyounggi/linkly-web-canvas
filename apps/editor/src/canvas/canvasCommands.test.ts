@@ -17,9 +17,13 @@ const BUTTON: PaletteEntry = {
   props: { label: { type: 'text', default: '버튼' } },
 };
 
-function setup({ allowed = true, ready = true, locked = false } = {}) {
+function setup({ allowed = true, ready = true, locked = false, free = false } = {}) {
   const doc = smallDocument();
   if (locked) doc.nodes['b'] = frame('b', { meta: { locked: true } });
+  if (free) {
+    doc.nodes['b'] = frame('b', { layout: { mode: 'free' }, children: ['c'] });
+    doc.nodes['c'] = frame('c', { style: { x: 5, y: 7 } });
+  }
   const editor = createEditorStore({ doc });
   const selection = createSelectionStore();
   const canvas = createCanvasStore();
@@ -63,6 +67,33 @@ describe('canvas commands', () => {
     commands.nudge('ArrowDown', false);
     commands.duplicate();
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('nudges by 10 with Shift and by 1 without', () => {
+    const { editor, selection, commands } = setup({ free: true });
+    selection.getState().select(['c']);
+    commands.nudge('ArrowRight', true);
+    expect(editor.getState().doc.nodes['c']?.style).toMatchObject({ x: 15, y: 7 });
+    commands.nudge('ArrowRight', false);
+    commands.nudge('ArrowUp', true);
+    expect(editor.getState().doc.nodes['c']?.style).toMatchObject({ x: 16, y: -3 });
+  });
+
+  it('makes no op from the key and palette commands while a transaction is open', () => {
+    const { editor, selection, commands, dispatch, bridge } = setup({ free: true });
+    selection.getState().select(['c']);
+    expect(editor.getState().beginTransaction('이동').ok).toBe(true);
+    commands.deleteSelection();
+    commands.duplicate();
+    commands.nudge('ArrowRight', false);
+    expect(commands.startTextEdit('label')).toBe(false);
+    expect(commands.insertFromPalette('stack')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(bridge.startTextEdit).not.toHaveBeenCalled();
+
+    editor.getState().cancelTransaction();
+    commands.deleteSelection();
+    expect(editor.getState().doc.nodes['c']).toBeUndefined();
   });
 
   it('makes no op from Delete when editing is not allowed or the runtime is not ready', () => {

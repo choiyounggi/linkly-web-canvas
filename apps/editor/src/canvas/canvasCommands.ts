@@ -1,5 +1,6 @@
 // Canvas edits wired to the stores: what the keymap, the palette and the
-// overlay call. Every command that makes ops checks canEdit() first.
+// overlay call. Every command that makes ops checks canEdit() first; the
+// keyboard and palette ones also wait for a drag's transaction to end.
 import { createId, type CanvasNode, type NodeId } from '@linkly/ir';
 import type { SelectionStore } from '../selection/selectionStore';
 import type { EditorStore } from '../store';
@@ -94,6 +95,11 @@ export function createCanvasCommands({
   newId = () => createId('n'),
 }: CanvasCommandDeps): CanvasCommands {
   const canEdit = () => isEditingAllowed() && canvas.getState().status === 'ready';
+  /**
+   * canEdit() and no transaction open. A drag keeps one open while it moves:
+   * a key or palette op then would land inside it. Not for the drag's own ops.
+   */
+  const canKeyEdit = () => canEdit() && editor.getState().transaction === null;
   const selected = () => selection.getState().selected;
 
   /** Where Enter on a palette item inserts: into the selected container, after a selected leaf, or at the root's end. */
@@ -122,25 +128,25 @@ export function createCanvasCommands({
       if (isEditingAllowed()) editor.getState().redo();
     },
     deleteSelection() {
-      if (!canEdit()) return;
+      if (!canKeyEdit()) return;
       const { doc, getParent, dispatch } = editor.getState();
       const ops = deleteOps(doc, selected(), getParent);
       if (ops.length > 0) dispatch(ops);
     },
     nudge(key, large) {
-      if (!canEdit()) return;
+      if (!canKeyEdit()) return;
       const { doc, getParent, breakpoint, dispatch } = editor.getState();
       const ops = nudgeOps(doc, selected(), getParent, breakpoint, key, large ? 10 : 1);
       if (ops.length > 0) dispatch(ops);
     },
     duplicate() {
-      if (!canEdit()) return;
+      if (!canKeyEdit()) return;
       const { doc, getParent, breakpoint, dispatch } = editor.getState();
       const { ops, copies } = duplicateOps(doc, selected(), getParent, breakpoint, newId);
       if (ops.length > 0 && dispatch(ops).ok) selection.getState().select(copies, 'replace');
     },
     startTextEdit(id) {
-      if (!canEdit()) return false;
+      if (!canKeyEdit()) return false;
       const target = id ?? selected().at(-1);
       const bridge = getBridge();
       if (target === undefined || bridge === null) return false;
@@ -176,7 +182,7 @@ export function createCanvasCommands({
       else selection.getState().select(next, 'replace');
     },
     insertFromPalette(entryId, at) {
-      if (!canEdit()) return null;
+      if (!canKeyEdit()) return null;
       const entry = resolveCreatableEntry(entryId, canvas.getState().palette);
       const point = at ?? defaultInsertPoint();
       if (entry === null || point === null) return null;
