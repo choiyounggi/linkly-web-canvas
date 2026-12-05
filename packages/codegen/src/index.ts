@@ -7,4 +7,5 @@ export {
   type GeneratedPage,
   type GeneratePageOptions,
 } from './generate';
+export { planPageWrite, type WriteConflict, type WritePlan } from './plan';
 export { ALLOWED_TAGS } from './tags';

@@ -8,7 +8,17 @@ import {
 import type { Registry } from '@linkly/registry';
 import { compileNodeCss, StyleError } from '@linkly/style';
 import ts from 'typescript';
+import {
+  addBinding,
+  bindTypeNode,
+  bindTypeOf,
+  usesNode,
+  type BindTree,
+  type BindType,
+} from './bindings';
+import { developerSource } from './developer';
 import { CodegenError } from './errors';
+import { commentStyleFor, withHeader } from './header';
 import {
   byCodeUnit,
   camelCase,
@@ -16,7 +26,8 @@ import {
   createClassNamer,
   pageComponentName,
 } from './names';
-import { formatTsx, printStatements } from './print';
+import { formatTsx, printNode, printStatements } from './print';
+import { eventType, nativeEventType } from './signature';
 import { isVoidTag, safeTag } from './tags';
 import {
   fixedAttributeValue,
@@ -33,6 +44,11 @@ export interface GeneratedFile {
   /** Relative to the project root, e.g. `src/pages/Login/Login.view.tsx`. */
   path: string;
   content: string;
+  /**
+   * `generated`: rewritten on every generation, starts with an lc-hash header.
+   * `developer`: written only when missing, then owned by the developer.
+   */
+  kind: 'generated' | 'developer';
 }
 
 export interface GeneratedPage {
@@ -71,9 +87,19 @@ interface Context {
   classes: Map<NodeId, string | null>;
   css: string[];
   imports: Map<string, ImportUse>;
-  /** Top-level binding names and handler names → the node that first used them. */
-  binds: Map<string, NodeId>;
-  handlers: Map<string, NodeId>;
+  /** Binding paths by top-level name, with the types each use needs. */
+  binds: Map<string, BindTree>;
+  /** Handler names → the node that first used them and their type. */
+  handlers: Map<string, Handler>;
+}
+
+interface Handler {
+  nodeId: NodeId;
+  type: ts.FunctionTypeNode;
+  /** The printed type, to compare two uses. */
+  text: string;
+  /** Uses `SyntheticEvent` from react. */
+  native: boolean;
 }
 
 /** Event props a native node may get: `onClick`, `onMouseEnter`, … */
@@ -153,7 +179,7 @@ const classAttr = (cls: string | undefined): ts.JsxAttribute[] =>
         ),
       ];
 
-function useBinding(ctx: Context, node: CanvasNode, parts: string[]): void {
+function useBinding(ctx: Context, node: CanvasNode, parts: string[], type: BindType): void {
   const top = parts[0] as string;
   if (ctx.handlers.has(top)) {
     throw new CodegenError(
@@ -162,10 +188,11 @@ function useBinding(ctx: Context, node: CanvasNode, parts: string[]): void {
       node.id,
     );
   }
-  if (!ctx.binds.has(top)) ctx.binds.set(top, node.id);
+  addBinding(ctx.binds, parts, type, node.id);
 }
 
-function resolveProp(ctx: Context, node: CanvasNode, value: unknown): Resolved {
+/** A prop value; a binding is recorded as needing `type`. */
+function resolveProp(ctx: Context, node: CanvasNode, value: unknown, type: BindType): Resolved {
   const resolved = resolve(value, ctx.doc.tokens, (path) => {
     throw new CodegenError(
       'INVALID_BINDING',
@@ -173,13 +200,19 @@ function resolveProp(ctx: Context, node: CanvasNode, value: unknown): Resolved {
       node.id,
     );
   });
-  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts);
+  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts, type);
   return resolved;
 }
 
 /** The attribute for one prop value, or nothing when the value is left out. */
-function propAttr(ctx: Context, node: CanvasNode, name: string, value: unknown): ts.JsxAttribute[] {
-  const resolved = resolveProp(ctx, node, value);
+function propAttr(
+  ctx: Context,
+  node: CanvasNode,
+  name: string,
+  value: unknown,
+  type: BindType,
+): ts.JsxAttribute[] {
+  const resolved = resolveProp(ctx, node, value, type);
   if (resolved.kind === 'omit') return [];
   if (resolved.kind === 'bind') {
     return [attr(name, f.createJsxExpression(undefined, propsAccess(resolved.parts)))];
@@ -188,16 +221,24 @@ function propAttr(ctx: Context, node: CanvasNode, name: string, value: unknown):
   return jsxValue === null ? [] : [attr(name, jsxValue)];
 }
 
-/** `onClick={props.onCreate}` for each allowed event, sorted by event name. */
+/** An event the node may have: its handler type, read only when the node uses the event. */
+type EventType = { type: () => ts.FunctionTypeNode; native: boolean };
+
+/**
+ * `onClick={props.onCreate}` for each event `typeOf` allows, sorted by event
+ * name. A handler used again must have the same type, else
+ * HANDLER_SIGNATURE_CONFLICT.
+ */
 function eventAttrs(
   ctx: Context,
   node: CanvasNode,
-  allowed: (event: string) => boolean,
+  typeOf: (event: string) => EventType | undefined,
 ): ts.JsxAttribute[] {
   const out: ts.JsxAttribute[] = [];
   const events = Object.entries(node.events ?? {}).sort(([a], [b]) => byCodeUnit(a, b));
   for (const [event, handler] of events) {
-    if (!allowed(event)) continue;
+    const eventKind = typeOf(event);
+    if (eventKind === undefined) continue;
     if (!isValidHandlerName(handler) || ctx.binds.has(handler)) {
       throw new CodegenError(
         'INVALID_BINDING',
@@ -205,14 +246,27 @@ function eventAttrs(
         node.id,
       );
     }
-    if (!ctx.handlers.has(handler)) ctx.handlers.set(handler, node.id);
+    const type = eventKind.type();
+    const text = printNode(type);
+    const known = ctx.handlers.get(handler);
+    if (known === undefined) {
+      ctx.handlers.set(handler, { nodeId: node.id, type, text, native: eventKind.native });
+    } else if (known.text !== text) {
+      throw new CodegenError(
+        'HANDLER_SIGNATURE_CONFLICT',
+        `handler ${handler} is ${known.text} on node ${known.nodeId} but ${text} on node ${node.id}`,
+        node.id,
+      );
+    }
     out.push(attr(event, f.createJsxExpression(undefined, propsAccess([handler]))));
   }
   return out;
 }
 
+const NATIVE_EVENT_TYPE: EventType = { type: nativeEventType, native: true };
+
 const nativeEvents = (ctx: Context, node: CanvasNode): ts.JsxAttribute[] =>
-  eventAttrs(ctx, node, (event) => NATIVE_EVENT.test(event));
+  eventAttrs(ctx, node, (event) => (NATIVE_EVENT.test(event) ? NATIVE_EVENT_TYPE : undefined));
 
 const element = (tag: Tag, attrs: ts.JsxAttribute[], children: JsxDraft[]): JsxElementDraft => ({
   type: 'element',
@@ -231,7 +285,7 @@ function childDrafts(ctx: Context, node: CanvasNode, stack: readonly string[]): 
 /** `src` and `alt` like the renderer: a string, a binding, or '' for anything else. */
 function imageAttr(ctx: Context, node: CanvasNode, key: 'src' | 'alt'): ts.JsxAttribute[] {
   const resolved: Resolved = Object.hasOwn(node.props, key)
-    ? resolveProp(ctx, node, node.props[key])
+    ? resolveProp(ctx, node, node.props[key], { kind: 'string' })
     : { kind: 'omit' };
   if (resolved.kind === 'bind') {
     return [attr(key, f.createJsxExpression(undefined, propsAccess(resolved.parts)))];
@@ -275,9 +329,16 @@ function packDrafts(
     if ((name === 'className' && !wrapped) || (name === 'children' && ownChildren)) {
       continue;
     }
-    attrs.push(...propAttr(ctx, node, name, node.props[name]));
+    attrs.push(...propAttr(ctx, node, name, node.props[name], bindTypeOf(spec)));
   }
-  attrs.push(...eventAttrs(ctx, node, (event) => manifest.props[event]?.type === 'event'));
+  attrs.push(
+    ...eventAttrs(ctx, node, (event) => {
+      const spec = lookup(manifest.props, event);
+      return spec?.type === 'event'
+        ? { type: () => eventType(spec.signature, node.id), native: false }
+        : undefined;
+    }),
+  );
   const component = element({ kind: 'component', key }, attrs, children);
   return [wrapped ? element(intrinsic('div'), classAttr(cls), [component]) : component];
 }
@@ -383,17 +444,28 @@ const capitalize = (name: string): string => name.charAt(0).toUpperCase() + name
  * Local names for the imported components. In importPath order, the first
  * import of an export name keeps it; a later one with the same name, or a
  * name JSX would read as an HTML tag (lowercase), becomes `<Name><n>` (n
- * from 2) avoiding every other name in the file. Throws INVALID_PAGE_NAME
+ * from 2) avoiding every other name in the file. So does a name in
+ * `avoided` (the react types the file imports). Throws INVALID_PAGE_NAME
  * when a kept name is the page's View or ViewProps name.
  */
-function importNames(uses: ImportUse[], reserved: readonly string[]): Map<string, string> {
+function importNames(
+  uses: ImportUse[],
+  reserved: readonly string[],
+  avoided: readonly string[],
+): Map<string, string> {
   const sorted = [...uses].sort(
     (a, b) => byCodeUnit(a.importPath, b.importPath) || byCodeUnit(a.exportName, b.exportName),
   );
   const kept = new Set<ImportUse>();
   const keptNames = new Set<string>();
   for (const use of sorted) {
-    if (/^[a-z]/.test(use.exportName) || keptNames.has(use.exportName)) continue;
+    if (
+      /^[a-z]/.test(use.exportName) ||
+      keptNames.has(use.exportName) ||
+      avoided.includes(use.exportName)
+    ) {
+      continue;
+    }
     if (reserved.includes(use.exportName)) {
       throw new CodegenError(
         'INVALID_PAGE_NAME',
@@ -404,7 +476,7 @@ function importNames(uses: ImportUse[], reserved: readonly string[]): Map<string
     kept.add(use);
     keptNames.add(use.exportName);
   }
-  const taken = new Set<string>([...reserved, 'styles', 'props', ...keptNames]);
+  const taken = new Set<string>([...reserved, ...avoided, 'styles', 'props', ...keptNames]);
   const names = new Map<string, string>();
   for (const use of sorted) {
     let name = use.exportName;
@@ -420,8 +492,10 @@ function importNames(uses: ImportUse[], reserved: readonly string[]): Map<string
   return names;
 }
 
+/** `import styles`, `import type { … } from 'react'` when `reactTypes` is not empty, then components by path. */
 function importStatements(
   cssFile: string,
+  reactTypes: readonly string[],
   uses: ImportUse[],
   names: Map<string, string>,
 ): ts.Statement[] {
@@ -433,8 +507,27 @@ function importStatements(
     f.createImportClause(undefined, f.createIdentifier('styles'), undefined),
     f.createStringLiteral(`./${cssFile}`),
   );
+  const react =
+    reactTypes.length === 0
+      ? []
+      : [
+          f.createImportDeclaration(
+            undefined,
+            f.createImportClause(
+              ts.SyntaxKind.TypeKeyword,
+              undefined,
+              f.createNamedImports(
+                reactTypes.map((name) =>
+                  f.createImportSpecifier(false, undefined, f.createIdentifier(name)),
+                ),
+              ),
+            ),
+            f.createStringLiteral('react'),
+          ),
+        ];
   return [
     styles,
+    ...react,
     ...paths.map((path) => {
       const specifiers = (byPath.get(path) ?? [])
         .sort((a, b) => byCodeUnit(a.exportName, b.exportName))
@@ -477,51 +570,36 @@ function stylesDeclaration(classNames: readonly string[]): ts.Statement[] {
   return [styles, f.createExportAssignment(undefined, undefined, f.createIdentifier('styles'))];
 }
 
-const anyType = (): ts.TypeNode => f.createKeywordTypeNode(ts.SyntaxKind.AnyKeyword);
-
-/** Bindings as required `any`, handlers as optional `(...args: any[]) => void`, sorted by name. */
+/** Bindings as required props of their types, handlers as optional props, sorted by name. */
 function propsInterface(ctx: Context, name: string): ts.InterfaceDeclaration {
   const members = [
-    ...[...ctx.binds.keys()].map((bind) =>
-      f.createPropertySignature(undefined, bind, undefined, anyType()),
+    ...[...ctx.binds].map(([bind, tree]) =>
+      f.createPropertySignature(undefined, bind, undefined, bindTypeNode(tree)),
     ),
-    ...[...ctx.handlers.keys()].map((handler) =>
+    ...[...ctx.handlers].map(([handler, { type }]) =>
       f.createPropertySignature(
         undefined,
         handler,
         f.createToken(ts.SyntaxKind.QuestionToken),
-        f.createFunctionTypeNode(
-          undefined,
-          [
-            f.createParameterDeclaration(
-              undefined,
-              f.createToken(ts.SyntaxKind.DotDotDotToken),
-              'args',
-              undefined,
-              f.createArrayTypeNode(anyType()),
-            ),
-          ],
-          f.createKeywordTypeNode(ts.SyntaxKind.VoidKeyword),
-        ),
+        type,
       ),
     ),
   ].sort((a, b) => byCodeUnit((a.name as ts.Identifier).text, (b.name as ts.Identifier).text));
-  const declaration = f.createInterfaceDeclaration(
+  return f.createInterfaceDeclaration(
     [f.createModifier(ts.SyntaxKind.ExportKeyword)],
     name,
     undefined,
     undefined,
     members,
   );
-  if (members.length > 0) {
-    ts.addSyntheticLeadingComment(
-      declaration,
-      ts.SyntaxKind.SingleLineCommentTrivia,
-      ' any 타입은 T2.3에서 매니페스트 signature와 데이터 모양으로 정교화한다.',
-      true,
-    );
-  }
-  return declaration;
+}
+
+/** The react types the view refers to, sorted. */
+function reactTypesOf(ctx: Context): string[] {
+  const out: string[] = [];
+  if ([...ctx.binds.values()].some(usesNode)) out.push('ReactNode');
+  if ([...ctx.handlers.values()].some((handler) => handler.native)) out.push('SyntheticEvent');
+  return out;
 }
 
 /** `{/* text *\/}`: an empty JSX expression carrying a block comment. */
@@ -561,10 +639,11 @@ function toTs(draft: JsxDraft, names: Map<string, string>): ts.JsxChild {
 }
 
 /**
- * One page as a view component, its CSS Module and the module's types:
- * `src/pages/<Name>/<Name>.view.tsx`, `<Name>.module.css` and `<Name>.module.css.d.ts`.
- * Expects a document that passes `parseDocument`. The same document and
- * registry always give the same bytes.
+ * One page as a view component, its CSS Module and the module's types
+ * (`src/pages/<Name>/<Name>.view.tsx`, `<Name>.module.css`,
+ * `<Name>.module.css.d.ts`, each under an lc-hash header), then the
+ * developer file `<Name>.tsx`. Expects a document that passes
+ * `parseDocument`. The same document and registry always give the same bytes.
  */
 export async function generatePage(
   doc: CanvasDocument,
@@ -590,7 +669,8 @@ export async function generatePage(
   };
   const root = rootDraft(ctx, page.root);
   const uses = [...ctx.imports.values()];
-  const names = importNames(uses, [viewName, propsName]);
+  const reactTypes = reactTypesOf(ctx);
+  const names = importNames(uses, [viewName, propsName], reactTypes);
 
   const cssFile = `${name}.module.css`;
   const view = f.createFunctionDeclaration(
@@ -614,26 +694,31 @@ export async function generatePage(
     ),
   );
   const source = printStatements([
-    importStatements(cssFile, uses, names),
+    importStatements(cssFile, reactTypes, uses, names),
     [propsInterface(ctx, propsName)],
     [view],
   ]);
   const dir = `src/pages/${name}`;
   const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
+  const developer = developerSource(name, ctx.binds, ctx.handlers);
+  const generated = async (path: string, body: string): Promise<GeneratedFile> => ({
+    path,
+    content: await withHeader(body, commentStyleFor(path)),
+    kind: 'generated',
+  });
   return {
     name,
     files: [
-      { path: `${dir}/${name}.view.tsx`, content: await formatTsx(source, `${name}.view.tsx`) },
+      await generated(`${dir}/${name}.view.tsx`, await formatTsx(source, `${name}.view.tsx`)),
+      await generated(`${dir}/${cssFile}`, ctx.css.length === 0 ? '' : `${ctx.css.join('\n\n')}\n`),
+      await generated(
+        `${dir}/${cssFile}.d.ts`,
+        await formatTsx(printStatements([stylesDeclaration(classNames)]), `${cssFile}.d.ts`),
+      ),
       {
-        path: `${dir}/${cssFile}`,
-        content: ctx.css.length === 0 ? '' : `${ctx.css.join('\n\n')}\n`,
-      },
-      {
-        path: `${dir}/${cssFile}.d.ts`,
-        content: await formatTsx(
-          printStatements([stylesDeclaration(classNames)]),
-          `${cssFile}.d.ts`,
-        ),
+        path: `${dir}/${name}.tsx`,
+        content: await formatTsx(developer, `${name}.tsx`),
+        kind: 'developer',
       },
     ],
   };

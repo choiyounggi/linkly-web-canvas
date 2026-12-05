@@ -1,0 +1,8 @@
+import { LoginView } from './Login.view';
+
+export function Login() {
+  const onLogin = () => {
+    // TODO: onLogin 처리
+  };
+  return <LoginView onLogin={onLogin} />;
+}

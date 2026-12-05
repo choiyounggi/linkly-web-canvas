@@ -1,12 +1,13 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 8ddf0f3250dfd3d7
 import styles from './Login.module.css';
 import { Button } from '@/design/components/Button';
 import { Heading } from '@/design/components/Heading';
 import { Input } from '@/design/components/Input';
 import { Link } from '@/design/components/Link';
 
-// any 타입은 T2.3에서 매니페스트 signature와 데이터 모양으로 정교화한다.
 export interface LoginViewProps {
-  onLogin?: (...args: any[]) => void;
+  onLogin?: () => void;
 }
 
 export function LoginView(props: LoginViewProps) {

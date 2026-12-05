@@ -1,0 +1,5 @@
+import { FeaturesView } from './Features.view';
+
+export function Features() {
+  return <FeaturesView />;
+}

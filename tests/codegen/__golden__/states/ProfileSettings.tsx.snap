@@ -1,0 +1,22 @@
+import { ProfileSettingsView, type ProfileSettingsViewProps } from './ProfileSettings.view';
+
+export function ProfileSettings() {
+  // TODO: API 연결
+  const saving: ProfileSettingsViewProps['saving'] = false;
+  // TODO: API 연결
+  const user: ProfileSettingsViewProps['user'] = { name: '', nickname: '' };
+  const onNicknameChange = () => {
+    // TODO: onNicknameChange 처리
+  };
+  const onSubmit = () => {
+    // TODO: onSubmit 처리
+  };
+  return (
+    <ProfileSettingsView
+      onNicknameChange={onNicknameChange}
+      onSubmit={onSubmit}
+      saving={saving}
+      user={user}
+    />
+  );
+}
