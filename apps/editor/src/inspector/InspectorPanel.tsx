@@ -49,7 +49,7 @@ export function InspectorPanel() {
       </div>
     );
   }
-  // Remounting per node drops half-typed values when the selection moves.
+  // Remounting per node: a value typed and not confirmed is confirmed to the old node on the way out.
   return <NodeInspector key={node.id} node={node} />;
 }
 

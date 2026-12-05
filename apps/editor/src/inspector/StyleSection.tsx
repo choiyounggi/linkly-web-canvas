@@ -118,6 +118,7 @@ export function StyleSection({
       parse={spec.parse}
       tokens={tokens}
       onChange={(value) => set(spec.key, value)}
+      target={breakpoint}
       {...(spec.tokenKind !== undefined && { tokenKind: spec.tokenKind })}
       {...override(spec.key)}
     />

@@ -393,6 +393,59 @@ describe('confirming', () => {
     expect(textbox('style.width').value).toBe('120');
   });
 
+  it('retyping the exact shown text makes no op, even for a default the node does not hold', async () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ props: {} });
+    const { dispatch, user } = setup({ doc });
+    expect(textbox('props.label').value).toBe('버튼');
+    await typeInto(user, 'props.label', '버튼{Enter}');
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(textbox('props.label').getAttribute('aria-invalid')).toBeNull();
+  });
+
+  it('sends a value typed on desktop to desktop when the breakpoint switches before confirming', async () => {
+    const { store, dispatch, user } = setup();
+    await typeInto(user, 'style.height', '999');
+    act(() => store.getState().setBreakpoint('tablet'));
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { height: 999 } }]);
+    expect(textbox('style.height').value).toBe('40');
+    await user.tab();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(store.getState().doc.nodes['w']?.style.height).toBe(999);
+    expect(store.getState().doc.nodes['w']?.responsive?.tablet?.height).toBe(40);
+  });
+
+  it('drops a value that does not parse when the breakpoint switches', async () => {
+    const { store, dispatch, user } = setup();
+    await typeInto(user, 'style.height', 'abc');
+    act(() => store.getState().setBreakpoint('tablet'));
+    expect(textbox('style.height').value).toBe('40');
+    expect(textbox('style.height').getAttribute('aria-invalid')).toBeNull();
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('sends a value typed and not confirmed to the old node when the selection moves', async () => {
+    const doc = makeDoc([frame('f2', { style: { width: 300 } })]);
+    const { dispatch, user } = setup({ doc, select: ['f'] });
+    await typeInto(user, 'style.width', '200');
+    act(() => selectionStore.getState().select(['f2']));
+    expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'f', patch: { width: 200 } }]);
+    expect(textbox('style.width').value).toBe('300');
+    await user.tab();
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a value that does not parse when the selection moves', async () => {
+    const doc = makeDoc([frame('f2')]);
+    const { dispatch, user } = setup({ doc, select: ['f'] });
+    await typeInto(user, 'style.width', 'abc');
+    act(() => selectionStore.getState().select(['f2']));
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('shows the previous value after undo', async () => {
     const { store, user } = setup();
     await typeInto(user, 'props.label', 'Go{Enter}');

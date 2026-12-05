@@ -282,6 +282,8 @@ interface ValueFieldProps<T> {
   tokens: CanvasDocument['tokens'];
   overridden?: boolean;
   onReset?: () => void;
+  /** Where `onChange` writes beyond the node; see CommitInput. */
+  target?: string;
 }
 
 /**
@@ -299,6 +301,7 @@ export function ValueField<T>({
   tokens,
   overridden,
   onReset,
+  target,
 }: ValueFieldProps<T>) {
   const id = useId();
   const resetProps = {
@@ -340,6 +343,7 @@ export function ValueField<T>({
           value={value === undefined || value === null ? '' : String(value)}
           parse={parse}
           onCommit={onChange}
+          {...(target !== undefined && { target })}
         />
         {tokenKind !== undefined && (
           <TokenPicker
