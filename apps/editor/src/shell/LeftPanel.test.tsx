@@ -2,10 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { staticPaletteSource } from '../palette/paletteSource';
+import { EditorStoreProvider } from '../store';
 import { LeftPanel } from './LeftPanel';
 import { LEFT_PANEL_COLLAPSED_KEY } from './leftPanelStorage';
 
-const renderPanel = () => render(<LeftPanel paletteSource={staticPaletteSource} />);
+const renderPanel = () =>
+  render(<LeftPanel paletteSource={staticPaletteSource} />, { wrapper: EditorStoreProvider });
 const toggle = () => screen.getByRole('button', { name: /^도구 모음 (접기|펼치기)$/ });
 const search = () => screen.getByLabelText('컴포넌트 검색') as HTMLInputElement;
 const itemNames = () => screen.queryAllByTestId('palette-item').map((item) => item.textContent);

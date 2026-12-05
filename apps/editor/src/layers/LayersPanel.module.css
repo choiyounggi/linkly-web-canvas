@@ -1,0 +1,140 @@
+/* The tree scrolls itself so only the rows in view need to exist (virtual scroll). */
+.tree {
+  position: relative;
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--space-1) 0;
+  user-select: none;
+}
+
+.tree[data-drop] {
+  cursor: grabbing;
+}
+
+.tree[data-drop='forbidden'] {
+  cursor: not-allowed;
+}
+
+.content {
+  position: relative;
+}
+
+.row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding-right: var(--space-1);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.row:hover,
+.row[data-hovered] {
+  background: var(--color-surface-hover);
+}
+
+.row[aria-selected='true'] {
+  background: var(--color-accent-weak);
+}
+
+.row[data-primary] {
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.row[data-dragging] {
+  background: var(--color-surface-raised);
+}
+
+/* Hidden here or by an ancestor: muted text, still readable (no opacity). */
+.row[data-hidden] .name {
+  color: var(--color-text-muted);
+  font-style: italic;
+}
+
+.spacer {
+  flex: none;
+  width: 24px;
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 2px;
+}
+
+/* 16px keeps iPad Safari from zooming the page when the field gets focus. */
+.nameInput {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-size: var(--font-size-lg);
+}
+
+.iconButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+}
+
+.iconButton:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.iconButton[data-on] {
+  color: var(--color-accent);
+}
+
+.iconButton:disabled {
+  cursor: not-allowed;
+}
+
+.inheritedLock {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.dropLine {
+  position: absolute;
+  right: var(--space-1);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-accent);
+  pointer-events: none;
+}
+
+.dropInside {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 28px;
+  border: 2px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  pointer-events: none;
+}
