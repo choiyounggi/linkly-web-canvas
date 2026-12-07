@@ -55,13 +55,31 @@ describe('EditorShell', () => {
     expect(label()).toBe('Tablet · 768px');
   });
 
-  it('shows the code and export buttons disabled with a "준비 중" hint', () => {
+  it('shows the zip export button and the 속성 | 코드 tabs, 속성 first', () => {
     render(<EditorShell />, { wrapper: EditorStoreProvider });
-    for (const name of ['코드 보기', '내보내기']) {
-      const button = screen.getByRole('button', { name }) as HTMLButtonElement;
-      expect(button.disabled).toBe(true);
-      expect(button.title).toBe('준비 중');
-    }
+    const zip = screen.getByRole('button', { name: 'zip 내보내기' }) as HTMLButtonElement;
+    expect(zip.disabled).toBe(false);
+    expect(screen.getByRole('tab', { name: '속성' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: '코드' }).getAttribute('aria-selected')).toBe('false');
+    // The old placeholders are gone.
+    expect(screen.queryByRole('button', { name: '코드 보기' })).toBeNull();
+  });
+
+  it('reports a zip failure from the given client next to the button', async () => {
+    const user = userEvent.setup();
+    const zip = vi.fn(async () => ({
+      id: 1,
+      ok: false as const,
+      error: { code: 'INTERNAL', message: 'Worker is not defined' },
+    }));
+    render(<EditorShell codegenClient={{ generate: vi.fn(), zip }} />, {
+      wrapper: EditorStoreProvider,
+    });
+    await user.click(screen.getByRole('button', { name: 'zip 내보내기' }));
+    expect(zip).toHaveBeenCalledTimes(1);
+    const error = screen.getByTestId('zip-export-error');
+    expect(error.textContent).toBe('코드 생성기가 멈췄습니다. 탭을 다시 열면 다시 시도합니다.');
+    expect(error.title).toBe('Worker is not defined');
   });
 
   it('shows the palette empty state when given an empty palette source', () => {
@@ -155,8 +173,17 @@ describe('EditorShell with persistence', () => {
     expect(screen.getByTestId('canvas-loading').textContent).toBe('문서를 불러오는 중…');
     expect(screen.queryByTestId('canvas-empty')).toBeNull();
     expect(screen.getByTestId('save-status').textContent).toBe('불러오는 중…');
+    // Nothing to export or generate yet.
+    expect(
+      (screen.getByRole('button', { name: 'zip 내보내기' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.getByTestId('codeview-blocked').textContent).toBe('프로젝트를 불러오는 중입니다');
 
     set({ phase: 'ready' });
+    expect(
+      (screen.getByRole('button', { name: 'zip 내보내기' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.queryByTestId('codeview-blocked')).toBeNull();
     expect(screen.queryByTestId('canvas-loading')).toBeNull();
     expect(screen.getByTestId('canvas-empty')).toBeTruthy();
     expect(screen.getByTestId('save-status').textContent).toBe('저장됨');

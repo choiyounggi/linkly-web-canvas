@@ -1,8 +1,9 @@
 // ui-gate.mjs <url> — exit 0 clean, 1 findings. Edit EXCLUSIVE for your screen.
 // Copied from the dev-loop wiki page frontend/design/rendered-ui-gate-for-agent-built-screens
 // (last_verified 2026-11-12). Local changes: imports `chromium` from @playwright/test (the
-// editor's declared dependency), closes each page, lists this screen's state pairs, and
-// requires the small-screen notice at 320px.
+// editor's declared dependency), closes each page, lists this screen's state pairs,
+// requires the small-screen notice at 320px, and clicks the UI_GATE_CLICK selectors
+// (comma-separated, in order) before checking at 1280px, e.g. to open the code tab.
 // Run with the dev server up: node apps/editor/e2e/ui-gate.mjs http://localhost:5173/
 /* global document, getComputedStyle */
 import { chromium } from '@playwright/test';
@@ -20,6 +21,7 @@ const EXCLUSIVE = [
   [testId('canvas-runtime-failed'), testId('canvas-runtime-loading')],
   [testId('canvas-runtime-loading'), testId('canvas-runtime-failed')],
   [testId('inspector-empty'), testId('inspector-field')],
+  [testId('codeview-blocked'), testId('codeview-file')],
   [testId('small-screen-notice'), testId('editor-shell')],
   [testId('editor-shell'), testId('small-screen-notice')],
 ];
@@ -35,6 +37,10 @@ async function at(width, fn) {
   await page.close();
 }
 await at(1280, async (page) => {
+  for (const selector of (process.env.UI_GATE_CLICK || '').split(',').filter(Boolean)) {
+    await page.click(selector);
+    await page.waitForTimeout(1500);
+  }
   out.push(
     ...(await page.evaluate(
       ([ex, live]) => {

@@ -12,31 +12,30 @@ import { Select } from './components/Select';
 import { Table } from './components/Table';
 import { Text } from './components/Text';
 import { Textarea } from './components/Textarea';
-import { manifests } from './manifests';
-import { UI_KIT_SOURCES } from './sources.generated';
-import { UI_KIT_CSS } from './styles';
+import { UI_KIT_COMPONENT_NAMES, uiKitPackData } from './data';
 
-/** The first pack: the 12 basic components, in palette order. */
+const COMPONENTS = {
+  Button,
+  Card,
+  Checkbox,
+  Heading,
+  Image,
+  Input,
+  Link,
+  List,
+  Select,
+  Table,
+  Text,
+  Textarea,
+} satisfies Record<(typeof UI_KIT_COMPONENT_NAMES)[number], unknown>;
+
+/** The first pack: the 12 basic components, in palette order (uiKitPackData with the components). */
 // Each component has its own props type; the registry holds them side by side.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const uiKitPack: ComponentPack<ComponentType<any>> = {
-  id: '@linkly/ui-kit',
-  version: '0.1.0',
-  dependencies: { react: '^19.0.0' },
-  // Exported projects get the component sources (only the ones a page uses) and the CSS.
-  source: { files: { ...UI_KIT_SOURCES, 'ui-kit.css': UI_KIT_CSS }, globalCss: ['ui-kit.css'] },
-  components: [
-    { component: Card, manifest: manifests.Card },
-    { component: Text, manifest: manifests.Text },
-    { component: Heading, manifest: manifests.Heading },
-    { component: Image, manifest: manifests.Image },
-    { component: Button, manifest: manifests.Button },
-    { component: Link, manifest: manifests.Link },
-    { component: Input, manifest: manifests.Input },
-    { component: Textarea, manifest: manifests.Textarea },
-    { component: Select, manifest: manifests.Select },
-    { component: Checkbox, manifest: manifests.Checkbox },
-    { component: Table, manifest: manifests.Table },
-    { component: List, manifest: manifests.List },
-  ],
+  ...uiKitPackData,
+  components: uiKitPackData.components.map(({ manifest }) => ({
+    component: COMPONENTS[manifest.name as keyof typeof COMPONENTS],
+    manifest,
+  })),
 };

@@ -6,5 +6,6 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  window.localStorage.clear();
+  // Absent in the few tests that run in the node environment.
+  if (typeof window !== 'undefined') window.localStorage.clear();
 });

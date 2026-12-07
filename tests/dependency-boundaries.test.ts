@@ -24,10 +24,10 @@ interface Boundaries {
   APP_ALLOWED: Record<string, string[]>;
   APPS: string[];
   CANVAS_RUNTIME_PROTOCOL: { file: string; specifier: string };
+  UI_KIT_DATA: { file: string; specifier: string };
 }
-const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS, CANVAS_RUNTIME_PROTOCOL } = createRequire(
-  import.meta.url,
-)('../module-boundaries.cjs') as Boundaries;
+const { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS, CANVAS_RUNTIME_PROTOCOL, UI_KIT_DATA } =
+  createRequire(import.meta.url)('../module-boundaries.cjs') as Boundaries;
 
 interface CruiseOutcome {
   violations: IViolation[];
@@ -60,23 +60,26 @@ const WORKSPACE = '@linkly/';
 /** `@linkly/x/sub` → `@linkly/x`; an npm name stays as it is. */
 const packageOf = (specifier: string): string =>
   specifier.startsWith(WORKSPACE) ? specifier.split('/').slice(0, 2).join('/') : specifier;
-/** How `from` imports workspace member `to`: the editor reaches canvas-runtime through /protocol. */
+/** The editor's one way into a package it may only partly import. */
+const SUBPATHS: Record<string, { file: string; specifier: string }> = {
+  'canvas-runtime': CANVAS_RUNTIME_PROTOCOL,
+  'ui-kit': UI_KIT_DATA,
+};
+/** How `from` imports workspace member `to`: the editor reaches canvas-runtime through /protocol, ui-kit through /data. */
 const specifierOf = (from: string, to: string): string =>
-  from === 'editor' && to === 'canvas-runtime'
-    ? CANVAS_RUNTIME_PROTOCOL.specifier
-    : `${WORKSPACE}${to}`;
+  (from === 'editor' ? SUBPATHS[to]?.specifier : undefined) ?? `${WORKSPACE}${to}`;
 /** The file a workspace specifier resolves to. */
 const resolvedOf = (specifier: string): string =>
-  specifier === CANVAS_RUNTIME_PROTOCOL.specifier
-    ? CANVAS_RUNTIME_PROTOCOL.file
-    : entryOf(specifier.slice(WORKSPACE.length));
+  Object.values(SUBPATHS).find((sub) => sub.specifier === specifier)?.file ??
+  entryOf(specifier.slice(WORKSPACE.length));
 
 /**
  * Writes a pnpm-shaped workspace with every package and app: each member has a
  * package.json, a src/index.ts that imports `imports[member]` by bare
  * specifier, a `workspace:*` dependency per `@linkly/x` import, and the
  * node_modules/@linkly/x symlink pnpm would create. canvas-runtime also
- * exports `./protocol` (src/protocol.ts, importing nothing). Any other
+ * exports `./protocol` (src/protocol.ts) and ui-kit `./data` (src/data.ts),
+ * both importing nothing. Any other
  * specifier gets a stub package in the root node_modules whose entry file is
  * `stubMain`.
  */
@@ -95,6 +98,7 @@ function writeWorkspace(
       specifiers.map((s) => [packageOf(s), s.startsWith(WORKSPACE) ? 'workspace:*' : '1.0.0']),
     );
     const isRuntime = name === 'canvas-runtime';
+    const isUiKit = name === 'ui-kit';
     write(
       `${dirOf(name)}/package.json`,
       JSON.stringify({
@@ -103,11 +107,13 @@ function writeWorkspace(
         exports: {
           '.': './src/index.ts',
           ...(isRuntime && { './protocol': './src/protocol.ts' }),
+          ...(isUiKit && { './data': './src/data.ts' }),
         },
         dependencies,
       }),
     );
     if (isRuntime) write(CANVAS_RUNTIME_PROTOCOL.file, "export const CHANNEL = 'linkly-canvas';\n");
+    if (isUiKit) write(UI_KIT_DATA.file, 'export const DATA = [];\n');
     write(
       entryOf(name),
       [
@@ -343,6 +349,77 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
       ['editor-canvas-runtime-protocol-only', entryOf('editor'), entryOf('canvas-runtime')],
     ]);
   });
+
+  it('the editor importing @linkly/ui-kit itself is reported by editor-ui-kit-data-only', async () => {
+    const { violations } = await cruiseAt(workspace({ editor: ['@linkly/ui-kit'] }), [
+      'packages',
+      'apps',
+    ]);
+    expect(violations.map((v) => [v.rule.name, v.from, v.to])).toEqual([
+      ['editor-ui-kit-data-only', entryOf('editor'), entryOf('ui-kit')],
+    ]);
+  });
+
+  /** Adds packages/ui-kit/src/<file> per entry, with a stub react package. */
+  const uiKitTree = (files: Record<string, string>): string => {
+    const baseDir = workspace({
+      editor: [UI_KIT_DATA.specifier],
+      'ui-kit': ['@linkly/registry'],
+    });
+    for (const [file, source] of Object.entries(files)) {
+      mkdirSync(dirname(join(baseDir, 'packages/ui-kit/src', file)), { recursive: true });
+      writeFileSync(join(baseDir, 'packages/ui-kit/src', file), source);
+    }
+    mkdirSync(join(baseDir, 'node_modules', 'react'), { recursive: true });
+    writeFileSync(join(baseDir, 'node_modules/react/package.json'), '{"name":"react"}');
+    writeFileSync(join(baseDir, 'node_modules/react/index.js'), 'module.exports = {};\n');
+    return baseDir;
+  };
+  const COMPONENT = "import { useId } from 'react';\nexport const Button = useId;\n";
+
+  it('ui-kit data.ts importing manifests (type-only registry) is allowed', async () => {
+    const baseDir = uiKitTree({
+      'data.ts': "import { manifests } from './manifests';\nexport const DATA = manifests;\n",
+      'manifests.ts': "import type R from '@linkly/registry';\nexport const manifests: R[] = [];\n",
+    });
+    const { violations, modules } = await cruiseAt(baseDir, ['packages', 'apps']);
+    expect(violations).toEqual([]);
+    const data = modules.find((m) => m.source === UI_KIT_DATA.file);
+    expect(data?.dependencies.map((d) => d.resolved)).toEqual(['packages/ui-kit/src/manifests.ts']);
+  });
+
+  it.each([
+    [
+      'a component',
+      { 'data.ts': "import { Button } from './components/Button';\nexport const D = Button;\n" },
+      'packages/ui-kit/src/components/Button.ts',
+    ],
+    [
+      'react',
+      { 'data.ts': "import { useId } from 'react';\nexport const D = useId;\n" },
+      'node_modules/react/index.js',
+    ],
+    [
+      'a component through another file',
+      {
+        'data.ts': "import { M } from './manifests';\nexport const D = M;\n",
+        'manifests.ts': "import { Button } from './components/Button';\nexport const M = Button;\n",
+      },
+      'packages/ui-kit/src/components/Button.ts',
+    ],
+  ])(
+    'ui-kit data.ts reaching %s is reported by ui-kit-data-no-components',
+    async (_label, files, to) => {
+      const baseDir = uiKitTree({ ...files, 'components/Button.ts': COMPONENT });
+      const { violations } = await cruiseAt(baseDir, ['packages', 'apps']);
+      expect(violations.map((v) => [v.rule.name, v.from, v.to])).toContainEqual([
+        'ui-kit-data-no-components',
+        UI_KIT_DATA.file,
+        to,
+      ]);
+      expect(violations.every((v) => v.rule.name === 'ui-kit-data-no-components')).toBe(true);
+    },
+  );
 
   it.each(ROW_CASES.map((c) => [c.from, c.forbidden.length, c] as const))(
     '%s importing its %i forbidden @linkly/* targets is reported per edge',

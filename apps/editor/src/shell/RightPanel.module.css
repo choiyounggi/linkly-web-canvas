@@ -1,0 +1,53 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  width: var(--right-panel-width);
+  min-height: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.tablist {
+  display: flex;
+  flex: none;
+  padding: 0 var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tab {
+  height: 40px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font-size: var(--font-size-md);
+  color: var(--color-text-muted);
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--color-accent);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.tab:hover {
+  color: var(--color-text);
+}
+
+.tabpanel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The code tab scrolls its file list and file text on their own. */
+.codePanel {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tabpanel[hidden],
+.codePanel[hidden] {
+  display: none;
+}

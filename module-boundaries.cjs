@@ -21,9 +21,11 @@ const PACKAGES = Object.keys(PACKAGE_ALLOWED);
  * Workspace packages each app may import. The editor reaches canvas-runtime
  * through `@linkly/canvas-runtime/protocol` only (rule
  * editor-canvas-runtime-protocol-only): the runtime itself runs in the iframe.
+ * It reaches ui-kit through `@linkly/ui-kit/data` only (rule
+ * editor-ui-kit-data-only): the React components run in the iframe too.
  */
 const APP_ALLOWED = {
-  editor: ['ir', 'style', 'registry', 'renderer', 'codegen', 'canvas-runtime'],
+  editor: ['ir', 'style', 'registry', 'renderer', 'codegen', 'canvas-runtime', 'ui-kit'],
   server: PACKAGES,
 };
 const APPS = Object.keys(APP_ALLOWED);
@@ -34,4 +36,17 @@ const CANVAS_RUNTIME_PROTOCOL = {
   specifier: '@linkly/canvas-runtime/protocol',
 };
 
-module.exports = { PACKAGE_ALLOWED, PACKAGES, APP_ALLOWED, APPS, CANVAS_RUNTIME_PROTOCOL };
+/** The one ui-kit file the editor may import (the pack without React), and its package subpath. */
+const UI_KIT_DATA = {
+  file: 'packages/ui-kit/src/data.ts',
+  specifier: '@linkly/ui-kit/data',
+};
+
+module.exports = {
+  PACKAGE_ALLOWED,
+  PACKAGES,
+  APP_ALLOWED,
+  APPS,
+  CANVAS_RUNTIME_PROTOCOL,
+  UI_KIT_DATA,
+};
