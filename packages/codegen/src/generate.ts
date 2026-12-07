@@ -3,7 +3,10 @@ import {
   findParent,
   isValidHandlerName,
   isValidPropName,
+  isVariantValue,
+  styledAxes,
   styleSchema,
+  variantStyleOf,
   type CanvasDocument,
   type CanvasNode,
   type ComponentDef,
@@ -11,6 +14,8 @@ import {
   type ComponentRef,
   type NodeId,
   type PropField,
+  type Style,
+  type VariantDef,
 } from '@linkly/ir';
 import type { ComponentManifest, PropSpec, Registry } from '@linkly/registry';
 import { compileNodeCss, cssVarName, StyleError } from '@linkly/style';
@@ -109,6 +114,8 @@ interface Context {
   namer: ReturnType<typeof createClassNamer>;
   /** Node id → class name, or null for a node without CSS. A node reached twice keeps its class. */
   classes: Map<NodeId, string | null>;
+  /** Nodes of the component being generated that have variant styles, with their classes. */
+  variantClasses: Map<NodeId, VariantClasses>;
   css: string[];
   imports: Map<string, ImportUse>;
   /** Pack components used, keyed by pack and name, in first-use order. */
@@ -129,6 +136,17 @@ export interface LocalUse {
   nodeId: NodeId;
 }
 
+/** A node's classes per option combination of the axes it has variant styles on. */
+interface VariantClasses {
+  /** The axes the node has styles on, in definition order. */
+  axes: VariantDef[];
+  /** Options joined by NUL, in `axes` order → class name, or null when that CSS is empty. */
+  table: Map<string, string | null>;
+}
+
+/** A node's class, or its classes by variant. */
+type ClassRef = string | VariantClasses;
+
 interface ComponentScope {
   def: ComponentDef;
   /** The component's exposed props by the node they target. */
@@ -144,6 +162,7 @@ const newContext = (
   registry,
   namer: createClassNamer(),
   classes: new Map(),
+  variantClasses: new Map(),
   css: [],
   imports: new Map(),
   packUses: new Map(),
@@ -180,9 +199,15 @@ const PROBE_CLASS = 'probe';
 const importKey = (importPath: string, exportName: string): string =>
   `${importPath}\u0000${exportName}`;
 
-function compile(ctx: Context, id: NodeId, className: string): string {
+/** The node's CSS under `className`; with `style`, as if that were its base style. */
+function compile(ctx: Context, id: NodeId, className: string, style?: Style): string {
   try {
-    return compileNodeCss(ctx.doc, id, { className });
+    const own = lookup(ctx.doc.nodes, id);
+    const doc =
+      own === undefined || style === undefined
+        ? ctx.doc
+        : { ...ctx.doc, nodes: { ...ctx.doc.nodes, [id]: { ...own, style } } };
+    return compileNodeCss(doc, id, { className });
   } catch (error) {
     if (error instanceof StyleError) {
       throw new CodegenError('STYLE_ERROR', `node ${id}: ${error.message}`, id, error);
@@ -210,29 +235,114 @@ function classFor(
   node: CanvasNode,
   base: string,
   isRoot = false,
-): string | undefined {
+): ClassRef | undefined {
   const known = ctx.classes.get(node.id);
   if (known !== undefined) return known ?? undefined;
+  const variant = ctx.variantClasses.get(node.id) ?? variantClassesFor(ctx, node, base, isRoot);
+  if (variant !== undefined) return variant;
   if (compile(ctx, node.id, PROBE_CLASS) === '') {
     ctx.classes.set(node.id, null);
     return undefined;
   }
-  const fromMeta = classNameFromMeta(node.meta?.name);
-  const name =
-    fromMeta !== undefined
-      ? ctx.namer.exact(fromMeta)
-      : isRoot
-        ? ctx.namer.exact('root')
-        : ctx.namer.numbered(base);
+  const name = claimClass(ctx, node, base, isRoot);
   ctx.css.push(compile(ctx, node.id, name));
   ctx.classes.set(node.id, name);
   return name;
 }
 
+/** `meta.name` in camelCase, else `root` for a root or `<base><n>`. */
+function claimClass(ctx: Context, node: CanvasNode, base: string, isRoot: boolean): string {
+  const fromMeta = classNameFromMeta(node.meta?.name);
+  return fromMeta !== undefined
+    ? ctx.namer.exact(fromMeta)
+    : isRoot
+      ? ctx.namer.exact('root')
+      : ctx.namer.numbered(base);
+}
+
+/**
+ * The classes of a node with variant styles in the component being
+ * generated: for each combination of the options of the axes it has styles
+ * on, the node's whole CSS (states and breakpoints too) with that
+ * combination's style (base, then each axis's layer in axis order) as its
+ * base style, named `<class>_<option>_<option>…` after the class the node
+ * would have had. A combination with no CSS gets no class. undefined when
+ * the node has no such styles (or is outside a component), and also when no
+ * combination has CSS (the node is then recorded as having no class).
+ */
+function variantClassesFor(
+  ctx: Context,
+  node: CanvasNode,
+  base: string,
+  isRoot: boolean,
+): VariantClasses | undefined {
+  const axes =
+    ctx.component === undefined ? [] : styledAxes(node, ctx.component.def.variants ?? []);
+  if (axes.length === 0) return undefined;
+  let combos: string[][] = [[]];
+  for (const axis of axes) {
+    combos = combos.flatMap((combo) => axis.options.map((option) => [...combo, option]));
+  }
+  const styles = combos.map((combo) => {
+    const style = variantStyleOf(node, axes, (axis) => combo[axes.indexOf(axis)] as string);
+    return compile(ctx, node.id, PROBE_CLASS, style) === '' ? undefined : style;
+  });
+  if (styles.every((style) => style === undefined)) {
+    ctx.classes.set(node.id, null);
+    return undefined;
+  }
+  const prefix = claimClass(ctx, node, base, isRoot);
+  const table = new Map<string, string | null>();
+  combos.forEach((combo, i) => {
+    const style = styles[i];
+    if (style === undefined) {
+      table.set(comboKey(combo), null);
+      return;
+    }
+    const name = ctx.namer.exact(`${prefix}_${combo.join('_')}`);
+    ctx.css.push(compile(ctx, node.id, name, style));
+    table.set(comboKey(combo), name);
+  });
+  const classes: VariantClasses = { axes, table };
+  ctx.variantClasses.set(node.id, classes);
+  return classes;
+}
+
+const comboKey = (combo: readonly string[]): string => combo.join('\u0000');
+
+/**
+ * `{ sm: { light: styles.a, … }, … }[props.size ?? 'md'][props.tone ?? 'light']`:
+ * the class of the combination the props choose (undefined for one without CSS).
+ */
+function variantClassExpression({ axes, table }: VariantClasses): ts.Expression {
+  const level = (depth: number, combo: string[]): ts.Expression => {
+    const axis = axes[depth];
+    if (axis === undefined) {
+      const name = table.get(comboKey(combo));
+      return name === undefined || name === null
+        ? f.createIdentifier('undefined')
+        : f.createPropertyAccessExpression(f.createIdentifier('styles'), name);
+    }
+    return f.createObjectLiteralExpression(
+      axis.options.map((option) =>
+        f.createPropertyAssignment(
+          f.createStringLiteral(option),
+          level(depth + 1, [...combo, option]),
+        ),
+      ),
+      true,
+    );
+  };
+  return axes.reduce<ts.Expression>(
+    (table, axis) => f.createElementAccessExpression(table, orDefault(axis.name, axis.default)),
+    level(0, []),
+  );
+}
+
 const attr = (name: string, value: ts.JsxAttributeValue | undefined): ts.JsxAttribute =>
   f.createJsxAttribute(f.createIdentifier(name), value);
 
-const classAttr = (cls: string | undefined): ts.JsxAttribute[] =>
+const classAttr = (cls: ClassRef | undefined): ts.JsxAttribute[] =>
   cls === undefined
     ? []
     : [
@@ -240,10 +350,20 @@ const classAttr = (cls: string | undefined): ts.JsxAttribute[] =>
           'className',
           f.createJsxExpression(
             undefined,
-            f.createPropertyAccessExpression(f.createIdentifier('styles'), cls),
+            typeof cls === 'string'
+              ? f.createPropertyAccessExpression(f.createIdentifier('styles'), cls)
+              : variantClassExpression(cls),
           ),
         ),
       ];
+
+/** Every class the file's CSS module declares. */
+const classNamesOf = (ctx: Context): string[] => [
+  ...[...ctx.classes.values()].filter((cls) => cls !== null),
+  ...[...ctx.variantClasses.values()].flatMap(({ table }) =>
+    [...table.values()].filter((cls) => cls !== null),
+  ),
+];
 
 function useBinding(
   ctx: Context,
@@ -590,9 +710,11 @@ function tokenOverride(
 
 /**
  * `title="X"` for each prop the instance overrides, in the component's prop
- * order. An override the canvas ignores (it does not fit its target) is left
- * out; a token on a plain string style becomes `"var(--…)"`; any other token
- * or a binding is UNSUPPORTED_IN_COMPONENT.
+ * order, then `size="sm"` for each axis it chose an option on, in axis
+ * order. An override the canvas ignores (it does not fit its target, or is
+ * not an option of its axis) is left out; a token on a plain string style
+ * becomes `"var(--…)"`; any other token or a binding is
+ * UNSUPPORTED_IN_COMPONENT.
  */
 function instanceAttrs(ctx: Context, node: CanvasNode, def: ComponentDef): ts.JsxAttribute[] {
   const attrs: ts.JsxAttribute[] = [];
@@ -615,6 +737,11 @@ function instanceAttrs(ctx: Context, node: CanvasNode, def: ComponentDef): ts.Js
         ? f.createStringLiteral(value)
         : f.createJsxExpression(undefined, literal(value));
     attrs.push(attr(name, jsxValue));
+  }
+  for (const axis of def.variants ?? []) {
+    const value = Object.hasOwn(node.props, axis.name) ? node.props[axis.name] : undefined;
+    // The canvas uses the default for a value that is not an option; so does the code.
+    if (isVariantValue(axis, value)) attrs.push(attr(axis.name, f.createStringLiteral(value)));
   }
   return attrs;
 }
@@ -1023,7 +1150,7 @@ export async function buildPage(
     [view],
   ]);
   const dir = `src/pages/${name}`;
-  const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
+  const classNames = classNamesOf(ctx);
   const developer = developerSource(name, ctx.binds, ctx.handlers);
   const generatedPage: GeneratedPage = {
     name,
@@ -1124,6 +1251,10 @@ function exposedMembers(
       if (layers.some((layer) => layer[key] !== undefined)) {
         throw fail('is also set by a state or breakpoint');
       }
+      const variantLayers = Object.values(node.variantStyles ?? {}).flatMap(Object.values<Style>);
+      if (variantLayers.some((layer) => layer[key] !== undefined)) {
+        throw fail('is also set by a variant');
+      }
       const ref = node.component;
       if (ref?.source === 'pack' && ctx.registry.get(ref)?.manifest.style.target === 'className') {
         throw fail('is on a pack component styled through className');
@@ -1137,10 +1268,41 @@ function exposedMembers(
       type,
     );
   });
+  members.push(...(def.variants ?? []).map((axis) => variantMember(def, axis)));
   members.sort((a, b) =>
     byCodeUnit((a.name as ts.Identifier).text, (b.name as ts.Identifier).text),
   );
   return { members, usesReactNode };
+}
+
+/**
+ * `/** 기본값: 'md' *\/ size?: 'sm' | 'md';` for one variant axis. A name
+ * isValidPropName refuses is UNSUPPORTED_IN_COMPONENT (only a damaged
+ * document has one).
+ */
+function variantMember(def: ComponentDef, axis: VariantDef): ts.PropertySignature {
+  if (!isValidPropName(axis.name)) {
+    throw unsupported(
+      def.root,
+      `component ${def.name} variant axis ${JSON.stringify(axis.name)} has a name a component prop may not have`,
+    );
+  }
+  const member = f.createPropertySignature(
+    undefined,
+    axis.name,
+    f.createToken(ts.SyntaxKind.QuestionToken),
+    f.createUnionTypeNode(
+      axis.options.map((option) => f.createLiteralTypeNode(f.createStringLiteral(option, true))),
+    ),
+  );
+  const fallback = axis.default.replace(/\*\//g, '*\\/');
+  ts.addSyntheticLeadingComment(
+    member,
+    ts.SyntaxKind.MultiLineCommentTrivia,
+    `* 기본값: '${fallback}' `,
+    true,
+  );
+  return member;
 }
 
 /** A local component's own three files, what they use, and the local components it renders. */
@@ -1247,7 +1409,7 @@ async function buildComponent(
     [component],
   ]);
   const dir = `src/components/${name}`;
-  const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
+  const classNames = classNamesOf(ctx);
   return {
     files: [
       await generated(`${dir}/${name}.tsx`, await formatTsx(source, `${name}.tsx`)),

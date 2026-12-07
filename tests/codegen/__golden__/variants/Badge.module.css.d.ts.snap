@@ -1,0 +1,23 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: a336ea9d9a772e1a
+declare const styles: {
+  readonly badge_lg_danger: string;
+  readonly badge_lg_neutral: string;
+  readonly badge_md_danger: string;
+  readonly badge_md_neutral: string;
+  readonly badge_sm_danger: string;
+  readonly badge_sm_neutral: string;
+  readonly dot_lg_danger: string;
+  readonly dot_lg_neutral: string;
+  readonly dot_md_danger: string;
+  readonly dot_md_neutral: string;
+  readonly dot_sm_danger: string;
+  readonly dot_sm_neutral: string;
+  readonly label_lg_danger: string;
+  readonly label_lg_neutral: string;
+  readonly label_md_danger: string;
+  readonly label_md_neutral: string;
+  readonly label_sm_danger: string;
+  readonly label_sm_neutral: string;
+};
+export default styles;

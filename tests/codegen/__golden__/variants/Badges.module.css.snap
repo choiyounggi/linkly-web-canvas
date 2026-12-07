@@ -1,0 +1,32 @@
+/* 자동 생성 파일. 캔버스에서 수정하세요. */
+/* lc-hash: dd53c1f952600bea */
+.root {
+  padding-top: 32px;
+  padding-right: 32px;
+  padding-bottom: 32px;
+  padding-left: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.text1 {
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.row {
+  display: flex;
+  flex-direction: row;
+  gap: 16px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.statusBar1 {
+  width: 360px;
+}

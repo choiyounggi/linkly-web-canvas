@@ -1,0 +1,73 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 1deaf23204e7a697
+import styles from './Badge.module.css';
+
+export interface BadgeProps {
+  label?: string;
+  /** 기본값: 'md' */
+  size?: 'sm' | 'md' | 'lg';
+  /** 기본값: 'neutral' */
+  tone?: 'neutral' | 'danger';
+}
+
+export function Badge(props: BadgeProps) {
+  return (
+    <div
+      className={
+        {
+          sm: {
+            neutral: styles.badge_sm_neutral,
+            danger: styles.badge_sm_danger,
+          },
+          md: {
+            neutral: styles.badge_md_neutral,
+            danger: styles.badge_md_danger,
+          },
+          lg: {
+            neutral: styles.badge_lg_neutral,
+            danger: styles.badge_lg_danger,
+          },
+        }[props.size ?? 'md'][props.tone ?? 'neutral']
+      }
+    >
+      <div
+        className={
+          {
+            sm: {
+              neutral: styles.dot_sm_neutral,
+              danger: styles.dot_sm_danger,
+            },
+            md: {
+              neutral: styles.dot_md_neutral,
+              danger: styles.dot_md_danger,
+            },
+            lg: {
+              neutral: styles.dot_lg_neutral,
+              danger: styles.dot_lg_danger,
+            },
+          }[props.size ?? 'md'][props.tone ?? 'neutral']
+        }
+      />
+      <p
+        className={
+          {
+            sm: {
+              neutral: styles.label_sm_neutral,
+              danger: styles.label_sm_danger,
+            },
+            md: {
+              neutral: styles.label_md_neutral,
+              danger: styles.label_md_danger,
+            },
+            lg: {
+              neutral: styles.label_lg_neutral,
+              danger: styles.label_lg_danger,
+            },
+          }[props.size ?? 'md'][props.tone ?? 'neutral']
+        }
+      >
+        {props.label ?? '배지'}
+      </p>
+    </div>
+  );
+}

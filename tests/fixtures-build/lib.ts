@@ -4,7 +4,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import pixelmatch from 'pixelmatch';
 
-/** The six fixtures in fixtures/documents, in the order they run. */
+/** The seven fixtures in fixtures/documents, in the order they run. */
 export const FIXTURES = [
   'login',
   'dashboard',
@@ -12,6 +12,7 @@ export const FIXTURES = [
   'responsive',
   'states',
   'components',
+  'variants',
 ] as const;
 
 /** Widths of the editor's breakpoints (apps/editor/src/shell/breakpoints.ts). */

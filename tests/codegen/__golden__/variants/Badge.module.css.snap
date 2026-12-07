@@ -1,0 +1,210 @@
+/* 자동 생성 파일. 캔버스에서 수정하세요. */
+/* lc-hash: 15ac3a53ab366c87 */
+.badge_sm_neutral {
+  padding-top: 2px;
+  padding-right: 8px;
+  padding-bottom: 2px;
+  padding-left: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #e7f0ff;
+}
+
+.badge_sm_neutral:hover {
+  opacity: 0.8;
+}
+
+.badge_sm_danger {
+  padding-top: 2px;
+  padding-right: 8px;
+  padding-bottom: 2px;
+  padding-left: 8px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #ffe3e3;
+}
+
+.badge_sm_danger:hover {
+  opacity: 0.8;
+}
+
+.badge_md_neutral {
+  padding-top: 6px;
+  padding-right: 12px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #e7f0ff;
+}
+
+.badge_md_neutral:hover {
+  opacity: 0.8;
+}
+
+.badge_md_danger {
+  padding-top: 6px;
+  padding-right: 12px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #ffe3e3;
+}
+
+.badge_md_danger:hover {
+  opacity: 0.8;
+}
+
+.badge_lg_neutral {
+  padding-top: 10px;
+  padding-right: 20px;
+  padding-bottom: 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #e7f0ff;
+}
+
+.badge_lg_neutral:hover {
+  opacity: 0.8;
+}
+
+.badge_lg_danger {
+  padding-top: 10px;
+  padding-right: 20px;
+  padding-bottom: 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 999px;
+  background: #ffe3e3;
+}
+
+.badge_lg_danger:hover {
+  opacity: 0.8;
+}
+
+.dot_sm_neutral {
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.dot_sm_danger {
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  background: #e03131;
+}
+
+.dot_md_neutral {
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+}
+
+.dot_md_danger {
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  background: #e03131;
+}
+
+.dot_lg_neutral {
+  width: 10px;
+  height: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 5px;
+}
+
+.dot_lg_danger {
+  width: 10px;
+  height: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 0px;
+  align-items: flex-start;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 5px;
+  background: #e03131;
+}
+
+.label_sm_neutral {
+  color: #1c4ed8;
+  font-size: 12px;
+}
+
+.label_sm_danger {
+  color: #c92a2a;
+  font-size: 12px;
+}
+
+.label_md_neutral {
+  color: #1c4ed8;
+  font-size: 14px;
+}
+
+.label_md_danger {
+  color: #c92a2a;
+  font-size: 14px;
+}
+
+.label_lg_neutral {
+  color: #1c4ed8;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.label_lg_danger {
+  color: #c92a2a;
+  font-size: 18px;
+  font-weight: 700;
+}

@@ -1,0 +1,5 @@
+import { BadgesView } from './Badges.view';
+
+export function Badges() {
+  return <BadgesView />;
+}
