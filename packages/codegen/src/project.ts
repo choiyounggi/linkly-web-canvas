@@ -3,7 +3,13 @@ import type { ComponentPack, ProviderSpec, Registry } from '@linkly/registry';
 import { BASE_CSS, StyleError, tokensToCss } from '@linkly/style';
 import { freeName, viteReactAdapter, type FrameworkAdapter, type PageEntry } from './adapter';
 import { CodegenError } from './errors';
-import { buildPage, type GeneratedFile, type PackUse } from './generate';
+import {
+  buildComponents,
+  buildPage,
+  type GeneratedFile,
+  type LocalUse,
+  type PackUse,
+} from './generate';
 import { commentStyleFor, withHeader } from './header';
 import { byCodeUnit, pageComponentName } from './names';
 import { BASE_DEPENDENCIES, BASE_DEV_DEPENDENCIES, packageJsonSource } from './package-json';
@@ -294,7 +300,8 @@ async function appSource(
 
 /**
  * The whole document as a Vite + React project: every page (see
- * generatePage), `src/design/tokens.css` and `base.css`, the sources of the
+ * generatePage; a local component's files once, however many pages use
+ * it), `src/design/tokens.css` and `base.css`, the sources of the
  * pack components the pages use and their packs' global CSS, `src/routes.tsx`
  * (from the adapter), `src/App.tsx`, the developer files `index.html`,
  * `src/main.tsx`, `vite.config.ts` and `tsconfig.json`, and `package.json`.
@@ -308,11 +315,17 @@ export async function generateProject(
   const entries = pageEntries(doc);
   const files: GeneratedFile[] = [];
   const uses: PackUse[] = [];
+  const locals: LocalUse[] = [];
   for (const { pageId } of entries) {
     const built = await buildPage(doc, pageId, { registry });
     files.push(...built.page.files);
     uses.push(...built.packUses);
+    locals.push(...built.locals);
   }
+  // Once for the whole project, however many pages use a component.
+  const components = await buildComponents(doc, locals, { registry });
+  files.push(...components.files);
+  uses.push(...components.packUses);
 
   let tokens: string;
   try {

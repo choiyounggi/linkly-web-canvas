@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_team": {
+      "id": "page_team",
+      "name": "Team",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 24,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": ["n_title", "n_cards", "n_team", "n_team_plain"]
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "text",
+      "tag": "h1",
+      "text": "팀원",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 28, "fontWeight": 700 },
+      "children": []
+    },
+    "n_cards": {
+      "id": "n_cards",
+      "kind": "frame",
+      "tag": "section",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 16,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {},
+      "children": ["n_card_default", "n_card_text", "n_card_text_bg", "n_card_token"],
+      "meta": { "name": "Cards" }
+    },
+    "n_card_default": {
+      "id": "n_card_default",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "children": []
+    },
+    "n_card_text": {
+      "id": "n_card_text",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": { "name": "이영희", "role": "{팀} \"디자인\" <A> 'B'" },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "children": []
+    },
+    "n_card_text_bg": {
+      "id": "n_card_text_bg",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": {
+        "name": "박지민",
+        "role": "개발자",
+        "background": "#ffe066",
+        "borderWidth": 4,
+        "opacity": 0.6,
+        "nameSize": 24
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "children": []
+    },
+    "n_card_token": {
+      "id": "n_card_token",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": { "name": "정토큰", "background": { "token": "color.brand" } },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "children": []
+    },
+    "n_team": {
+      "id": "n_team",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_team_block" },
+      "props": { "title": "팀 리더" },
+      "layout": { "mode": "none" },
+      "style": { "width": 320 },
+      "children": []
+    },
+    "n_team_plain": {
+      "id": "n_team_plain",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_team_block" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": 320 },
+      "children": []
+    },
+    "uc_root": {
+      "id": "uc_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 4,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {
+        "width": "fill",
+        "paddingTop": 16,
+        "paddingRight": 16,
+        "paddingBottom": 16,
+        "paddingLeft": 16,
+        "background": "#e7f0ff",
+        "borderRadius": 8
+      },
+      "children": ["uc_name", "uc_role"],
+      "meta": { "name": "Card" }
+    },
+    "uc_name": {
+      "id": "uc_name",
+      "kind": "text",
+      "text": "김철수",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 18, "fontWeight": 700, "color": "#1f2328" },
+      "children": [],
+      "meta": { "name": "Name" }
+    },
+    "uc_role": {
+      "id": "uc_role",
+      "kind": "text",
+      "text": "기획자 {'팀'}",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 14, "color": "#57606a" },
+      "children": [],
+      "meta": { "name": "Role" }
+    },
+    "tb_root": {
+      "id": "tb_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 8,
+        "align": "stretch",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {
+        "width": "fill",
+        "paddingTop": 16,
+        "paddingRight": 16,
+        "paddingBottom": 16,
+        "paddingLeft": 16,
+        "borderWidth": 1,
+        "borderColor": "#d0d7de",
+        "borderRadius": 8
+      },
+      "children": ["tb_heading", "tb_leader"],
+      "meta": { "name": "Block" }
+    },
+    "tb_heading": {
+      "id": "tb_heading",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Heading" },
+      "props": { "text": "리더", "level": "3" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "tb_leader": {
+      "id": "tb_leader",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": { "name": "최리더", "background": "#8ce99a" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {
+    "comp_user_card": {
+      "id": "comp_user_card",
+      "name": "UserCard",
+      "root": "uc_root",
+      "props": [
+        { "name": "name", "target": { "node": "uc_name", "field": "text" } },
+        { "name": "role", "target": { "node": "uc_role", "field": "text" } },
+        { "name": "background", "target": { "node": "uc_root", "field": "style.background" } },
+        { "name": "borderWidth", "target": { "node": "uc_root", "field": "style.borderWidth" } },
+        { "name": "opacity", "target": { "node": "uc_root", "field": "style.opacity" } },
+        { "name": "nameSize", "target": { "node": "uc_name", "field": "style.fontSize" } }
+      ]
+    },
+    "comp_team_block": {
+      "id": "comp_team_block",
+      "name": "TeamBlock",
+      "root": "tb_root",
+      "props": [{ "name": "title", "target": { "node": "tb_heading", "field": "props.text" } }]
+    }
+  },
+  "tokens": {
+    "color.brand": { "type": "color", "value": "#7048e8" }
+  }
+}

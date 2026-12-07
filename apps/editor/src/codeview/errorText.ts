@@ -22,6 +22,9 @@ export const ERROR_TEXT: Record<CodegenErrorCode | 'INTERNAL', string> = {
   PACK_SOURCE_CONFLICT: '생성할 파일의 경로가 서로 겹칩니다.',
   DEPENDENCY_CONFLICT: '두 컴포넌트 팩이 같은 패키지의 서로 다른 버전을 요구합니다.',
   INVALID_PROVIDER_PROPS: '컴포넌트 팩의 Provider 설정이 올바르지 않습니다.',
+  COMPONENT_NAME_COLLISION:
+    '컴포넌트 이름이 페이지나 같은 파일의 팩 컴포넌트 이름과 겹칩니다. 컴포넌트 이름을 바꾸세요.',
+  UNSUPPORTED_IN_COMPONENT: '컴포넌트 안에서는 아직 코드로 만들 수 없는 값이 있습니다.',
   INTERNAL: '코드 생성기가 멈췄습니다. 탭을 다시 열면 다시 시도합니다.',
 };
 
