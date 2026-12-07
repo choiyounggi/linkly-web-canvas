@@ -1,0 +1,189 @@
+import type { CanvasNode, Op } from '@linkly/ir';
+import type { PaletteEntry, PalettePropSpec } from '@linkly/canvas-runtime/protocol';
+import { useId } from 'react';
+import { CommitInput } from './CommitInput';
+import { CheckboxField, Chip, Field, isBind, isToken, SelectField } from './fields';
+import { parseDataPath, parseHandler, parseNumber, parseText, sameValue } from './parse';
+import styles from './Inspector.module.css';
+
+type Dispatch = (op: Op) => void;
+
+/** The palette entry of an instance: found, still loading (null palette), or unknown. */
+export type Manifest =
+  | { state: 'found'; entry: PaletteEntry }
+  | { state: 'loading' }
+  | { state: 'unknown'; name: string };
+
+export function findManifest(node: CanvasNode, palette: readonly PaletteEntry[] | null): Manifest {
+  if (palette === null) return { state: 'loading' };
+  const component = node.component;
+  if (component === undefined) return { state: 'unknown', name: '(없음)' };
+  if (component.source === 'local') return { state: 'unknown', name: component.id };
+  const entry = palette.find(
+    (candidate) => candidate.pack === component.pack && candidate.name === component.name,
+  );
+  return entry === undefined
+    ? { state: 'unknown', name: `${component.pack}/${component.name}` }
+    : { state: 'found', entry };
+}
+
+export function PropsSection({
+  node,
+  manifest,
+  dispatch,
+}: {
+  node: CanvasNode;
+  manifest: Manifest;
+  dispatch: Dispatch;
+}) {
+  return (
+    <section className={styles.section} aria-labelledby="inspector-props-title">
+      <h3 id="inspector-props-title" className={styles.sectionTitle}>
+        컴포넌트
+      </h3>
+      {manifest.state === 'loading' && (
+        <p className={styles.hint} data-testid="inspector-props-loading">
+          컴포넌트 정보를 불러오는 중
+        </p>
+      )}
+      {manifest.state === 'unknown' && (
+        <p className={styles.hint} data-testid="inspector-props-unknown">
+          알 수 없는 컴포넌트 <code>{manifest.name}</code>
+        </p>
+      )}
+      {manifest.state === 'found' &&
+        (Object.keys(manifest.entry.props).length === 0 ? (
+          <p className={styles.hint}>고칠 수 있는 속성이 없습니다</p>
+        ) : (
+          Object.entries(manifest.entry.props).map(([key, spec]) => (
+            <PropField key={key} node={node} name={key} spec={spec} dispatch={dispatch} />
+          ))
+        ))}
+    </section>
+  );
+}
+
+function PropField({
+  node,
+  name,
+  spec,
+  dispatch,
+}: {
+  node: CanvasNode;
+  name: string;
+  spec: PalettePropSpec;
+  dispatch: Dispatch;
+}) {
+  const id = useId();
+  const field = `props.${name}`;
+  const label = spec.label ?? name;
+  const current = node.props[name];
+  const setProp = (value: unknown) => {
+    if (!sameValue(value, current)) {
+      dispatch({ t: 'setProps', id: node.id, patch: { [name]: value } });
+    }
+  };
+
+  // A bound or token value: only removing it is offered here (binding a new path is the data prop's job).
+  if (spec.type !== 'event' && (isBind(current) || isToken(current))) {
+    const text = isBind(current) ? `데이터: ${current.bind}` : `토큰: ${current.token}`;
+    return (
+      <Field field={field} label={label}>
+        <Chip
+          text={text}
+          action="연결 해제"
+          actionLabel={`${label} 연결 해제`}
+          onAction={() => setProp(null)}
+        />
+      </Field>
+    );
+  }
+
+  switch (spec.type) {
+    case 'text': {
+      const value = typeof current === 'string' ? current : (spec.default ?? '');
+      return (
+        <Field field={field} label={label} htmlFor={id}>
+          <CommitInput
+            id={id}
+            value={value}
+            parse={parseText}
+            onCommit={setProp}
+            multiline={spec.multiline === true}
+          />
+        </Field>
+      );
+    }
+    case 'enum': {
+      const value = typeof current === 'string' ? current : (spec.default ?? '');
+      return (
+        <SelectField
+          field={field}
+          label={label}
+          value={value}
+          options={spec.options.map((option) => ({ value: option, label: option }))}
+          onChange={setProp}
+        />
+      );
+    }
+    case 'boolean':
+      return (
+        <CheckboxField
+          field={field}
+          label={label}
+          checked={typeof current === 'boolean' ? current : (spec.default ?? false)}
+          onChange={setProp}
+        />
+      );
+    case 'number': {
+      const value = typeof current === 'number' ? current : spec.default;
+      const rules = { min: spec.min, max: spec.max, step: spec.step };
+      return (
+        <Field field={field} label={label} htmlFor={id}>
+          <CommitInput
+            id={id}
+            value={value === undefined ? '' : String(value)}
+            parse={(text) => parseNumber(text, rules)}
+            onCommit={setProp}
+          />
+        </Field>
+      );
+    }
+    case 'event': {
+      const handler = node.events?.[name] ?? null;
+      return (
+        <Field field={field} label={label} htmlFor={id}>
+          <CommitInput
+            id={id}
+            value={handler ?? ''}
+            parse={parseHandler}
+            onCommit={(next) => {
+              if (next !== handler) {
+                dispatch({ t: 'setEvent', id: node.id, event: name, handler: next });
+              }
+            }}
+          />
+          <p className={styles.hint}>{spec.signature}</p>
+        </Field>
+      );
+    }
+    case 'data':
+      return (
+        <Field field={field} label={label} htmlFor={id}>
+          <CommitInput
+            id={id}
+            value=""
+            parse={parseDataPath}
+            onCommit={(path) => setProp(path === null ? null : { bind: path })}
+          />
+          <p className={styles.hint}>데이터 경로 (예: user.name)</p>
+        </Field>
+      );
+    case 'slot':
+      return (
+        <Field field={field} label={label}>
+          <p className={styles.hint}>캔버스에서 안에 넣으세요</p>
+        </Field>
+      );
+  }
+}

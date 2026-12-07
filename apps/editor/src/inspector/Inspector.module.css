@@ -1,0 +1,212 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.head {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.nodeName {
+  overflow: hidden;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field[data-overridden='true'] .label {
+  color: var(--color-accent);
+}
+
+.fieldHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.label {
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}
+
+.valueRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.valueRow > .input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The token button stays beside the field; the message and the token list go below it. */
+.valueRow > .error {
+  order: 1;
+}
+
+.valueRow > .tokenList,
+.valueRow > .hint {
+  order: 2;
+}
+
+.input {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-md);
+}
+
+textarea.input {
+  resize: vertical;
+}
+
+.input[aria-invalid='true'] {
+  border-color: #b42318;
+}
+
+.input:disabled,
+.checkbox:disabled,
+.smallButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.checkbox {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.error {
+  flex-basis: 100%;
+  font-size: var(--font-size-sm);
+  color: #b42318;
+}
+
+.hint {
+  flex-basis: 100%;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.note {
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-weak);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}
+
+.smallButton {
+  flex: none;
+  min-width: 24px;
+  min-height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  font-size: var(--font-size-sm);
+}
+
+.smallButton:not(:disabled):hover {
+  background: var(--color-surface-hover);
+}
+
+.chipRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.chip {
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-weak);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.warning {
+  font-weight: 600;
+  color: #b42318;
+}
+
+.tokenList {
+  flex-basis: 100%;
+  max-height: 200px;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  list-style: none;
+}
+
+.tokenOption {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.tokenOption:hover {
+  background: var(--color-surface-hover);
+}
+
+.tokenValue {
+  color: var(--color-text-muted);
+}
+
+.multi {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+}
+
+.multiTitle {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+}
