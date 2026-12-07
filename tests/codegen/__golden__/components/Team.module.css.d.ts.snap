@@ -1,5 +1,5 @@
 // 자동 생성 파일. 캔버스에서 수정하세요.
-// lc-hash: 9a9a1fa8781d1b50
+// lc-hash: 9204b55c0037af3a
 declare const styles: {
   readonly cards: string;
   readonly root: string;
@@ -8,5 +8,6 @@ declare const styles: {
   readonly userCard1: string;
   readonly userCard2: string;
   readonly userCard3: string;
+  readonly userCard4: string;
 };
 export default styles;

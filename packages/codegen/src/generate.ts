@@ -2,6 +2,7 @@ import {
   collectSubtree,
   findParent,
   isValidHandlerName,
+  isValidPropName,
   styleSchema,
   type CanvasDocument,
   type CanvasNode,
@@ -12,7 +13,7 @@ import {
   type PropField,
 } from '@linkly/ir';
 import type { ComponentManifest, PropSpec, Registry } from '@linkly/registry';
-import { compileNodeCss, StyleError } from '@linkly/style';
+import { compileNodeCss, cssVarName, StyleError } from '@linkly/style';
 import ts from 'typescript';
 import {
   addBinding,
@@ -559,20 +560,56 @@ function overrideFits(field: PropField, value: unknown): boolean {
   return true;
 }
 
-/** `title="X"` for each prop the instance overrides, in the component's prop order. */
-function instanceAttrs(node: CanvasNode, def: ComponentDef): ts.JsxAttribute[] {
+/**
+ * A token override of a plain string style (background, color, …) as the
+ * canvas draws it: `var(--<token>)`. undefined for any other target, which
+ * cannot take a token.
+ */
+function tokenOverride(
+  ctx: Context,
+  node: CanvasNode,
+  field: PropField,
+  token: string,
+): string | undefined {
+  const style = field.startsWith('style.')
+    ? inlineStyleOf(field.slice('style.'.length))
+    : undefined;
+  if (style?.unit !== 'string' || style.keywords !== undefined) return undefined;
+  try {
+    if (!Object.hasOwn(ctx.doc.tokens, token)) {
+      throw new StyleError('TOKEN_NOT_FOUND', `token ${token} does not exist`);
+    }
+    return `var(${cssVarName(token)})`;
+  } catch (error) {
+    if (error instanceof StyleError) {
+      throw new CodegenError('STYLE_ERROR', `node ${node.id}: ${error.message}`, node.id, error);
+    }
+    throw error;
+  }
+}
+
+/**
+ * `title="X"` for each prop the instance overrides, in the component's prop
+ * order. An override the canvas ignores (it does not fit its target) is left
+ * out; a token on a plain string style becomes `"var(--…)"`; any other token
+ * or a binding is UNSUPPORTED_IN_COMPONENT.
+ */
+function instanceAttrs(ctx: Context, node: CanvasNode, def: ComponentDef): ts.JsxAttribute[] {
   const attrs: ts.JsxAttribute[] = [];
   for (const { name, target } of def.props) {
     if (!Object.hasOwn(node.props, name)) continue;
-    const value = node.props[name];
-    if (refName(value, 'token') !== undefined || refName(value, 'bind') !== undefined) {
-      throw unsupported(
-        node.id,
-        `instance ${node.id} of ${def.name} sets ${name} to a token or binding; an override must be a fixed value`,
-      );
-    }
+    let value = node.props[name];
     // The canvas ignores an override that does not fit its target; so does the code.
     if (!overrideFits(target.field, value)) continue;
+    const token = refName(value, 'token');
+    const asVar = token === undefined ? undefined : tokenOverride(ctx, node, target.field, token);
+    if (asVar !== undefined) value = asVar;
+    else if (token !== undefined || refName(value, 'bind') !== undefined) {
+      throw unsupported(
+        node.id,
+        `instance ${node.id} of ${def.name} sets ${name} to a token or binding; only a text-valued style takes a token`,
+      );
+    }
     const jsxValue =
       typeof value === 'string' && !needsStringLiteral(value)
         ? f.createStringLiteral(value)
@@ -611,7 +648,7 @@ function localDrafts(ctx: Context, node: CanvasNode, componentId: string): JsxDr
     ctx.imports.set(key, { importPath, exportName: def.name, nodeId: node.id });
   }
   const cls = classFor(ctx, node, camelCase(def.name));
-  const component = element({ kind: 'component', key }, instanceAttrs(node, def), []);
+  const component = element({ kind: 'component', key }, instanceAttrs(ctx, node, def), []);
   return [element(intrinsic('div'), [...classAttr(cls), ...styleAttrs(ctx, node)], [component])];
 }
 
@@ -1011,9 +1048,6 @@ export async function buildPage(
   };
 }
 
-/** React treats these as its own, so a component never receives them as props. */
-const RESERVED_PROP_NAMES = new Set(['key', 'ref']);
-
 /** The TypeScript type of exposed pack prop `name`, from its manifest PropSpec as bindings type it. */
 function packPropType(
   spec: Exclude<PropSpec, { type: 'event' }>,
@@ -1032,7 +1066,9 @@ function packPropType(
  * UNSUPPORTED_IN_COMPONENT for what a prop cannot carry yet: a token or
  * binding as its value, a size or a key a state or breakpoint also sets (an
  * inline style would win over those rules), a style on a pack component
- * styled through className, an event, and the names key and ref.
+ * styled through className, an event, and a name isValidPropName refuses
+ * (key, ref, Object.prototype members: `props.toString` would read the
+ * inherited function), which only a damaged document has.
  */
 function exposedMembers(
   ctx: Context,
@@ -1046,7 +1082,7 @@ function exposedMembers(
         node.id,
         `component ${def.name} prop ${name} (${target.field} of node ${node.id}) ${why}`,
       );
-    if (RESERVED_PROP_NAMES.has(name)) throw fail('is named like a React prop');
+    if (!isValidPropName(name)) throw fail('has a name a component prop may not have');
     let type: ts.TypeNode;
     if (target.field === 'text') {
       type = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
@@ -1163,6 +1199,16 @@ async function buildComponent(
     );
   }
   checkLocalNames(ctx, [name, propsName], `the component ${name}`);
+  for (const pack of ctx.packUses.values()) {
+    const imported = pack.manifest.exportName ?? pack.manifest.name;
+    if (imported === name || imported === propsName) {
+      throw new CodegenError(
+        'COMPONENT_NAME_COLLISION',
+        `local component ${name} declares ${imported}, the import name of the pack component ${pack.pack}/${pack.manifest.name} (node ${pack.nodeId}) inside it; rename the component`,
+        pack.nodeId,
+      );
+    }
+  }
   const uses = [...ctx.imports.values()];
   const reactTypes = usesReactNode ? ['ReactNode'] : [];
   const names = importNames(uses, [name, propsName], reactTypes);
@@ -1220,7 +1266,8 @@ async function buildComponent(
  * The files of each local component in `uses` and of every local component
  * those render, each component once, in component-name order, with the pack
  * components they use. Throws COMPONENT_CYCLE when a component ends up inside
- * itself, and COMPONENT_NAME_COLLISION when one has the name of a page.
+ * itself, and COMPONENT_NAME_COLLISION when one has the name of a page or two
+ * differ only in case.
  */
 export async function buildComponents(
   doc: CanvasDocument,
@@ -1236,6 +1283,8 @@ export async function buildComponents(
       ]),
   );
   const built = new Map<string, BuiltComponent>();
+  /** Lowercased name → the name of the component that has it. */
+  const byFolded = new Map<string, string>();
   const visit = async (use: LocalUse, path: readonly string[]): Promise<void> => {
     const { def, nodeId } = use;
     if (path.includes(def.id)) {
@@ -1254,6 +1303,16 @@ export async function buildComponents(
         nodeId,
       );
     }
+    // macOS and Windows file systems would put both in one src/components/<Name>/ folder.
+    const folded = byFolded.get(def.name.toLowerCase());
+    if (folded !== undefined) {
+      throw new CodegenError(
+        'COMPONENT_NAME_COLLISION',
+        `local components ${folded} and ${def.name} (node ${nodeId}) differ only in case; rename one`,
+        nodeId,
+      );
+    }
+    byFolded.set(def.name.toLowerCase(), def.name);
     const component = await buildComponent(doc, def, registry);
     built.set(def.id, component);
     for (const inner of component.locals) await visit(inner, [...path, def.id]);

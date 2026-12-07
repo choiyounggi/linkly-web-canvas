@@ -117,8 +117,15 @@ describe('local components in code (components fixture)', () => {
     expect(view).toContain("import { UserCard } from '@/components/UserCard/UserCard';");
     expect(view).toContain('<UserCard />');
     expect(view).toContain('<UserCard name="이영희" role="디자이너" />');
-    expect(view).toContain('<UserCard name="박지민" role="개발자" background="#ffe066" />');
+    expect(view).toMatch(
+      /<UserCard\s+name="박지민"\s+role="개발자"\s+background="#ffe066"\s+borderWidth=\{4\}\s+opacity=\{0\.6\}\s+nameSize=\{24\}\s+\/>/,
+    );
     expect(view).toContain('<TeamBlock title="팀 리더" />');
+  });
+
+  it('turns a token override of a text-valued style into the canvas variable', async () => {
+    const view = contentOf(await generate(loadFixture()), VIEW);
+    expect(view).toContain('<UserCard name="정토큰" background="var(--color-brand)" />');
   });
 
   it('renders each exposed value as props.x ?? the component value', async () => {
@@ -126,7 +133,17 @@ describe('local components in code (components fixture)', () => {
     const card = body(contentOf(project, USER_CARD));
     expect(card).toContain("{props.name ?? '김철수'}");
     expect(card).toContain(
-      'style={props.background === undefined ? undefined : { background: props.background }}',
+      '...(props.background === undefined ? undefined : { background: props.background })',
+    );
+    // px for a length, none for opacity, and solid with a border width (no border style on the node).
+    expect(card).toMatch(
+      /\.\.\.\(props\.borderWidth === undefined\s+\? undefined\s+: \{ borderWidth: `\$\{props\.borderWidth\}px`, borderStyle: 'solid' \}\)/,
+    );
+    expect(card).toContain(
+      '...(props.opacity === undefined ? undefined : { opacity: props.opacity })',
+    );
+    expect(card).toContain(
+      'style={props.nameSize === undefined ? undefined : { fontSize: `${props.nameSize}px` }}',
     );
     const team = body(contentOf(project, TEAM_BLOCK));
     expect(team).toContain("text={props.title ?? '리더'}");
@@ -140,7 +157,10 @@ describe('local components in code (components fixture)', () => {
       [
         'export interface UserCardProps {',
         '  background?: string;',
+        '  borderWidth?: number;',
         '  name?: string;',
+        '  nameSize?: number;',
+        '  opacity?: number;',
         '  role?: string;',
         '}',
       ].join('\n'),
@@ -157,7 +177,7 @@ describe('local components in code (components fixture)', () => {
       props: [
         ...userCard(doc).props,
         { name: 'pad', target: { node: 'uc_root', field: 'style.paddingTop' } },
-        { name: 'weight', target: { node: 'uc_name', field: 'style.fontWeight' } },
+        { name: 'weight', target: { node: 'uc_role', field: 'style.fontWeight' } },
         { name: 'align', target: { node: 'uc_role', field: 'style.textAlign' } },
       ],
     };
@@ -169,7 +189,7 @@ describe('local components in code (components fixture)', () => {
       '...(props.pad === undefined ? undefined : { paddingTop: `${props.pad}px` })',
     );
     expect(card).toContain(
-      'style={props.weight === undefined ? undefined : { fontWeight: props.weight }}',
+      '...(props.weight === undefined ? undefined : { fontWeight: props.weight })',
     );
   });
 
@@ -259,7 +279,51 @@ describe('local component errors', () => {
     expect(error.nodeId).toBe('uc_name');
   });
 
-  it('rejects an exposed size and an override given as a token', async () => {
+  it('rejects a component named like a pack component inside its own tree, naming both', async () => {
+    const doc = loadFixture();
+    doc.components['comp_team_block'] = {
+      ...(doc.components['comp_team_block'] as ComponentDef),
+      name: 'Heading',
+    };
+    const error = await failure(doc);
+    expect(error.code).toBe('COMPONENT_NAME_COLLISION');
+    expect(error.message).toContain('local component Heading');
+    expect(error.message).toContain('@linkly/ui-kit/Heading');
+    expect(error.nodeId).toBe('tb_heading');
+  });
+
+  it('rejects two components whose names differ only in case', async () => {
+    const doc = loadFixture();
+    doc.components['comp_lower'] = {
+      id: 'comp_lower',
+      name: 'Usercard',
+      root: 'lc_root',
+      props: [],
+    };
+    doc.nodes['lc_root'] = { ...nodeOf(doc, 'uc_role'), id: 'lc_root' };
+    doc.nodes['n_lower'] = { ...nodeOf(doc, 'n_card_default'), id: 'n_lower' };
+    (doc.nodes['n_lower'] as CanvasNode).component = { source: 'local', id: 'comp_lower' };
+    nodeOf(doc, 'n_root').children.push('n_lower');
+    const error = await failure(doc);
+    expect(error.code).toBe('COMPONENT_NAME_COLLISION');
+    expect(error.message).toContain('UserCard');
+    expect(error.message).toContain('Usercard');
+    expect(error.nodeId).toBe('n_lower');
+  });
+
+  it('rejects a prop name isValidPropName refuses (a damaged document)', async () => {
+    const doc = loadFixture();
+    doc.components['comp_user_card'] = {
+      ...userCard(doc),
+      props: [{ name: 'toString', target: { node: 'uc_name', field: 'text' } }],
+    };
+    const error = await failure(doc);
+    expect(error.code).toBe('UNSUPPORTED_IN_COMPONENT');
+    expect(error.message).toContain('prop toString');
+    expect(error.nodeId).toBe('uc_name');
+  });
+
+  it('rejects an exposed size', async () => {
     const sized = loadFixture();
     sized.components['comp_user_card'] = {
       ...userCard(sized),
@@ -268,13 +332,28 @@ describe('local component errors', () => {
     const size = await failure(sized);
     expect(size.code).toBe('UNSUPPORTED_IN_COMPONENT');
     expect(size.nodeId).toBe('uc_root');
+  });
 
-    const tokened = loadFixture();
-    tokened.tokens = { 'color.bg': { type: 'color', value: '#000' } };
-    nodeOf(tokened, 'n_card_text_bg').props = { background: { token: 'color.bg' } };
-    const token = await failure(tokened);
-    expect(token.code).toBe('UNSUPPORTED_IN_COMPONENT');
-    expect(token.nodeId).toBe('n_card_text_bg');
+  it('rejects a token override of a numeric style, and a token that does not exist', async () => {
+    const sized = loadFixture();
+    nodeOf(sized, 'n_card_text').props = { nameSize: { token: 'color.brand' } };
+    const numeric = await failure(sized);
+    expect(numeric.code).toBe('UNSUPPORTED_IN_COMPONENT');
+    expect(numeric.nodeId).toBe('n_card_text');
+
+    const missing = loadFixture();
+    nodeOf(missing, 'n_card_text').props = { background: { token: 'color.gone' } };
+    const gone = await failure(missing);
+    expect(gone.code).toBe('STYLE_ERROR');
+    expect(gone.message).toContain('color.gone');
+  });
+
+  it('leaves out an override the canvas ignores (a number as text), without an error', async () => {
+    const doc = loadFixture();
+    nodeOf(doc, 'n_card_text').props = { name: 5, role: '디자이너' };
+    const view = contentOf(await generate(doc), VIEW);
+    expect(view).toContain('<UserCard role="디자이너" />');
+    expect(view).not.toContain('name={5}');
   });
 
   it('keeps COMPONENT_CYCLE for components that contain each other', async () => {
@@ -290,7 +369,9 @@ describe('local component errors', () => {
   it('a component with no exposed props gets an empty props interface and no ?? at all', async () => {
     const doc = loadFixture();
     doc.components['comp_user_card'] = { ...userCard(doc), props: [] };
-    for (const id of ['n_card_text', 'n_card_text_bg', 'tb_leader']) nodeOf(doc, id).props = {};
+    for (const id of ['n_card_text', 'n_card_text_bg', 'n_card_token', 'tb_leader']) {
+      nodeOf(doc, id).props = {};
+    }
     const project = await generate(doc);
     const card = body(contentOf(project, USER_CARD));
     expect(card).toContain('export interface UserCardProps {}');

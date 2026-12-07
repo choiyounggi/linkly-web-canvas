@@ -1,5 +1,5 @@
 /* 자동 생성 파일. 캔버스에서 수정하세요. */
-/* lc-hash: 98156bf73aa8976a */
+/* lc-hash: 8f3167c77722566b */
 .root {
   padding-top: 32px;
   padding-right: 32px;
@@ -36,6 +36,10 @@
 }
 
 .userCard3 {
+  width: 240px;
+}
+
+.userCard4 {
   width: 240px;
 }
 

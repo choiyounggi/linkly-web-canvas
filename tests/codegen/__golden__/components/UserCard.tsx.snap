@@ -1,10 +1,13 @@
 // 자동 생성 파일. 캔버스에서 수정하세요.
-// lc-hash: a1543b5911fb39f6
+// lc-hash: 7c5fba11cfe2bff2
 import styles from './UserCard.module.css';
 
 export interface UserCardProps {
   background?: string;
+  borderWidth?: number;
   name?: string;
+  nameSize?: number;
+  opacity?: number;
   role?: string;
 }
 
@@ -12,9 +15,20 @@ export function UserCard(props: UserCardProps) {
   return (
     <div
       className={styles.card}
-      style={props.background === undefined ? undefined : { background: props.background }}
+      style={{
+        ...(props.background === undefined ? undefined : { background: props.background }),
+        ...(props.borderWidth === undefined
+          ? undefined
+          : { borderWidth: `${props.borderWidth}px`, borderStyle: 'solid' }),
+        ...(props.opacity === undefined ? undefined : { opacity: props.opacity }),
+      }}
     >
-      <p className={styles.name}>{props.name ?? '김철수'}</p>
+      <p
+        className={styles.name}
+        style={props.nameSize === undefined ? undefined : { fontSize: `${props.nameSize}px` }}
+      >
+        {props.name ?? '김철수'}
+      </p>
       <p className={styles.role}>{props.role ?? '기획자'}</p>
     </div>
   );

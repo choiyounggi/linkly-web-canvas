@@ -48,7 +48,7 @@
         "wrap": false
       },
       "style": {},
-      "children": ["n_card_default", "n_card_text", "n_card_text_bg"],
+      "children": ["n_card_default", "n_card_text", "n_card_text_bg", "n_card_token"],
       "meta": { "name": "Cards" }
     },
     "n_card_default": {
@@ -73,7 +73,23 @@
       "id": "n_card_text_bg",
       "kind": "instance",
       "component": { "source": "local", "id": "comp_user_card" },
-      "props": { "name": "박지민", "role": "개발자", "background": "#ffe066" },
+      "props": {
+        "name": "박지민",
+        "role": "개발자",
+        "background": "#ffe066",
+        "borderWidth": 4,
+        "opacity": 0.6,
+        "nameSize": 24
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "children": []
+    },
+    "n_card_token": {
+      "id": "n_card_token",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_user_card" },
+      "props": { "name": "정토큰", "background": { "token": "color.brand" } },
       "layout": { "mode": "none" },
       "style": { "width": 240 },
       "children": []
@@ -183,7 +199,10 @@
       "props": [
         { "name": "name", "target": { "node": "uc_name", "field": "text" } },
         { "name": "role", "target": { "node": "uc_role", "field": "text" } },
-        { "name": "background", "target": { "node": "uc_root", "field": "style.background" } }
+        { "name": "background", "target": { "node": "uc_root", "field": "style.background" } },
+        { "name": "borderWidth", "target": { "node": "uc_root", "field": "style.borderWidth" } },
+        { "name": "opacity", "target": { "node": "uc_root", "field": "style.opacity" } },
+        { "name": "nameSize", "target": { "node": "uc_name", "field": "style.fontSize" } }
       ]
     },
     "comp_team_block": {
@@ -193,5 +212,7 @@
       "props": [{ "name": "title", "target": { "node": "tb_heading", "field": "props.text" } }]
     }
   },
-  "tokens": {}
+  "tokens": {
+    "color.brand": { "type": "color", "value": "#7048e8" }
+  }
 }
