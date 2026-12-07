@@ -12,7 +12,9 @@ import {
   addBinding,
   bindTypeNode,
   bindTypeOf,
+  defaultOf,
   usesNode,
+  type BindDefault,
   type BindTree,
   type BindType,
 } from './bindings';
@@ -189,7 +191,13 @@ const classAttr = (cls: string | undefined): ts.JsxAttribute[] =>
         ),
       ];
 
-function useBinding(ctx: Context, node: CanvasNode, parts: string[], type: BindType): void {
+function useBinding(
+  ctx: Context,
+  node: CanvasNode,
+  parts: string[],
+  type: BindType,
+  fallback?: BindDefault,
+): void {
   const top = parts[0] as string;
   if (ctx.handlers.has(top)) {
     throw new CodegenError(
@@ -198,11 +206,17 @@ function useBinding(ctx: Context, node: CanvasNode, parts: string[], type: BindT
       node.id,
     );
   }
-  addBinding(ctx.binds, parts, type, node.id);
+  addBinding(ctx.binds, parts, type, node.id, fallback);
 }
 
-/** A prop value; a binding is recorded as needing `type`. */
-function resolveProp(ctx: Context, node: CanvasNode, value: unknown, type: BindType): Resolved {
+/** A prop value; a binding is recorded as needing `type`, with the prop's default `fallback`. */
+function resolveProp(
+  ctx: Context,
+  node: CanvasNode,
+  value: unknown,
+  type: BindType,
+  fallback?: BindDefault,
+): Resolved {
   const resolved = resolve(value, ctx.doc.tokens, (path) => {
     throw new CodegenError(
       'INVALID_BINDING',
@@ -210,7 +224,7 @@ function resolveProp(ctx: Context, node: CanvasNode, value: unknown, type: BindT
       node.id,
     );
   });
-  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts, type);
+  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts, type, fallback);
   return resolved;
 }
 
@@ -221,8 +235,9 @@ function propAttr(
   name: string,
   value: unknown,
   type: BindType,
+  fallback?: BindDefault,
 ): ts.JsxAttribute[] {
-  const resolved = resolveProp(ctx, node, value, type);
+  const resolved = resolveProp(ctx, node, value, type, fallback);
   if (resolved.kind === 'omit') return [];
   if (resolved.kind === 'bind') {
     return [attr(name, f.createJsxExpression(undefined, propsAccess(resolved.parts)))];
@@ -343,7 +358,7 @@ function packDrafts(
     if ((name === 'className' && !wrapped) || (name === 'children' && ownChildren)) {
       continue;
     }
-    attrs.push(...propAttr(ctx, node, name, node.props[name], bindTypeOf(spec)));
+    attrs.push(...propAttr(ctx, node, name, node.props[name], bindTypeOf(spec), defaultOf(spec)));
   }
   attrs.push(
     ...eventAttrs(ctx, node, (event) => {

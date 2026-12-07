@@ -1,0 +1,98 @@
+<!doctype html>
+<!--
+  Stands in for the editor around the canvas runtime iframe: the same sandbox,
+  the same URL parameters (editorOrigin, nonce) and the same message checks as
+  apps/editor/src/canvas/runtimeBridge.ts, but no overlay, no selection and no
+  zoom, so a screenshot of the iframe is the document alone. run.ts serves it
+  from a loopback port and calls window.loadCanvas with a `load` message it
+  built with the protocol's own message() and checked against loadMessageSchema,
+  then window.settleCanvas again once the frame's fonts and images are loaded.
+-->
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>fixtures-build canvas harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fff;
+      }
+      iframe {
+        display: block;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="canvas" title="canvas" sandbox="allow-scripts"></iframe>
+    <script>
+      // How long the canvas must go without a new `rects` before its height counts as settled.
+      const SETTLE_MS = 400;
+      const TIMEOUT_MS = 15000;
+      const iframe = document.getElementById('canvas');
+      /** The load in progress: its message, the frame height and the last rects or error. */
+      let current = null;
+
+      // Kept for the whole page: rects after the first settle (an image loading) still resize the frame.
+      window.addEventListener('message', (event) => {
+        if (current === null) return;
+        if (event.source !== iframe.contentWindow || event.origin !== 'null') return;
+        const data = event.data;
+        if (data === null || typeof data !== 'object' || data.channel !== current.load.channel) {
+          return;
+        }
+        if (data.v !== current.load.v || data.nonce !== current.nonce) return;
+        if (data.type === 'ready') {
+          iframe.contentWindow.postMessage(current.load, '*');
+        } else if (data.type === 'rects' && data.loadId === current.load.loadId) {
+          // max(minHeight, contentHeight), as the editor sizes its frame (CANVAS_MIN_HEIGHT).
+          const next = Math.max(current.minHeight, data.contentHeight);
+          if (next !== current.height) {
+            current.height = next;
+            iframe.style.height = `${next}px`;
+          }
+          current.rectsAt = Date.now();
+        } else if (data.type === 'error') {
+          current.error = `runtime ${data.scope} error: ${data.message}`;
+        }
+      });
+
+      /**
+       * Resolves with the frame height once at least one `rects` came and
+       * SETTLE_MS passed with no new one, counted from this call or the last
+       * rects, whichever is later. Rejects on a runtime error or after TIMEOUT_MS.
+       */
+      window.settleCanvas = () =>
+        new Promise((resolve, reject) => {
+          const started = Date.now();
+          const tick = () => {
+            if (current === null) return reject(new Error('no canvas was loaded'));
+            if (current.error !== null) return reject(new Error(current.error));
+            const quietSince = Math.max(current.rectsAt, started);
+            if (current.rectsAt > 0 && Date.now() - quietSince >= SETTLE_MS) {
+              return resolve(current.height);
+            }
+            if (Date.now() - started > TIMEOUT_MS) {
+              return reject(new Error(`no settled rects after ${TIMEOUT_MS} ms`));
+            }
+            setTimeout(tick, 50);
+          };
+          tick();
+        });
+
+      /** Loads `load` into a fresh runtime at `runtimeUrl`, `width` CSS px wide; then settleCanvas. */
+      window.loadCanvas = (runtimeUrl, nonce, width, minHeight, load) => {
+        current = { load, nonce, minHeight, height: minHeight, rectsAt: 0, error: null };
+        iframe.style.width = `${width}px`;
+        iframe.style.height = `${minHeight}px`;
+        const url = new URL(runtimeUrl);
+        url.searchParams.set('editorOrigin', window.location.origin);
+        url.searchParams.set('nonce', nonce);
+        iframe.src = url.toString();
+        return window.settleCanvas();
+      };
+    </script>
+  </body>
+</html>

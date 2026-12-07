@@ -57,7 +57,8 @@ describe('stylesheet', () => {
 
   it('updates the <style> text when a node style changes', () => {
     const { apply, styleText } = renderCanvas(tree());
-    expect(styleText()).not.toContain('background');
+    // BASE_CSS gives body a background; node a's rule has none yet.
+    expect(styleText()).not.toMatch(/\.lc-a \{[^}]*background/);
     apply([{ t: 'setStyle', id: 'a', patch: { background: '#abcdef' } }]);
     expect(styleText()).toMatch(/\.lc-a \{[^}]*background: #abcdef;/);
   });

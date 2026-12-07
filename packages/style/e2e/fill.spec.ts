@@ -90,3 +90,33 @@ test('with BASE_CSS a node keeps its width when it has padding', async ({ page }
 
   expect(width).toBe(400);
 });
+
+test('with BASE_CSS the page has no body margin, so the first node starts at 0,0', async ({
+  page,
+}) => {
+  const doc = docOf([node('box', { style: { width: 400, height: 40 } })]);
+  await render(page, doc, 1280, BASE_CSS);
+  const box = await page
+    .locator('[data-id="box"]')
+    .evaluate((el) => ({ x: el.getBoundingClientRect().x, y: el.getBoundingClientRect().y }));
+  const body = await page.evaluate(() => {
+    const style = getComputedStyle(document.body);
+    return { margin: style.margin, background: style.backgroundColor, font: style.fontFamily };
+  });
+  console.log(`measured: box at ${JSON.stringify(box)}, body ${JSON.stringify(body)}`);
+
+  expect(box).toEqual({ x: 0, y: 0 });
+  expect(body).toEqual({
+    margin: '0px',
+    background: 'rgb(255, 255, 255)',
+    font: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+  });
+});
+
+test('without BASE_CSS the browser default body margin (8px) moves the node', async ({ page }) => {
+  const doc = docOf([node('box', { style: { width: 400, height: 40 } })]);
+  await render(page, doc, 1280);
+  const y = await page.locator('[data-id="box"]').evaluate((el) => el.getBoundingClientRect().y);
+
+  expect(y).toBe(8);
+});

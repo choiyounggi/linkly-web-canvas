@@ -31,8 +31,21 @@ describe('@linkly/style entry', () => {
     ]);
   });
 
-  it('exports BASE_CSS: border-box sizing for every element and pseudo-element', () => {
-    expect(entry.BASE_CSS).toBe('*, *::before, *::after {\n  box-sizing: border-box;\n}\n');
+  it('exports BASE_CSS: border-box sizing for every element, and the body the canvas and app share', () => {
+    expect(entry.BASE_CSS).toBe(
+      [
+        '*, *::before, *::after {',
+        '  box-sizing: border-box;',
+        '}',
+        '',
+        'body {',
+        '  margin: 0;',
+        '  background: #fff;',
+        "  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;",
+        '}',
+        '',
+      ].join('\n'),
+    );
   });
 
   it('throws the exported StyleError class', () => {

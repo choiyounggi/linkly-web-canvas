@@ -7,9 +7,22 @@ export type IrPackageName = typeof IR_PACKAGE_NAME;
 
 /**
  * Base CSS that the renderer and generated code both load before node rules,
- * so a node's width includes its padding and border.
+ * so a node's width includes its padding and border, and the page around the
+ * document is the same on the canvas and in the exported app: no body margin,
+ * a white background and the system font stack.
  */
-export const BASE_CSS = '*, *::before, *::after {\n  box-sizing: border-box;\n}\n';
+export const BASE_CSS = [
+  '*, *::before, *::after {',
+  '  box-sizing: border-box;',
+  '}',
+  '',
+  'body {',
+  '  margin: 0;',
+  '  background: #fff;',
+  "  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;",
+  '}',
+  '',
+].join('\n');
 
 export { StyleError, type StyleErrorCode } from './errors';
 export { cssVarName, tokensToCss } from './values';

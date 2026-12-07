@@ -4,7 +4,7 @@ export function ProfileSettings() {
   // TODO: API 연결
   const saving: ProfileSettingsViewProps['saving'] = false;
   // TODO: API 연결
-  const user: ProfileSettingsViewProps['user'] = { name: '', nickname: '' };
+  const user: ProfileSettingsViewProps['user'] = { name: '제목', nickname: '' };
   const onNicknameChange = () => {
     // TODO: onNicknameChange 처리
   };

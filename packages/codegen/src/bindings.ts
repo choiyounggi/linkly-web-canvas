@@ -19,12 +19,15 @@ export type BindType =
       fields?: Readonly<Record<string, DataFieldType>> | undefined;
     };
 
+/** A prop's manifest default: what the canvas shows while a binding has no value. */
+export type BindDefault = string | number | boolean;
+
 /** A binding path segment: used right here as a value (a leaf) or with fields read below it. */
 export interface BindTree {
   /** The first node (tree order) that used this path or a path below it. */
   nodeId: NodeId;
-  /** Each use of this path as a value, in tree order. */
-  uses: { type: BindType; nodeId: NodeId }[];
+  /** Each use of this path as a value, in tree order, with its prop's default if it has one. */
+  uses: { type: BindType; nodeId: NodeId; fallback?: BindDefault }[];
   /** The one type that fits every use (set once there is a use). */
   type?: BindType;
   children: Map<string, BindTree>;
@@ -43,6 +46,19 @@ export function bindTypeOf(spec: Exclude<PropSpec, { type: 'event' }>): BindType
       return { kind: 'node' };
     case 'data':
       return { kind: spec.shape, fields: spec.fields };
+  }
+}
+
+/** The spec's default, for the prop kinds that have one. */
+export function defaultOf(spec: Exclude<PropSpec, { type: 'event' }>): BindDefault | undefined {
+  switch (spec.type) {
+    case 'text':
+    case 'enum':
+    case 'number':
+    case 'boolean':
+      return spec.default;
+    default:
+      return undefined;
   }
 }
 
@@ -79,7 +95,8 @@ export function narrowerType(a: BindType, b: BindType): BindType | undefined {
 }
 
 /**
- * Records that `node` uses `parts` as `type`. Throws INVALID_BINDING when a
+ * Records that `node` uses `parts` as `type`; `fallback` is the prop's
+ * default (see bindExample). Throws INVALID_BINDING when a
  * path is used both as a value and as an object with fields (`user` and
  * `user.name`), and BIND_TYPE_CONFLICT when no one type fits all its uses
  * (see narrowerType).
@@ -89,6 +106,7 @@ export function addBinding(
   parts: readonly string[],
   type: BindType,
   nodeId: NodeId,
+  fallback?: BindDefault,
 ): void {
   let level = roots;
   let tree: BindTree | undefined;
@@ -125,7 +143,7 @@ export function addBinding(
       nodeId,
     );
   }
-  leaf.uses.push({ type, nodeId });
+  leaf.uses.push({ type, nodeId, ...(fallback !== undefined && { fallback }) });
   leaf.type = merged;
 }
 
@@ -247,7 +265,34 @@ function typeExample(type: BindType): ts.Expression {
   }
 }
 
-/** An empty value of the binding's type, for the developer file. */
+/** Whether `value` is a value of `type`. A slot (`node`) and data never have a default. */
+function fits(value: BindDefault, type: BindType): boolean {
+  switch (type.kind) {
+    case 'string':
+    case 'number':
+    case 'boolean':
+      return typeof value === type.kind;
+    case 'literals':
+      return typeof value === 'string' && type.options.includes(value);
+    default:
+      return false;
+  }
+}
+
+function literal(value: BindDefault): ts.Expression {
+  if (typeof value === 'string') return f.createStringLiteral(value);
+  if (typeof value === 'boolean') return value ? f.createTrue() : f.createFalse();
+  return value < 0 || Object.is(value, -0)
+    ? f.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, f.createNumericLiteral(-value))
+    : f.createNumericLiteral(value);
+}
+
+/**
+ * The developer file's example value for a binding, so a just-exported app
+ * shows what the canvas showed: for a leaf, the default of the first use (tree
+ * order) whose prop has one that is a value of the binding's type; otherwise
+ * an empty value of that type.
+ */
 export function bindExample(tree: BindTree): ts.Expression {
   if (tree.children.size > 0) {
     return f.createObjectLiteralExpression(
@@ -257,5 +302,9 @@ export function bindExample(tree: BindTree): ts.Expression {
       false,
     );
   }
-  return typeExample(tree.type as BindType);
+  const type = tree.type as BindType;
+  const fallback = tree.uses.find(
+    (use) => use.fallback !== undefined && fits(use.fallback, type),
+  )?.fallback;
+  return fallback === undefined ? typeExample(type) : literal(fallback);
 }

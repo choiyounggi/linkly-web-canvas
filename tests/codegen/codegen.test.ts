@@ -239,7 +239,8 @@ describe('codegen golden files (ui-kit)', () => {
     // The bound table still fits ui-kit's TableColumn[] and TableRow[].
     expect(formatDiagnostics(typecheck({ ...uiKitSources(), ...asFiles(page) }))).toBe('');
     const developer = page.files[3]?.content ?? '';
-    expect(developer).toContain("const level: UserListViewProps['level'] = '1';");
+    // Heading's level defaults to '2' in its manifest: the example is what the canvas shows.
+    expect(developer).toContain("const level: UserListViewProps['level'] = '2';");
     expect(developer).toContain("const users: UserListViewProps['users'] = [];");
   });
 
@@ -267,8 +268,10 @@ describe('codegen golden files (ui-kit)', () => {
     const [view, , , developer] = page.files.map((file) => file.content);
     expect(view).toContain("  level: '1' | '2' | '3' | '4' | '5' | '6';");
     expect(view).toContain('  noteRows: number;');
-    expect(developer).toContain("const level: DashboardViewProps['level'] = '1';");
-    expect(developer).toContain("const noteRows: DashboardViewProps['noteRows'] = 0;");
+    // Examples are the manifest defaults the canvas shows: Heading's level '2' (Text's default
+    // text is not one of the level options, so it is passed over) and Textarea's rows 3.
+    expect(developer).toContain("const level: DashboardViewProps['level'] = '2';");
+    expect(developer).toContain("const noteRows: DashboardViewProps['noteRows'] = 3;");
     // The developer file's example values are checked too.
     const diagnostics = typecheck({ ...uiKitSources(), ...asFiles(page) });
     expect(formatDiagnostics(diagnostics)).toBe('');
