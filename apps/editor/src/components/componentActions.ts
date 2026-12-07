@@ -12,8 +12,11 @@ import {
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { SelectionStore } from '../selection/selectionStore';
 import type { EditorStore } from '../store';
+import { errorText, type ErrorText } from './componentModel';
 
 export interface ExtractRequest {
+  /** Different for every opening: the dialog keys its form on it. */
+  id: number;
   /** The selection when the dialog opened. */
   ids: readonly NodeId[];
   /** Focus goes back here on 취소 / Escape. */
@@ -22,6 +25,7 @@ export interface ExtractRequest {
 
 export interface ExtractDialogState {
   request: ExtractRequest | null;
+  /** Opens the dialog for `ids`; does nothing while it is already open. */
   open(ids: readonly NodeId[]): void;
   close(): void;
 }
@@ -29,12 +33,20 @@ export interface ExtractDialogState {
 export type ExtractDialogStore = StoreApi<ExtractDialogState>;
 
 export function createExtractDialogStore(): ExtractDialogStore {
-  return createStore<ExtractDialogState>()((set) => ({
+  let openings = 0;
+  return createStore<ExtractDialogState>()((set, get) => ({
     request: null,
     open(ids) {
+      // A second ⌘⌥K or button press must not swap the ids under a form built for the first.
+      if (get().request !== null) return;
       const active = typeof document === 'undefined' ? null : document.activeElement;
+      openings += 1;
       set({
-        request: { ids: [...ids], returnFocus: active instanceof HTMLElement ? active : null },
+        request: {
+          id: openings,
+          ids: [...ids],
+          returnFocus: active instanceof HTMLElement ? active : null,
+        },
       });
     },
     close() {
@@ -45,6 +57,34 @@ export function createExtractDialogStore(): ExtractDialogStore {
 
 /** The editor's one 컴포넌트로 만들기 dialog. */
 export const extractDialogStore: ExtractDialogStore = createExtractDialogStore();
+
+export interface DetachErrorState {
+  /** Instance id → why 분리 failed for it. */
+  errors: Readonly<Record<NodeId, ErrorText>>;
+  report(id: NodeId, text: ErrorText): void;
+  clear(): void;
+}
+
+export type DetachErrorStore = StoreApi<DetachErrorState>;
+
+export function createDetachErrorStore(): DetachErrorStore {
+  return createStore<DetachErrorState>()((set, get) => ({
+    errors: {},
+    report(id, text) {
+      set({ errors: { ...get().errors, [id]: text } });
+    },
+    clear() {
+      if (Object.keys(get().errors).length > 0) set({ errors: {} });
+    },
+  }));
+}
+
+/**
+ * Why the last 분리 of an instance failed, shared by the 분리 button and ⌘⌥B
+ * so both show it in that instance's section. Cleared when the selection
+ * changes (EditorShell).
+ */
+export const detachErrorStore: DetachErrorStore = createDetachErrorStore();
 
 export type ActionResult = { ok: true; id: NodeId } | { ok: false; error: unknown };
 
@@ -91,14 +131,20 @@ export function extractComponent(
   return result;
 }
 
-/** Replaces local instance `id` with a copy of its component's tree and selects that copy. */
+/**
+ * Replaces local instance `id` with a copy of its component's tree and
+ * selects that copy. A failure goes to `errors` under `id` as the Korean
+ * sentence the instance's section shows.
+ */
 export function detachInstance(
   editor: EditorStore,
   selection: SelectionStore,
   id: NodeId,
   newId: IdGenerator = createId,
+  errors: DetachErrorStore = detachErrorStore,
 ): ActionResult {
   const result = run(editor, () => planDetachInstance(editor.getState().doc, { id, newId }));
+  if (!result.ok) errors.getState().report(id, errorText(result.error, '분리하지 못했습니다'));
   if (result.ok) selection.getState().select([result.id], 'replace');
   return result;
 }

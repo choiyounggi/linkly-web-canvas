@@ -1,5 +1,5 @@
 import { OpError, planExtractComponent, type CanvasDocument } from '@linkly/ir';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasStore } from '../canvas/canvasStore';
@@ -46,19 +46,21 @@ function setup({ ids = ['a', 'b', 'c'], allowed = true, doc = makeDoc() } = {}) 
   opener.textContent = 'opener';
   document.body.append(opener);
   opener.focus();
-  render(
-    <EditingAllowedContext value={allowed}>
+  const tree = (editingAllowed: boolean) => (
+    <EditingAllowedContext value={editingAllowed}>
       <EditorStoreProvider store={editor}>
         <ExtractComponentDialog store={dialog} />
       </EditorStoreProvider>
-    </EditingAllowedContext>,
+    </EditingAllowedContext>
   );
+  const { rerender } = render(tree(allowed));
   act(() => dialog.getState().open(ids));
   return {
     editor,
     dispatch,
     dialog,
     opener,
+    setAllowed: (editingAllowed: boolean) => rerender(tree(editingAllowed)),
     before: structuredClone(doc),
     user: userEvent.setup(),
   };
@@ -211,16 +213,55 @@ describe('ExtractComponentDialog', () => {
     expect(doc.nodes.b).toBeUndefined();
   });
 
-  it('numbers a default name that is taken, says when there is nothing to expose, and blocks 만들기 while editing is off', () => {
+  it('numbers a default name that is taken and says when there is nothing to expose', () => {
     const doc = makeDoc();
     doc.nodes.s = frame('s', { children: ['a', 'b', 'c', 'empty'] });
     doc.nodes.empty = frame('empty', { meta: { name: 'Title' } });
-    setup({ ids: ['empty'], allowed: false, doc });
+    setup({ ids: ['empty'], doc });
     expect(nameField().value).toBe('Title2');
     expect(screen.getByTestId('extract-no-candidates').textContent).toBe(
       '바꿀 수 있는 값이 없습니다',
     );
-    expect(createButton().disabled).toBe(true);
+  });
+
+  it('closes when editing turns off, and does not open while it is off', () => {
+    const { dialog, setAllowed, dispatch } = setup({ ids: ['a'] });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    act(() => setAllowed(false));
+    expect(dialog.getState().request).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => dialog.getState().open(['a']));
+    expect(dialog.getState().request).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('keeps its form and ids when asked to open again while open', async () => {
+    const { dialog, user } = setup({ ids: ['a', 'b'] });
+    const request = dialog.getState().request;
+    await user.clear(nameField());
+    await user.type(nameField(), 'Card');
+    await user.click(screen.getByRole('checkbox', { name: 'Title · 글자' }));
+    act(() => dialog.getState().open(['d']));
+    expect(dialog.getState().request).toBe(request);
+    expect(nameField().value).toBe('Card');
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Title · 글자' }).checked).toBe(
+      true,
+    );
+    expect(screen.getAllByTestId('extract-candidate')).toHaveLength(2);
+  });
+
+  it('keeps focus in the dialog on a click outside its fields, and lets a label click through', async () => {
+    const { user } = setup({ ids: ['a'] });
+    const dialog = screen.getByRole('dialog');
+    expect(fireEvent.mouseDown(screen.getByRole('heading'))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByTestId('extract-dialog-backdrop'))).toBe(false);
+    expect(fireEvent.mouseDown(nameField())).toBe(true);
+    await user.click(screen.getByText('밖에서 바꿀 수 있는 값'));
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.click(screen.getByText('Title · 글자'));
+    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Title · 글자' }).checked).toBe(
+      true,
+    );
   });
 
   it('keeps its keys from the window keymap and cycles Tab inside', async () => {

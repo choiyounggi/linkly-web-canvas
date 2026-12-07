@@ -4,7 +4,7 @@ import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
-import { extractDialogStore } from '../components/componentActions';
+import { detachErrorStore, extractDialogStore } from '../components/componentActions';
 import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
@@ -89,6 +89,7 @@ afterEach(() => {
   act(() => {
     selectionStore.getState().clear();
     extractDialogStore.getState().close();
+    detachErrorStore.getState().clear();
     canvasStore.setState(initialCanvasState());
   });
 });
@@ -212,6 +213,26 @@ describe('분리', () => {
   it('is off while the project is loading', () => {
     setup({ allowed: false });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: '분리' }).disabled).toBe(true);
+  });
+
+  it('shows why it failed under the button, and the failure ⌘⌥B left for this instance', async () => {
+    const { store, user, dispatch } = setup();
+    // A drag holds a transaction open: 분리 is refused.
+    expect(store.getState().beginTransaction('drag').ok).toBe(true);
+    await user.click(screen.getByRole('button', { name: '분리' }));
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('분리하지 못했습니다');
+    act(() => detachErrorStore.getState().clear());
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The key path writes the same store.
+    act(() => detachErrorStore.getState().report('inst1', { message: '잠긴 노드가 있습니다' }));
+    expect(screen.getByRole('alert').textContent).toBe('잠긴 노드가 있습니다');
+    // Another instance's failure is not shown here.
+    act(() => {
+      detachErrorStore.getState().clear();
+      detachErrorStore.getState().report('lockedInst', { message: 'x' });
+    });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

@@ -95,7 +95,21 @@ export function CanvasArea({
   const editingText = useStore(selectionStore, (state) => state.editingText !== null);
   // Replaced by 다시 시도: a new iframe (keyed by the nonce) and a new bridge.
   const [{ nonce, src }, setRuntimeFrame] = useState(newRuntimeFrame);
+  // Tab can land in the frame. Focus then sits in the runtime's (cross-origin)
+  // document: the iframe matches no :focus / :focus-visible and gets no focus
+  // event; this window blurs with the iframe as its active element instead.
+  const [frameFocused, setFrameFocused] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onBlur = () => setFrameFocused(document.activeElement === iframeRef.current);
+    const onFocus = () => setFrameFocused(false);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
   const viewportRef = useRef<HTMLDivElement>(null);
   const frameBoxRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLElement>(null);
@@ -230,6 +244,8 @@ export function CanvasArea({
                 src={src}
                 hidden={status === 'failed'}
                 style={{ pointerEvents: editingText ? 'auto' : 'none' }}
+                // A text edit (double-click) also moves focus in: no ring for that.
+                data-focused={(frameFocused && !editingText) || undefined}
                 data-testid="canvas-frame"
               />
               {status === 'ready' && rootId !== null && (

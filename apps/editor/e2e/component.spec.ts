@@ -250,12 +250,13 @@ test('refuses nodes under different parents with a sentence and no change, and e
   // One node: its copy is the component root, the instance takes its place.
   await row(page, texts[1]!).click();
   await page.getByRole('button', { name: '컴포넌트로 만들기' }).click();
-  await expect(nameField(page)).toHaveValue('Text');
+  // "Text" is the ui-kit component the generated code imports: the default steps past it.
+  await expect(nameField(page)).toHaveValue('Text2');
   await dialog(page).getByRole('button', { name: '만들기' }).click();
   await expect(dialog(page)).toHaveCount(0);
   const after = await docOf(page);
   const [component] = Object.values(after.components);
-  expect(component).toMatchObject({ name: 'Text', props: [] });
+  expect(component).toMatchObject({ name: 'Text2', props: [] });
   expect(after.nodes[component!.root]).toMatchObject({
     kind: 'instance',
     component: { source: 'pack', name: 'Text' },

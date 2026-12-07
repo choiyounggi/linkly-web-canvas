@@ -3,7 +3,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { createSelectionStore } from '../selection/selectionStore';
 import { createEditorStore } from '../store';
 import { frame, text } from '../store/testDocument';
-import { createExtractDialogStore, detachInstance, extractComponent } from './componentActions';
+import {
+  createDetachErrorStore,
+  createExtractDialogStore,
+  detachInstance,
+  extractComponent,
+} from './componentActions';
 
 /** root ─ s ─ (a "A", b "B", c "C");  root ─ other ─ d "D" */
 function makeDoc(): CanvasDocument {
@@ -121,11 +126,15 @@ describe('detachInstance', () => {
     expect(editor.getState().doc).toStrictEqual(withInstance);
   });
 
-  it('returns an error for a node that is not a local instance', () => {
+  it('returns an error for a node that is not a local instance, and reports it under that id', () => {
     const { editor, dispatch, selection } = setup();
-    const result = detachInstance(editor, selection, 'a');
+    const errors = createDetachErrorStore();
+    const result = detachInstance(editor, selection, 'a', undefined, errors);
     expect(result.ok).toBe(false);
     expect(dispatch).not.toHaveBeenCalled();
+    expect(errors.getState().errors.a?.message).toBe('분리하지 못했습니다');
+    errors.getState().clear();
+    expect(errors.getState().errors).toEqual({});
   });
 });
 
@@ -136,10 +145,22 @@ describe('extractDialogStore', () => {
     document.body.append(button);
     button.focus();
     store.getState().open(['a', 'b']);
-    expect(store.getState().request).toEqual({ ids: ['a', 'b'], returnFocus: button });
+    expect(store.getState().request).toEqual({ id: 1, ids: ['a', 'b'], returnFocus: button });
     store.getState().close();
     expect(store.getState().request).toBeNull();
     button.remove();
+  });
+
+  it('ignores open while a request is open, then gives the next opening a new id', () => {
+    const store = createExtractDialogStore();
+    store.getState().open(['a']);
+    const first = store.getState().request;
+    store.getState().open(['b', 'c']);
+    expect(store.getState().request).toBe(first);
+    store.getState().close();
+    store.getState().open(['b']);
+    expect(store.getState().request?.id).not.toBe(first?.id);
+    expect(store.getState().request?.ids).toEqual(['b']);
   });
 
   it('returns focus to the page body when nothing else had focus, even with no ids', () => {

@@ -5,7 +5,11 @@ import { resolveCreatableEntry } from '../canvas/createNode';
 import { useCanvasController } from '../canvas/useCanvasController';
 import { viewStore } from '../canvas/viewStore';
 import { defaultCodegenClient, type CodegenClient } from '../codeview/codegenClient';
-import { detachInstance, extractDialogStore } from '../components/componentActions';
+import {
+  detachErrorStore,
+  detachInstance,
+  extractDialogStore,
+} from '../components/componentActions';
 import { detachBlockReason, extractBlockReason } from '../components/componentModel';
 import { ExtractComponentDialog } from '../components/ExtractComponentDialog';
 import { ZipExportButton } from '../codeview/ZipExportButton';
@@ -57,6 +61,14 @@ export function EditorShell({
   const leftPanel = useRef<LeftPanelHandle>(null);
   // Deleted or reloaded nodes leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
+  // A 분리 failure belongs to the selection it was made in.
+  useEffect(
+    () =>
+      selectionStore.subscribe((state, previous) => {
+        if (state.selected !== previous.selected) detachErrorStore.getState().clear();
+      }),
+    [],
+  );
 
   // The editor's one keydown listener.
   useEffect(() => {
@@ -91,8 +103,8 @@ export function EditorShell({
           id !== undefined &&
           detachBlockReason(doc, id, getParent, commands.canEdit()) === null
         ) {
-          const result = detachInstance(editorStore, selectionStore, id);
-          if (!result.ok) console.error('분리하지 못했습니다:', result.error);
+          // A failure lands in detachErrorStore; the instance's section shows it.
+          detachInstance(editorStore, selectionStore, id);
         }
       },
     }));

@@ -1,7 +1,7 @@
 import type { PaletteEntry } from '@linkly/canvas-runtime/protocol';
 import { OpError, type CanvasDocument, type CanvasNode } from '@linkly/ir';
 import { describe, expect, it } from 'vitest';
-import { HANDLER_ERROR, REQUIRED_ERROR, RESERVED_ERROR } from '../inspector/parse';
+import { HANDLER_ERROR, REQUIRED_ERROR } from '../inspector/parse';
 import { frame, text } from '../store/testDocument';
 import {
   collectExposeCandidates,
@@ -12,8 +12,12 @@ import {
   DUPLICATE_COMPONENT_ERROR,
   DUPLICATE_PROP_ERROR,
   errorText,
+  EVENT_OR_BINDING_ERROR,
   extractBlockReason,
+  PACK_NAME_CLASH_ERROR,
+  PAGE_NAME_CLASH_ERROR,
   propNameError,
+  RESERVED_PROP_ERROR,
   toCamelCase,
   toPascalCase,
   uniqueName,
@@ -34,6 +38,16 @@ const WIDGET: PaletteEntry = {
     items: { type: 'data', shape: 'array' },
     content: { type: 'slot' },
   },
+};
+
+/** A ui-kit pack component in the palette (the code generator imports it as `Button`). */
+const UI_KIT_BUTTON: PaletteEntry = {
+  pack: '@linkly/ui-kit',
+  name: 'Button',
+  category: '기본',
+  defaultSize: { width: 'hug', height: 'hug' },
+  canHaveChildren: false,
+  props: { label: { type: 'text', label: '라벨', default: '버튼' } },
 };
 
 const widget = (id: string, props: CanvasNode['props'] = {}): CanvasNode =>
@@ -169,6 +183,38 @@ describe('collectExposeCandidates', () => {
     expect(fields.filter((field) => field.startsWith('inst:'))).toEqual(['inst:style.background']);
   });
 
+  it('leaves out a style a state or breakpoint layer also sets, keeping the node’s others', () => {
+    const doc = makeDoc();
+    doc.nodes.title = { ...doc.nodes.title!, states: { hover: { color: '#222222' } } };
+    doc.nodes.box = {
+      ...doc.nodes.box!,
+      style: { background: '#ffffff', color: '#333333' },
+      responsive: { mobile: { background: '#eeeeee' } },
+    };
+    const fields = collectExposeCandidates(doc, ['title', 'box'], null).map(
+      (c) => `${c.node}:${c.field}`,
+    );
+    expect(fields).toEqual(['title:text', 'box:style.color', 'ko:text']);
+  });
+
+  it('leaves out every style of a pack instance its manifest styles through className', () => {
+    const doc = makeDoc();
+    doc.nodes.btn = frame('btn', {
+      kind: 'instance',
+      component: { source: 'pack', pack: '@linkly/ui-kit', name: 'Button' },
+      props: { label: 'Go' },
+      style: { background: '#ffffff', color: '#000000' },
+      layout: { mode: 'none' },
+    });
+    doc.nodes.s = { ...doc.nodes.s!, children: [...doc.nodes.s!.children, 'btn'] };
+    const fields = (ids: string[]) =>
+      collectExposeCandidates(doc, ids, [UI_KIT_BUTTON, WIDGET]).map((c) => `${c.node}:${c.field}`);
+    expect(fields(['btn'])).toEqual(['btn:props.label']);
+    // A pack the code generator does not know keeps its styles.
+    doc.nodes.w = { ...doc.nodes.w!, style: { background: '#ffffff' } };
+    expect(fields(['w'])).toContain('w:style.background');
+  });
+
   it('numbers repeated default names and gives nothing for no nodes, unknown ids or no palette', () => {
     const doc = makeDoc();
     doc.nodes.s = { ...doc.nodes.s!, children: ['title', 'body', 'title2'] };
@@ -185,20 +231,43 @@ describe('collectExposeCandidates', () => {
 describe('component and prop names', () => {
   it('starts from one node’s label in PascalCase, else Component, numbered past taken names', () => {
     const doc = makeDoc();
-    expect(defaultComponentName(doc, ['title'])).toBe('Title');
-    expect(defaultComponentName(doc, ['title', 'body'])).toBe('Component');
-    expect(defaultComponentName(doc, ['ko'])).toBe('Component');
-    expect(defaultComponentName(doc, ['inst'])).toBe('UserRow2');
-    expect(defaultComponentName(doc, [])).toBe('Component');
+    expect(defaultComponentName(doc, ['title'], null)).toBe('Title');
+    expect(defaultComponentName(doc, ['title', 'body'], null)).toBe('Component');
+    expect(defaultComponentName(doc, ['ko'], null)).toBe('Component');
+    expect(defaultComponentName(doc, ['inst'], null)).toBe('UserRow2');
+    expect(defaultComponentName(doc, [], null)).toBe('Component');
   });
 
   it('accepts a free PascalCase name and refuses others with the dialog’s sentences', () => {
     const doc = makeDoc();
-    expect(componentNameError(doc, 'ProfileCard')).toBeNull();
-    expect(componentNameError(doc, 'userRow')).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, 'User Row')).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, '')).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, 'UserRow')).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'ProfileCard', [UI_KIT_BUTTON])).toBeNull();
+    expect(componentNameError(doc, 'userRow', null)).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, 'User Row', null)).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, '', null)).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, 'UserRow', null)).toBe(DUPLICATE_COMPONENT_ERROR);
+  });
+
+  it('refuses the names generated code gives the pages and the pack components', () => {
+    const doc = makeDoc();
+    // Page keys in code-unit order: "a" (소개, no ASCII → Page1), "home" (Home), "team" (Team).
+    doc.pages.team = { id: 'team', name: 'Team', route: '/team', root: 'root' };
+    doc.pages.a = { id: 'a', name: '소개', route: '/about', root: 'root' };
+    expect(componentNameError(doc, 'Team', null)).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Home', null)).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Page1', null)).toBe(PAGE_NAME_CLASH_ERROR);
+    // Page2 would be the second page's name only if it had no ASCII letters.
+    expect(componentNameError(doc, 'Page2', null)).toBeNull();
+    expect(componentNameError(doc, 'Button', [UI_KIT_BUTTON])).toBe(PACK_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Button', null)).toBeNull();
+    expect(componentNameError(doc, 'TeamCard', [UI_KIT_BUTTON])).toBeNull();
+  });
+
+  it('starts past a page’s or a pack component’s name', () => {
+    const doc = makeDoc();
+    doc.pages.title = { id: 'title', name: 'Title', route: '/title', root: 'root' };
+    expect(defaultComponentName(doc, ['title'], null)).toBe('Title2');
+    doc.nodes.title = { ...doc.nodes.title!, meta: { name: 'Button' } };
+    expect(defaultComponentName(doc, ['title'], [UI_KIT_BUTTON])).toBe('Button2');
   });
 
   it('checks a prop name as a unique JS identifier', () => {
@@ -206,8 +275,15 @@ describe('component and prop names', () => {
     expect(propNameError('', [])).toBe(REQUIRED_ERROR);
     expect(propNameError(' title', [])).toBe(HANDLER_ERROR);
     expect(propNameError('2title', [])).toBe(HANDLER_ERROR);
-    expect(propNameError('class', [])).toBe(RESERVED_ERROR);
+    expect(propNameError('class', [])).toBe(RESERVED_PROP_ERROR);
     expect(propNameError('bodyText', ['bodyText'])).toBe(DUPLICATE_PROP_ERROR);
+  });
+
+  it('refuses the names the IR keeps for React and Object.prototype', () => {
+    for (const name of ['constructor', '__proto__', 'toString', 'key', 'ref']) {
+      expect(propNameError(name, [])).toBe(RESERVED_PROP_ERROR);
+    }
+    expect(propNameError('keyText', [])).toBeNull();
   });
 });
 
@@ -228,6 +304,22 @@ describe('block reasons', () => {
     expect(detachBlockReason(doc, 'inst', getParent, false)).toMatch(/불러오는/);
     doc.nodes.inst = { ...doc.nodes.inst!, meta: { locked: true } };
     expect(detachBlockReason(doc, 'inst', getParent, true)).toBe('잠긴 노드입니다');
+  });
+
+  it('blocks a selection with an event or a data binding anywhere inside it', () => {
+    const doc = makeDoc();
+    // w (inside s) binds variant to data.
+    expect(extractBlockReason(doc, ['s'], getParent, true)).toBe(EVENT_OR_BINDING_ERROR);
+    expect(extractBlockReason(doc, ['box'], getParent, true)).toBeNull();
+    // An event on a descendant.
+    doc.nodes.ko = { ...doc.nodes.ko!, events: { onClick: 'handleClick' } };
+    expect(extractBlockReason(doc, ['box'], getParent, true)).toBe(EVENT_OR_BINDING_ERROR);
+    // A binding in a style.
+    doc.nodes.title = { ...doc.nodes.title!, style: { color: { bind: 'user.color' } } };
+    expect(extractBlockReason(doc, ['title'], getParent, true)).toBe(EVENT_OR_BINDING_ERROR);
+    // An empty events record is no event.
+    doc.nodes.ko = { ...doc.nodes.ko!, events: {} };
+    expect(extractBlockReason(doc, ['box'], getParent, true)).toBeNull();
   });
 
   it('treats an empty or vanished selection as nothing selected', () => {

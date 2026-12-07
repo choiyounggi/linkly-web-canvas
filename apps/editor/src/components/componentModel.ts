@@ -2,17 +2,23 @@
 // dialog offers to expose, its default and checked names, why the action is
 // blocked, and the Korean sentence for an OpError the plan functions throw.
 import type { PaletteEntry, PalettePropSpec } from '@linkly/canvas-runtime/protocol';
+// The names subpath only: the main entry pulls in TypeScript.
+import { byCodeUnit, pageComponentName } from '@linkly/codegen/names';
 import {
+  isValidPropName,
   OpError,
   type CanvasDocument,
   type CanvasNode,
   type NodeId,
   type OpErrorCode,
+  type Page,
   type PropField,
+  type Style,
 } from '@linkly/ir';
 import { isBind, isToken } from '../inspector/fields';
 import { HANDLER_ERROR, parseHandler, REQUIRED_ERROR } from '../inspector/parse';
 import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
+import { packManifest } from './packManifests';
 
 type GetParent = (id: NodeId) => NodeId | undefined;
 
@@ -84,33 +90,70 @@ export function uniqueName(base: string, taken: (name: string) => boolean): stri
 const componentNameTaken = (doc: CanvasDocument, name: string): boolean =>
   Object.values(doc.components).some((component) => component.name === name);
 
+/** The component names generated code gives the pages: the code generator's rule and page order. */
+const pageComponentNames = (doc: CanvasDocument): Set<string> =>
+  new Set(
+    Object.keys(doc.pages)
+      .sort(byCodeUnit)
+      .map((key, index) => pageComponentName((doc.pages[key] as Page).name, index + 1)),
+  );
+
+/** The names pack components are imported under in generated code. */
+const packComponentNames = (palette: readonly PaletteEntry[] | null): Set<string> =>
+  new Set(
+    (palette ?? []).map((entry) => packManifest(entry.pack, entry.name)?.exportName ?? entry.name),
+  );
+
 /**
  * The name the dialog starts with: one node's label in PascalCase (else
- * "Component"), with 2, 3, … added while a component already has it.
+ * "Component"), with 2, 3, … added while componentNameError refuses it.
  */
-export function defaultComponentName(doc: CanvasDocument, ids: readonly NodeId[]): string {
+export function defaultComponentName(
+  doc: CanvasDocument,
+  ids: readonly NodeId[],
+  palette: readonly PaletteEntry[] | null,
+): string {
   const only = ids.length === 1 ? doc.nodes[ids[0] as NodeId] : undefined;
   const base = (only && toPascalCase(nodeLabel(only, doc.components))) || 'Component';
-  return uniqueName(base, (name) => componentNameTaken(doc, name));
+  return uniqueName(base, (name) => componentNameError(doc, name, palette) !== null);
 }
 
 export const COMPONENT_NAME_ERROR = '영문 대문자로 시작하고 영문·숫자만 쓰세요';
 export const DUPLICATE_COMPONENT_ERROR = '같은 이름의 컴포넌트가 있습니다';
+export const PAGE_NAME_CLASH_ERROR = '페이지 이름과 겹칩니다';
+export const PACK_NAME_CLASH_ERROR = 'UI 키트 컴포넌트 이름과 겹칩니다';
 export const DUPLICATE_PROP_ERROR = '같은 이름이 이미 있습니다';
+export const RESERVED_PROP_ERROR = '예약된 이름이라 쓸 수 없습니다';
 
-/** Why `name` cannot name a new component, or null when it can. */
-export function componentNameError(doc: CanvasDocument, name: string): string | null {
+/**
+ * Why `name` cannot name a new component, or null when it can: not
+ * PascalCase, another component's name, or a name generated code already
+ * gives a page or a pack component in `palette` (COMPONENT_NAME_COLLISION).
+ */
+export function componentNameError(
+  doc: CanvasDocument,
+  name: string,
+  palette: readonly PaletteEntry[] | null,
+): string | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return COMPONENT_NAME_ERROR;
-  return componentNameTaken(doc, name) ? DUPLICATE_COMPONENT_ERROR : null;
+  if (componentNameTaken(doc, name)) return DUPLICATE_COMPONENT_ERROR;
+  if (pageComponentNames(doc).has(name)) return PAGE_NAME_CLASH_ERROR;
+  return packComponentNames(palette).has(name) ? PACK_NAME_CLASH_ERROR : null;
 }
 
-/** Why `name` cannot be an exposed prop's name (a JS identifier, unique), or null. */
+/**
+ * Why `name` cannot be an exposed prop's name, or null: a JS identifier the
+ * IR accepts as a prop name (isValidPropName: no reserved word, key, ref or
+ * Object.prototype member), unique among `others`. Every field that takes a
+ * component prop name checks it here.
+ */
 export function propNameError(name: string, others: readonly string[]): string | null {
   if (name === '') return REQUIRED_ERROR;
   // parseHandler trims; a prop name is used as typed, so spaces are an error here.
   if (name.trim() !== name) return HANDLER_ERROR;
   const parsed = parseHandler(name);
-  if (!parsed.ok) return parsed.error;
+  if (!parsed.ok && parsed.error === HANDLER_ERROR) return HANDLER_ERROR;
+  if (!isValidPropName(name)) return RESERVED_PROP_ERROR;
   return others.includes(name) ? DUPLICATE_PROP_ERROR : null;
 }
 
@@ -167,7 +210,10 @@ function subtreeNodes(doc: CanvasDocument, ids: readonly NodeId[]): CanvasNode[]
  * instance's text / enum / boolean / number props (from `palette`), and any
  * node's own background and color when set. Token and binding values are left
  * out. A local instance offers no props (its props are overrides of its own
- * component, which the IR refuses to expose).
+ * component, which the IR refuses to expose). Left out too, because the code
+ * generator refuses them in a component (UNSUPPORTED_IN_COMPONENT): a style
+ * key the node also sets in a state or breakpoint layer, and any style of a
+ * pack instance whose manifest styles it through className.
  */
 export function collectExposeCandidates(
   doc: CanvasDocument,
@@ -177,6 +223,11 @@ export function collectExposeCandidates(
   const out: ExposeCandidate[] = [];
   const names = new Set<string>();
   for (const node of subtreeNodes(doc, ids)) {
+    const layers = [...Object.values(node.states ?? {}), ...Object.values(node.responsive ?? {})];
+    const inLayer = (key: keyof Style) => layers.some((layer) => layer?.[key] !== undefined);
+    const pack = node.component?.source === 'pack' ? node.component : undefined;
+    const styledByClassName =
+      pack !== undefined && packManifest(pack.pack, pack.name)?.style.target === 'className';
     const label = nodeLabel(node, doc.components);
     const stem = toCamelCase(label) || toCamelCase(node.kind) || 'value';
     const add = (field: PropField, valueLabel: string, value: unknown, suffix: string) => {
@@ -200,7 +251,8 @@ export function collectExposeCandidates(
     }
     for (const { key, label: valueLabel, suffix } of STYLE_CANDIDATES) {
       const value = node.style[key];
-      if (value !== undefined && isFixed(value)) add(`style.${key}`, valueLabel, value, suffix);
+      if (value === undefined || !isFixed(value) || styledByClassName || inLayer(key)) continue;
+      add(`style.${key}`, valueLabel, value, suffix);
     }
   }
   return out;
@@ -225,7 +277,28 @@ export function extractBlockReason(
   if (ids.some((id) => isEffectivelyLocked(doc.nodes, getParent, id))) {
     return '잠긴 노드가 있습니다';
   }
+  if (subtreeNodes(doc, ids).some(hasEventOrBinding)) return EVENT_OR_BINDING_ERROR;
   return null;
+}
+
+export const EVENT_OR_BINDING_ERROR =
+  '이벤트나 데이터 연결이 있는 요소는 아직 컴포넌트로 만들 수 없습니다';
+
+/**
+ * An event handler, or a data binding in a prop or a style (base, breakpoint
+ * or state layer): the code generator cannot put these in a component yet (T3.6).
+ */
+function hasEventOrBinding(node: CanvasNode): boolean {
+  if (Object.keys(node.events ?? {}).length > 0) return true;
+  const styles = [
+    node.style,
+    ...Object.values(node.responsive ?? {}),
+    ...Object.values(node.states ?? {}),
+  ];
+  return (
+    Object.values(node.props).some(isBind) ||
+    styles.some((style) => Object.values(style ?? {}).some(isBind))
+  );
 }
 
 /** The local component `node` is an instance of, if it is one and the component exists. */

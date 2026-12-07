@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extractDialogStore } from '../components/componentActions';
 import { installKeymap, resolveKey, type KeymapHandlers } from './keymap';
 
 const key = (init: KeyboardEventInit) => ({
@@ -181,6 +182,48 @@ describe('installKeymap', () => {
     const event = press({ key: 'Delete' }, rename);
     expect(remove).not.toHaveBeenCalled();
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('ignores ⌘⌥K and ⌘⌥B typed into an input inside a selection scope', () => {
+    const extract = vi.fn();
+    const detach = vi.fn();
+    setup({ extractComponent: extract, detachInstance: detach });
+    const tree = document.createElement('div');
+    tree.dataset['keymapScope'] = 'selection';
+    const rename = document.createElement('input');
+    tree.append(rename);
+    document.body.append(tree);
+    rename.focus();
+    const k = press({ key: '˚', code: 'KeyK', metaKey: true, altKey: true }, rename);
+    const b = press({ key: '∫', code: 'KeyB', metaKey: true, altKey: true }, rename);
+    expect(extract).not.toHaveBeenCalled();
+    expect(detach).not.toHaveBeenCalled();
+    expect([k.defaultPrevented, b.defaultPrevented]).toEqual([false, false]);
+  });
+
+  it('leaves every key alone while the 컴포넌트로 만들기 dialog is open', () => {
+    const handlers = {
+      delete: vi.fn(),
+      undo: vi.fn(),
+      togglePanel: vi.fn(),
+      extractComponent: vi.fn(),
+    };
+    setup(handlers);
+    extractDialogStore.getState().open(['a']);
+    try {
+      const events = [
+        press({ key: 'Delete' }),
+        press({ key: 'z', code: 'KeyZ', metaKey: true }),
+        press({ key: '\\', code: 'Backslash', metaKey: true }),
+        press({ key: '˚', code: 'KeyK', metaKey: true, altKey: true }),
+      ];
+      expect(events.map((event) => event.defaultPrevented)).toEqual([false, false, false, false]);
+      for (const handler of Object.values(handlers)) expect(handler).not.toHaveBeenCalled();
+    } finally {
+      extractDialogStore.getState().close();
+    }
+    press({ key: 'Delete' });
+    expect(handlers.delete).toHaveBeenCalledTimes(1);
   });
 
   it('ignores keys during IME composition (한글 입력) and already handled keys', () => {

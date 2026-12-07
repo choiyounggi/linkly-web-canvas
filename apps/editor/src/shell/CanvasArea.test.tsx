@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CanvasDndProvider } from '../canvas/CanvasDndProvider';
 import { createCanvasStore } from '../canvas/canvasStore';
 import { createViewStore } from '../canvas/viewStore';
+import { selectionStore } from '../selection/selectionStore';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { smallDocument } from '../store/testDocument';
 import { CanvasArea, visibleFrameArea } from './CanvasArea';
@@ -50,6 +51,25 @@ describe('CanvasArea', () => {
     const { frame } = setup(breakpoint);
     expect(frame().parentElement?.style.width).toBe(`${width}px`);
     expect(screen.getByTestId('canvas-label').textContent).toContain(`${width}px`);
+  });
+
+  it('marks the frame focused when Tab moves focus into it, not for a text edit, and clears it on return', () => {
+    const { frame } = setup();
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    // Another window or app taking focus is not the frame.
+    fireEvent.blur(window);
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    // Focus going into the runtime's document: this window blurs with the iframe active.
+    act(() => frame().focus());
+    expect(document.activeElement).toBe(frame());
+    fireEvent.blur(window);
+    expect(frame().hasAttribute('data-focused')).toBe(true);
+    act(() => selectionStore.getState().setEditingText('n1'));
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    act(() => selectionStore.getState().setEditingText(null));
+    expect(frame().hasAttribute('data-focused')).toBe(true);
+    fireEvent.focus(window);
+    expect(frame().hasAttribute('data-focused')).toBe(false);
   });
 
   it('is at least 600px tall and grows with the content height', () => {

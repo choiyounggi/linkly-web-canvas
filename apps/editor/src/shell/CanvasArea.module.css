@@ -68,6 +68,15 @@
   border: 0;
 }
 
+/* Tab reaches the frame; drawn inside it so the canvas edge does not clip it.
+   data-focused: Chromium matches no focus pseudo-class on an iframe whose
+   document has the focus (CanvasArea sets it from the iframe's focus events). */
+.iframe:focus-visible,
+.iframe[data-focused] {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
 /* Centred in the whole canvas until CanvasArea places it over the visible
    part of the frame (inline left/top/width/height). */
 .overlay {

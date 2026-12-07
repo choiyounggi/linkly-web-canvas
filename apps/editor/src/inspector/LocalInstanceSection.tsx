@@ -10,11 +10,11 @@ import type {
   StyleKey,
 } from '@linkly/ir';
 import { findInstances } from '@linkly/ir';
-import { useId, useState } from 'react';
+import { useId } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
-import { detachInstance } from '../components/componentActions';
-import { detachBlockReason, errorText, type ErrorText } from '../components/componentModel';
+import { detachErrorStore, detachInstance } from '../components/componentActions';
+import { detachBlockReason } from '../components/componentModel';
 import { selectionStore } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStore, useEditorStoreApi } from '../store';
@@ -158,7 +158,8 @@ function DetachButton({ node }: { node: CanvasNode }) {
   const reason = useEditorStore((state) =>
     detachBlockReason(state.doc, node.id, state.getParent, allowed),
   );
-  const [failure, setFailure] = useState<ErrorText | null>(null);
+  // Shared with ⌘⌥B: a failure from either path shows here.
+  const failure = useStore(detachErrorStore, (state) => state.errors[node.id]);
   return (
     <div className={styles.actionRow}>
       <button
@@ -167,10 +168,7 @@ function DetachButton({ node }: { node: CanvasNode }) {
         disabled={reason !== null}
         title={reason ?? '인스턴스를 일반 요소로 바꿉니다 (⌘⌥B)'}
         aria-describedby={reason !== null ? reasonId : undefined}
-        onClick={() => {
-          const result = detachInstance(editor, selectionStore, node.id);
-          if (!result.ok) setFailure(errorText(result.error, '분리하지 못했습니다'));
-        }}
+        onClick={() => detachInstance(editor, selectionStore, node.id)}
       >
         분리
       </button>
@@ -179,7 +177,7 @@ function DetachButton({ node }: { node: CanvasNode }) {
           {reason}
         </p>
       )}
-      {failure !== null && (
+      {failure !== undefined && (
         <div role="alert" className={styles.error}>
           {failure.message}
           {failure.detail !== undefined && <span className={styles.hint}> {failure.detail}</span>}

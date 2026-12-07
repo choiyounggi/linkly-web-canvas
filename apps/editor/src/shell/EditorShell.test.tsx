@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { CanvasDocument } from '@linkly/ir';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
-import { extractDialogStore } from '../components/componentActions';
+import { detachErrorStore, extractDialogStore } from '../components/componentActions';
 import { staticPaletteSource } from '../palette/paletteSource';
 import type { Persistence, PersistenceState } from '../persistence';
 import { selectionStore } from '../selection/selectionStore';
@@ -182,6 +182,84 @@ describe('EditorShell', () => {
     const before = store.getState().doc;
     fireEvent.keyDown(window, { key: '∫', code: 'KeyB', metaKey: true, altKey: true });
     expect(store.getState().doc).toBe(before);
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('keeps every key from the canvas while the dialog is open, wherever focus went', async () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    const user = userEvent.setup();
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    const dialog = screen.getByRole('dialog', { name: '컴포넌트로 만들기' });
+    const before = store.getState().doc;
+
+    // A click on the title keeps focus in the dialog instead of handing it to the page.
+    await user.click(screen.getByRole('heading', { name: '컴포넌트로 만들기' }));
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Delete}{Meta>}z{/Meta}{ArrowRight}{ArrowDown}');
+    // Keys sent to the page itself, as if focus had left the dialog.
+    for (const init of [
+      { key: 'Delete', code: 'Delete' },
+      { key: 'z', code: 'KeyZ', metaKey: true },
+      { key: 'ArrowRight', code: 'ArrowRight' },
+      { key: '˚', code: 'KeyK', metaKey: true, altKey: true },
+      { key: '∫', code: 'KeyB', metaKey: true, altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(document.body, init)).toBe(true);
+    }
+    expect(store.getState().doc).toBe(before);
+    expect(selectionStore.getState().selected).toEqual(['t1']);
+    expect(extractDialogStore.getState().request?.ids).toEqual(['t1']);
+
+    // Focus taken off the dialog comes back to it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('shows why ⌘⌥B failed in the instance’s section, until the selection changes', () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['inst']);
+    });
+    // A drag holds a transaction open: 분리 is refused.
+    expect(store.getState().beginTransaction('drag').ok).toBe(true);
+    const before = store.getState().doc;
+    act(() => {
+      fireEvent.keyDown(window, { key: '∫', code: 'KeyB', metaKey: true, altKey: true });
+    });
+    expect(store.getState().doc).toBe(before);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('분리하지 못했습니다');
+    expect(screen.getByRole('button', { name: '분리' }).parentElement?.contains(alert)).toBe(true);
+    expect(detachErrorStore.getState().errors).toEqual({ inst: expect.any(Object) });
+
+    act(() => selectionStore.getState().select(['t1']));
+    expect(detachErrorStore.getState().errors).toEqual({});
+    act(() => selectionStore.getState().select(['inst']));
+    expect(screen.queryByRole('alert')).toBeNull();
     act(() => {
       selectionStore.getState().clear();
       canvasStore.setState(initialCanvasState());
