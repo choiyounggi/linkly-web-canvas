@@ -96,6 +96,13 @@ describe('ExtractComponentDialog', () => {
     expect(boxes.map((box) => box.checked)).toEqual([false, false, false]);
     expect(within(dialog).getByRole('checkbox', { name: 'Title · 글자' })).toBeTruthy();
     expect(propField('Title · 글자').value).toBe('titleText');
+    // Each row shows its value now, outside the checkbox's name.
+    const rows = within(dialog).getAllByTestId('extract-candidate');
+    expect(rows.map((row) => within(row).getByText(/^(Title|Body|Note)$/).textContent)).toEqual([
+      'Title',
+      'Body',
+      'Note',
+    ]);
   });
 
   it('makes the component with one dispatch of an op array, selects the instance and closes', async () => {

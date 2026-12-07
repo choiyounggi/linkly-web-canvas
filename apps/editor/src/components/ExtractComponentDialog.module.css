@@ -99,16 +99,28 @@
 }
 
 .checkbox {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   margin: 0;
 }
 
-.rowLabel {
+.rowText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rowLabel,
+.preview {
   overflow: hidden;
   font-size: var(--font-size-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.preview {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
 
 .error {

@@ -16,18 +16,23 @@ import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
 
 type GetParent = (id: NodeId) => NodeId | undefined;
 
-/** How an instance edits an exposed value: a text field, a color field, or the pack prop's own field. */
-export type ExposeKind = 'text' | 'color' | 'pack';
-
 /** A value inside the selection that the new component may let its instances change. */
 export interface ExposeCandidate {
   node: NodeId;
   field: PropField;
   /** "노드 이름 · 값 종류". */
   label: string;
-  kind: ExposeKind;
+  /** The value now, shortened: tells apart nodes with the same label (three "Text · 글자"). */
+  preview: string;
   /** A JS identifier, unique among the candidates. */
   defaultName: string;
+}
+
+const PREVIEW_MAX = 24;
+
+function preview(value: unknown): string {
+  const chars = [...(value === undefined ? '' : String(value)).replace(/\s+/g, ' ').trim()];
+  return chars.length > PREVIEW_MAX ? `${chars.slice(0, PREVIEW_MAX).join('')}…` : chars.join('');
 }
 
 /** Pack prop types an instance override can edit (event, data and slot cannot be exposed). */
@@ -118,8 +123,31 @@ const findPackEntry = (
   return palette?.find((entry) => entry.pack === component.pack && entry.name === component.name);
 };
 
-/** `ids` then each one's descendants, depth first; unknown ids and repeats are skipped. */
+/** Every node under the page roots, in document (pre-)order → its position. */
+function documentOrder(doc: CanvasDocument): Map<NodeId, number> {
+  const order = new Map<NodeId, number>();
+  const stack = Object.values(doc.pages)
+    .map((page) => page.root)
+    .reverse();
+  while (stack.length > 0) {
+    const id = stack.pop() as NodeId;
+    const node = doc.nodes[id];
+    if (node === undefined || order.has(id)) continue;
+    order.set(id, order.size);
+    for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i] as NodeId);
+  }
+  return order;
+}
+
+/**
+ * `ids` in document order (not selection order: a Shift-click range is
+ * selected bottom up), each followed by its descendants, depth first; unknown
+ * ids and repeats are skipped.
+ */
 function subtreeNodes(doc: CanvasDocument, ids: readonly NodeId[]): CanvasNode[] {
+  const order = documentOrder(doc);
+  const position = (id: NodeId) => order.get(id) ?? Number.MAX_SAFE_INTEGER;
+  const sorted = [...ids].sort((a, b) => position(a) - position(b));
   const out: CanvasNode[] = [];
   const seen = new Set<NodeId>();
   const visit = (id: NodeId): void => {
@@ -129,7 +157,7 @@ function subtreeNodes(doc: CanvasDocument, ids: readonly NodeId[]): CanvasNode[]
     out.push(node);
     for (const child of node.children) visit(child);
   };
-  for (const id of ids) visit(id);
+  for (const id of sorted) visit(id);
   return out;
 }
 
@@ -151,20 +179,28 @@ export function collectExposeCandidates(
   for (const node of subtreeNodes(doc, ids)) {
     const label = nodeLabel(node, doc.components);
     const stem = toCamelCase(label) || toCamelCase(node.kind) || 'value';
-    const add = (field: PropField, valueLabel: string, kind: ExposeKind, suffix: string) => {
+    const add = (field: PropField, valueLabel: string, value: unknown, suffix: string) => {
       const defaultName = uniqueName(`${stem}${suffix}`, (name) => names.has(name));
       names.add(defaultName);
-      out.push({ node: node.id, field, label: `${label} · ${valueLabel}`, kind, defaultName });
+      out.push({
+        node: node.id,
+        field,
+        label: `${label} · ${valueLabel}`,
+        preview: preview(value),
+        defaultName,
+      });
     };
-    if (node.kind === 'text') add('text', '글자', 'text', 'Text');
+    if (node.kind === 'text') add('text', '글자', node.text, 'Text');
     const entry = findPackEntry(node, palette);
     for (const [prop, spec] of Object.entries(entry?.props ?? {})) {
-      if (!EXPOSABLE_PACK_TYPES.has(spec.type) || !isFixed(node.props[prop])) continue;
-      add(`props.${prop}`, spec.label ?? prop, 'pack', toPascalCase(prop) || 'Prop');
+      const value = node.props[prop];
+      if (!EXPOSABLE_PACK_TYPES.has(spec.type) || !isFixed(value)) continue;
+      const shown = value ?? ('default' in spec ? spec.default : undefined);
+      add(`props.${prop}`, spec.label ?? prop, shown, toPascalCase(prop) || 'Prop');
     }
     for (const { key, label: valueLabel, suffix } of STYLE_CANDIDATES) {
       const value = node.style[key];
-      if (value !== undefined && isFixed(value)) add(`style.${key}`, valueLabel, 'color', suffix);
+      if (value !== undefined && isFixed(value)) add(`style.${key}`, valueLabel, value, suffix);
     }
   }
   return out;

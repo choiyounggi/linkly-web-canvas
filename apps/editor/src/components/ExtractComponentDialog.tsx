@@ -182,6 +182,7 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
                   <CandidateRow
                     key={`${candidate.node}:${candidate.field}`}
                     label={candidate.label}
+                    preview={candidate.preview}
                     checked={checked.has(index)}
                     propName={propNames[index] ?? ''}
                     error={propErrors.get(index) ?? null}
@@ -223,6 +224,7 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
 
 function CandidateRow({
   label,
+  preview,
   checked,
   propName,
   error,
@@ -230,6 +232,7 @@ function CandidateRow({
   onRename,
 }: {
   label: string;
+  preview: string;
   checked: boolean;
   propName: string;
   error: string | null;
@@ -247,9 +250,12 @@ function CandidateRow({
         checked={checked}
         onChange={(event) => onCheck(event.target.checked)}
       />
-      <label className={styles.rowLabel} htmlFor={checkId}>
-        {label}
-      </label>
+      <div className={styles.rowText}>
+        <label className={styles.rowLabel} htmlFor={checkId}>
+          {label}
+        </label>
+        {preview !== '' && <span className={styles.preview}>{preview}</span>}
+      </div>
       <input
         className={styles.input}
         value={propName}

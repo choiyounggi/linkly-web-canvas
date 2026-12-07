@@ -119,23 +119,42 @@ describe('collectExposeCandidates', () => {
   it('lists text, pack props and set colors through the descendants, in order', () => {
     const list = collectExposeCandidates(makeDoc(), ['s'], [WIDGET]);
     expect(
-      list.map(({ node, field, label, kind, defaultName }) => [
+      list.map(({ node, field, label, preview, defaultName }) => [
         node,
         field,
         label,
-        kind,
+        preview,
         defaultName,
       ]),
     ).toEqual([
-      ['title', 'text', 'Title · 글자', 'text', 'titleText'],
-      ['title', 'style.color', 'Title · 글자색', 'color', 'titleColor'],
-      ['body', 'text', 'Body · 글자', 'text', 'bodyText'],
-      ['w', 'props.label', 'Widget · 글자', 'pack', 'widgetLabel'],
-      ['w', 'props.disabled', 'Widget · disabled', 'pack', 'widgetDisabled'],
-      ['w', 'props.count', 'Widget · count', 'pack', 'widgetCount'],
-      ['box', 'style.background', 'Stack · 배경색', 'color', 'stackBackground'],
-      ['ko', 'text', '제목 · 글자', 'text', 'textText'],
+      ['title', 'text', 'Title · 글자', 'Title', 'titleText'],
+      ['title', 'style.color', 'Title · 글자색', '#111111', 'titleColor'],
+      ['body', 'text', 'Body · 글자', 'Body', 'bodyText'],
+      ['w', 'props.label', 'Widget · 글자', 'Save', 'widgetLabel'],
+      // Unset props preview their spec default, or nothing without one.
+      ['w', 'props.disabled', 'Widget · disabled', 'false', 'widgetDisabled'],
+      ['w', 'props.count', 'Widget · count', '', 'widgetCount'],
+      ['box', 'style.background', 'Stack · 배경색', '#ffffff', 'stackBackground'],
+      ['ko', 'text', '제목 · 글자', '제목', 'textText'],
     ]);
+  });
+
+  it('lists in document order whatever order the nodes were selected in', () => {
+    const doc = makeDoc();
+    const fields = (ids: string[]) =>
+      collectExposeCandidates(doc, ids, null).map((c) => `${c.node}:${c.field}`);
+    expect(fields(['body', 'title'])).toEqual(fields(['title', 'body']));
+    expect(fields(['body', 'title'])[0]).toBe('title:text');
+    // Default names follow document order too.
+    const names = collectExposeCandidates(doc, ['body', 'title'], null).map((c) => c.defaultName);
+    expect(names).toEqual(['titleText', 'titleColor', 'bodyText']);
+  });
+
+  it('shortens a long or multi-line preview to 24 characters', () => {
+    const doc = makeDoc();
+    doc.nodes.title = text('title', `첫 줄\n${'가'.repeat(30)}`);
+    const [first] = collectExposeCandidates(doc, ['title'], null);
+    expect(first?.preview).toBe(`첫 줄 ${'가'.repeat(20)}…`);
   });
 
   it('leaves out tokens, bindings, event / data / slot props and a local instance’s props', () => {
