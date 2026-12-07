@@ -170,6 +170,47 @@ describe('nested and edge cases', () => {
     expect(styleText()).toContain('.lc-in .lc-c-root {');
   });
 
+  it('scopes an override of the nested instance wrapper to the outer instance that sets it', () => {
+    const doc = documentOf(
+      [
+        node('root', { children: ['o1', 'o2'] }),
+        node('o1', {
+          kind: 'instance',
+          component: local('outer'),
+          props: { innerBg: 'rgb(10, 20, 30)' },
+        }),
+        node('o2', { kind: 'instance', component: local('outer') }),
+        node('o-root', { children: ['in'] }),
+        node('in', {
+          kind: 'instance',
+          component: local('card'),
+          style: { background: 'rgb(200, 200, 200)' },
+        }),
+        node('c-root', { style: { background: 'rgb(0, 0, 255)' }, children: ['c-title'] }),
+        node('c-title', { kind: 'text', text: '제목' }),
+      ],
+      {
+        components: {
+          card,
+          outer: {
+            id: 'outer',
+            name: 'Outer',
+            root: 'o-root',
+            props: [{ name: 'innerBg', target: { node: 'in', field: 'style.background' } }],
+          },
+        },
+      },
+    );
+    const { view, el, styleText } = renderCanvas(doc);
+    const wrapper = (outer: string) =>
+      getComputedStyle(view.container.querySelector(`[data-lc-id="${outer}"] .lc-in`) as Element);
+    expect(wrapper('o1').backgroundColor).toBe('rgb(10, 20, 30)');
+    expect(wrapper('o2').backgroundColor).toBe('rgb(200, 200, 200)');
+    expect(el('o1')?.querySelectorAll('[data-lc-id]')).toHaveLength(0);
+    expect(styleText()).toContain('.lc-o1 .lc-in {');
+    expect(styleText()).not.toContain('.lc-o2 .lc-in');
+  });
+
   it('draws a component that exposes no props like its tree, with no override rules', () => {
     const doc = cardDoc();
     doc.components['card'] = { ...card, props: [] };
