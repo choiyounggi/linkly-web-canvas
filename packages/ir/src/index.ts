@@ -31,7 +31,12 @@ export {
   type TokenUsage,
 } from './document';
 export { applyOp, applyOps, type ApplyManyResult, type ApplyResult } from './ops';
-export { findInstances, resolveInstance, type ResolvedInstance } from './components';
+export {
+  componentNamedLike,
+  findInstances,
+  resolveInstance,
+  type ResolvedInstance,
+} from './components';
 export {
   planDetachInstance,
   planExtractComponent,

@@ -3,10 +3,33 @@
 import { findParent, lookup } from './document';
 import { OpError } from './errors';
 import { styleFields } from './schema';
-import type { CanvasDocument, CanvasNode, NodeId, PropField, StyleKey } from './types';
+import type {
+  CanvasDocument,
+  CanvasNode,
+  ComponentDef,
+  NodeId,
+  PropField,
+  StyleKey,
+} from './types';
 
 /** A component name is PascalCase: it becomes a React component name in generated code. */
 export const isComponentName = (name: string): boolean => /^[A-Z][A-Za-z0-9]*$/.test(name);
+
+/**
+ * The component that already has `name`, compared without case (each name is
+ * a `src/components/<Name>/` folder, and macOS and Windows fold case), other
+ * than component `exceptId`.
+ */
+export const componentNamedLike = (
+  doc: CanvasDocument,
+  name: string,
+  exceptId?: string,
+): ComponentDef | undefined => {
+  const folded = name.toLowerCase();
+  return Object.values(doc.components).find(
+    (component) => component.id !== exceptId && component.name.toLowerCase() === folded,
+  );
+};
 
 /** The local component id `node` is an instance of, if any. */
 export const localComponentOf = (node: CanvasNode): string | undefined =>

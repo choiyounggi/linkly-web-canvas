@@ -661,6 +661,16 @@ describe('component names', () => {
     ['a lowercase name in addComponent', plain('x', 'card'), 'INVALID_OP'],
     ["another component's name in addComponent", plain('x', 'Card'), 'DUPLICATE_NAME'],
     [
+      "another component's name in other case in addComponent",
+      plain('x', 'CARD'),
+      'DUPLICATE_NAME',
+    ],
+    [
+      "another component's name in other case in setComponent",
+      { t: 'setComponent', id: 'card', patch: { name: 'OTHER' } },
+      'DUPLICATE_NAME',
+    ],
+    [
       'a bad name in setComponent',
       { t: 'setComponent', id: 'card', patch: { name: '3D' } },
       'INVALID_OP',
@@ -678,6 +688,19 @@ describe('component names', () => {
   it('setComponent may keep its own name', () => {
     const doc = withCard();
     expect(applyOp(doc, { t: 'setComponent', id: 'card', patch: { name: 'Card' } }).doc).toBe(doc);
+  });
+
+  it('setComponent may change only the case of its own name', () => {
+    const { doc } = applyOp(withCard(), { t: 'setComponent', id: 'card', patch: { name: 'CArd' } });
+    expect(doc.components['card']?.name).toBe('CArd');
+  });
+
+  it('validateDocument reports names that differ only in case', () => {
+    const doc = applyOp(withCard(), plain('other', 'Other')).doc;
+    doc.components['other'] = { ...(doc.components['other'] as ComponentDef), name: 'CARD' };
+    expect(validateDocument(doc).map((issue) => [issue.code, issue.path])).toEqual([
+      ['DUPLICATE_COMPONENT_NAME', ['components', 'other', 'name']],
+    ]);
   });
 
   it('validateDocument reports a bad and a repeated name', () => {

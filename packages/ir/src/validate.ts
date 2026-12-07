@@ -228,8 +228,10 @@ function validateComponents(
     if (!isComponentName(component.name)) {
       add('INVALID_COMPONENT_NAME', at, `${JSON.stringify(component.name)} is not PascalCase`);
     }
-    const first = namedBy.get(component.name);
-    if (first === undefined) namedBy.set(component.name, key);
+    // Case is ignored: each name is a src/components/<Name>/ folder.
+    const folded = component.name.toLowerCase();
+    const first = namedBy.get(folded);
+    if (first === undefined) namedBy.set(folded, key);
     else
       add('DUPLICATE_COMPONENT_NAME', at, `component ${first} is already named ${component.name}`);
   }

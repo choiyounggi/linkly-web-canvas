@@ -14,6 +14,7 @@ import {
   fieldFits,
   findInstances,
   hasLocalInstance,
+  componentNamedLike,
   isComponentName,
   localComponentOf,
   ownerComponent,
@@ -608,14 +609,17 @@ function addComponent(doc: CanvasDocument, op: AddComponentOp): ApplyResult {
   return { doc: next, inverse: { t: 'removeComponent', id: component.id } };
 }
 
-/** INVALID_OP for a name that is not PascalCase, DUPLICATE_NAME if another component has it. */
+/**
+ * INVALID_OP for a name that is not PascalCase, DUPLICATE_NAME if another
+ * component has it, ignoring case.
+ */
 function checkComponentName(doc: CanvasDocument, id: string, name: string): void {
   if (!isComponentName(name)) {
     throw new OpError('INVALID_OP', `component name ${JSON.stringify(name)} is not PascalCase`);
   }
-  const clash = Object.values(doc.components).find((c) => c.id !== id && c.name === name);
+  const clash = componentNamedLike(doc, name, id);
   if (clash !== undefined) {
-    throw new OpError('DUPLICATE_NAME', `component ${clash.id} is already named ${name}`);
+    throw new OpError('DUPLICATE_NAME', `component ${clash.id} is already named ${clash.name}`);
   }
 }
 

@@ -322,6 +322,7 @@ describe('planExtractComponent', () => {
     it('rejects a name an existing component has with DUPLICATE_NAME', () => {
       const doc = applyOps(sampleDocument(), extract(sampleDocument(), { ids: ['caption'] })).doc;
       expect(codeOf(() => extract(doc, { ids: ['free'], name: 'Section' }))).toBe('DUPLICATE_NAME');
+      expect(codeOf(() => extract(doc, { ids: ['free'], name: 'SECTION' }))).toBe('DUPLICATE_NAME');
       expect(codeOf(() => extract(doc, { ids: ['free'], name: 'Section2' }))).toBeUndefined();
     });
 
