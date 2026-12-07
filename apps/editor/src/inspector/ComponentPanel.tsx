@@ -5,7 +5,7 @@
 // as a sentence in the panel.
 import type { ComponentDef, ComponentPropDef, NodeId, Op, PropField } from '@linkly/ir';
 import { findInstances } from '@linkly/ir';
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type FocusEvent } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import {
@@ -38,15 +38,31 @@ export function ComponentPanel({ componentId }: { componentId: string }) {
   const component = useEditorStore((state) => state.doc.components[componentId]);
   const count = useEditorStore((state) => findInstances(state.doc, componentId).length);
   const allowed = useEditingAllowed();
-  const [failure, setFailure] = useState<ErrorText | null>(null);
+  /** Why the last change was refused, and the id of the field it was typed in (null: a button). */
+  const [failure, setFailure] = useState<{ text: ErrorText; source: string | null } | null>(null);
   const nameId = useId();
   if (component === undefined) return null;
 
-  /** Sends `op`; true when the store took it, otherwise the reason shows in the panel. */
-  const send = (op: Op, fallback: string): boolean => {
+  /**
+   * Sends `op`; true when the store took it, otherwise the reason shows in
+   * the panel until the next change that goes through or focus moves on.
+   */
+  const send: Send = (op, fallback, source = null) => {
     const result = editor.getState().dispatch(op);
-    setFailure(result.ok ? null : errorText(result.error, fallback));
+    setFailure(result.ok ? null : { text: errorText(result.error, fallback), source });
     return result.ok;
+  };
+
+  // Focus arriving on another control clears the sentence; not focus leaving the field that
+  // failed (its blur is what sent the change), and not focus coming back to it.
+  const onFocus = (event: FocusEvent<HTMLElement>) => {
+    const to = event.target.id;
+    const from = event.relatedTarget instanceof HTMLElement ? event.relatedTarget.id : null;
+    setFailure((current) =>
+      current?.source != null && (current.source === to || current.source === from)
+        ? current
+        : null,
+    );
   };
 
   return (
@@ -54,6 +70,7 @@ export function ComponentPanel({ componentId }: { componentId: string }) {
       className={`${styles.section} ${styles.componentPanel}`}
       aria-labelledby={`${nameId}-title`}
       data-testid="component-panel"
+      onFocus={onFocus}
     >
       <h3 id={`${nameId}-title`} className={styles.sectionTitle}>
         컴포넌트
@@ -73,6 +90,7 @@ export function ComponentPanel({ componentId }: { componentId: string }) {
             send(
               { t: 'setComponent', id: componentId, patch: { name } },
               '이름을 바꾸지 못했습니다',
+              nameId,
             )
           }
         />
@@ -97,15 +115,18 @@ export function ComponentPanel({ componentId }: { componentId: string }) {
       </div>
       {failure !== null && (
         <div role="alert" className={styles.error} data-testid="component-panel-error">
-          {failure.message}
-          {failure.detail !== undefined && <span className={styles.hint}> {failure.detail}</span>}
+          {failure.text.message}
+          {failure.text.detail !== undefined && (
+            <span className={styles.hint}> {failure.text.detail}</span>
+          )}
         </div>
       )}
     </section>
   );
 }
 
-type Send = (op: Op, fallback: string) => boolean;
+/** `source`: the id of the field the change was typed in, which keeps its text when refused. */
+type Send = (op: Op, fallback: string, source?: string | null) => boolean;
 
 /** One row per exposed value, in the component's order. */
 function ExposedList({ component, send }: { component: ComponentDef; send: Send }) {
@@ -118,6 +139,9 @@ function ExposedList({ component, send }: { component: ComponentDef; send: Send 
     () => (confirming === null ? [] : overridesOf(doc, component.id, confirming)),
     [doc, component.id, confirming],
   );
+
+  // A project (re)loading under the dialog: its op would land in the document being replaced.
+  if (!allowed && confirming !== null) setConfirming(null);
 
   const unexpose = (name: string) => {
     if (overridesOf(editor.getState().doc, component.id, name).length > 0) {
@@ -192,6 +216,7 @@ function ExposedRow({
             send(
               renamePropOp(editor.getState().doc, component, def.name, name),
               '이름을 바꾸지 못했습니다',
+              id,
             )
           }
         />

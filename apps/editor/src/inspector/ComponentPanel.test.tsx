@@ -1,10 +1,11 @@
 import { OpError, type CanvasDocument, type CanvasNode } from '@linkly/ir';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
 import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
+import { installKeymap } from '../shell/keymap';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { frame, text } from '../store/testDocument';
 import { InspectorPanel } from './InspectorPanel';
@@ -56,14 +57,17 @@ function makeDoc(): CanvasDocument {
 function setup({ doc = makeDoc(), component = 'c_row', allowed = true } = {}) {
   const store = createEditorStore({ doc });
   expect(store.getState().setSurface({ kind: 'component', id: component })).toBe(true);
-  render(
+  const ui = (editingAllowed: boolean) => (
     <EditorStoreProvider store={store}>
-      <EditingAllowedContext value={allowed}>
+      <EditingAllowedContext value={editingAllowed}>
         <InspectorPanel />
       </EditingAllowedContext>
-    </EditorStoreProvider>,
+    </EditorStoreProvider>
   );
-  return { store, user: userEvent.setup() };
+  const view = render(ui(allowed));
+  /** The shell turning editing off and on (a project reload). */
+  const setAllowed = (next: boolean) => view.rerender(ui(next));
+  return { store, user: userEvent.setup(), setAllowed };
 }
 
 afterEach(() => {
@@ -77,6 +81,11 @@ const panel = () => screen.getByTestId('component-panel');
 const nameInput = () => within(panel()).getByLabelText<HTMLInputElement>('이름');
 const propInput = (label: string) => within(panel()).getByLabelText<HTMLInputElement>(label);
 const dialog = () => screen.queryByRole('dialog', { name: 'title 노출 해제' });
+/** Focus on the page itself, where the editor's keys act on the canvas. */
+const focusPage = () =>
+  act(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+  });
 
 describe('component panel', () => {
   it('shows above the selection’s panel with the name and the instance count', () => {
@@ -128,6 +137,70 @@ describe('renaming the component', () => {
     await user.type(nameInput(), 'Userrow');
     await user.tab();
     expect(store.getState().doc.components.c_row!.name).toBe('Userrow');
+  });
+});
+
+describe('a name change the document refuses', () => {
+  /** The store refuses every op until `restore` puts its dispatch back. */
+  function refuseOps(store: ReturnType<typeof setup>['store']) {
+    const real = store.getState().dispatch;
+    store.setState({
+      dispatch: () => ({ ok: false, error: new OpError('INVALID_OP', 'refused') }),
+    });
+    return () => store.setState({ dispatch: real });
+  }
+
+  it('keeps the typed name with the reason, and the next change that goes through clears it', async () => {
+    const { store, user } = setup();
+    const restore = refuseOps(store);
+    await user.clear(nameInput());
+    await user.type(nameInput(), 'ProfileRow{Enter}');
+    expect(nameInput().value).toBe('ProfileRow');
+    expect(within(panel()).getByRole('alert').textContent).toBe(
+      '이름을 바꾸지 못했습니다 INVALID_OP: refused',
+    );
+    expect(store.getState().doc.components.c_row!.name).toBe('UserRow');
+
+    restore();
+    await user.type(nameInput(), '{Enter}');
+    expect(store.getState().doc.components.c_row!.name).toBe('ProfileRow');
+    expect(nameInput().value).toBe('ProfileRow');
+    expect(within(panel()).queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps a refused prop name, and focus on another field clears the sentence', async () => {
+    const { store, user } = setup();
+    const restore = refuseOps(store);
+    try {
+      await user.clear(propInput('Hi · 글자'));
+      await user.type(propInput('Hi · 글자'), 'heading');
+      // Leaving the field sends it; the sentence stays while focus moves on from it.
+      await user.click(nameInput());
+      expect(propInput('Hi · 글자').value).toBe('heading');
+      expect(within(panel()).getByRole('alert').textContent).toContain('이름을 바꾸지 못했습니다');
+      // Focus arriving on yet another field clears it; the typed name stays.
+      await user.click(propInput('Sub · 글자'));
+      expect(within(panel()).queryByRole('alert')).toBeNull();
+      expect(propInput('Hi · 글자').value).toBe('heading');
+    } finally {
+      restore();
+    }
+  });
+
+  it('clears a refused button’s sentence on the next focus', async () => {
+    const { store, user } = setup();
+    const restore = refuseOps(store);
+    try {
+      await user.click(within(panel()).getByRole('button', { name: 'sub 노출 해제' }));
+      expect(within(panel()).getByRole('alert').textContent).toContain(
+        '노출을 해제하지 못했습니다',
+      );
+      await user.click(nameInput());
+      expect(within(panel()).queryByRole('alert')).toBeNull();
+      expect(nameInput().value).toBe('UserRow');
+    } finally {
+      restore();
+    }
   });
 });
 
@@ -217,6 +290,51 @@ describe('exposed values', () => {
     } finally {
       window.removeEventListener('keydown', keys);
     }
+  });
+
+  it('keeps Delete and ⌘Z from the canvas while open, even with focus on the page', async () => {
+    const { store, user } = setup();
+    // Something for ⌘Z to undo, and Delete would remove i2.
+    act(() => {
+      store.getState().dispatch({ t: 'setProps', id: 'i2', patch: { sub: 'Zed' } });
+    });
+    const uninstall = installKeymap(window, () => ({
+      delete: () => store.getState().dispatch({ t: 'remove', id: 'i2' }),
+      undo: () => store.getState().undo(),
+    }));
+    try {
+      await user.click(within(panel()).getByRole('button', { name: 'title 노출 해제' }));
+      expect(dialog()).toBeTruthy();
+      const before = store.getState().doc;
+      // Focus on the page (a click outside, a removed button): not through the dialog's keys.
+      focusPage();
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true });
+      expect(store.getState().doc).toBe(before);
+
+      // Closed: the same keys reach the canvas again.
+      await user.click(within(dialog()!).getByRole('button', { name: '취소' }));
+      expect(dialog()).toBeNull();
+      focusPage();
+      fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true });
+      expect(store.getState().doc.nodes.i2!.props).toEqual({});
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      expect(store.getState().doc.nodes.i2).toBeUndefined();
+    } finally {
+      uninstall();
+    }
+  });
+
+  it('closes when editing turns off (the project reloads), so 해제 cannot be sent', async () => {
+    const { store, user, setAllowed } = setup();
+    await user.click(within(panel()).getByRole('button', { name: 'title 노출 해제' }));
+    expect(dialog()).toBeTruthy();
+    act(() => setAllowed(false));
+    expect(dialog()).toBeNull();
+    // Editing back on does not bring the old confirmation back.
+    act(() => setAllowed(true));
+    expect(dialog()).toBeNull();
+    expect(store.getState().doc.nodes.i1!.props).toEqual({ title: 'Bob' });
   });
 
   it('lists 20 overrides and says how many more', async () => {

@@ -1,7 +1,8 @@
 // What makes a dialog modal in this editor, shared by 컴포넌트로 만들기 and the
 // 노출 해제 confirmation: keys stay in the dialog (the editor's keymap listens
 // on window), Escape cancels, Tab cycles inside, and focus never leaves it.
-import { useRef, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { openModal } from './modalStore';
 
 /** Clicks that do their own thing with focus; any other click in the dialog keeps focus where it is. */
 const FOCUS_TAKING = 'input, textarea, button, label, select';
@@ -17,6 +18,8 @@ const FOCUSABLE = 'input:not(:disabled), button:not(:disabled), [tabindex="0"]';
 export function useModal() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closingRef = useRef(false);
+  // Counted open while mounted, so the window keymap ignores keys even with focus on the page.
+  useEffect(() => openModal(), []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>, onEscape: () => void) => {
     // The editor's keymap listens on window: keys pressed in the dialog stay in the dialog.

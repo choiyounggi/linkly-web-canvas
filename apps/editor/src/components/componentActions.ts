@@ -13,6 +13,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { SelectionStore } from '../selection/selectionStore';
 import type { EditorStore } from '../store';
 import { errorText, type ErrorText } from './componentModel';
+import { openModal } from './modalStore';
 
 export interface ExtractRequest {
   /** Different for every opening: the dialog keys its form on it. */
@@ -34,6 +35,8 @@ export type ExtractDialogStore = StoreApi<ExtractDialogState>;
 
 export function createExtractDialogStore(): ExtractDialogStore {
   let openings = 0;
+  /** Closes this request's count in modalStore: an open request is modal before the dialog renders. */
+  let release: (() => void) | null = null;
   return createStore<ExtractDialogState>()((set, get) => ({
     request: null,
     open(ids) {
@@ -41,6 +44,7 @@ export function createExtractDialogStore(): ExtractDialogStore {
       if (get().request !== null) return;
       const active = typeof document === 'undefined' ? null : document.activeElement;
       openings += 1;
+      release = openModal();
       set({
         request: {
           id: openings,
@@ -50,6 +54,8 @@ export function createExtractDialogStore(): ExtractDialogStore {
       });
     },
     close() {
+      release?.();
+      release = null;
       set({ request: null });
     },
   }));

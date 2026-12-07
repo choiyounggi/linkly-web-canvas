@@ -101,6 +101,17 @@ describe('overridesOf', () => {
     expect(overridesOf(makeDoc(), 'nope', 'title')).toEqual([]);
   });
 
+  it('names a token or data binding override instead of printing the object', () => {
+    const doc = makeDoc();
+    doc.nodes.i1 = inst('i1', 'c_row', { title: { token: 'color.brand' } });
+    doc.nodes.i3 = inst('i3', 'c_row', { title: { bind: 'user.name' } });
+    expect(overridesOf(doc, 'c_row', 'title').map((row) => row.value)).toEqual([
+      '토큰 color.brand',
+      '데이터 user.name',
+      'Dan',
+    ]);
+  });
+
   it('shortens a long value', () => {
     const doc = makeDoc();
     doc.nodes.i1 = inst('i1', 'c_row', { title: 'x'.repeat(40) });

@@ -1,7 +1,7 @@
 // The editor's one window keydown listener. Letter keys are matched by
 // `event.code` (KeyD, KeyZ) so they work on a Korean layout too.
 import type { ArrowKey } from '../canvas/editOps';
-import { extractDialogStore } from '../components/componentActions';
+import { isModalOpen } from '../components/modalStore';
 import { isTogglePanelShortcut } from './keyboard';
 
 export type KeyCommand =
@@ -117,9 +117,9 @@ export type KeymapHandlers = {
  */
 export function installKeymap(win: Window, getHandlers: () => KeymapHandlers): () => void {
   const onKeyDown = (event: KeyboardEvent): void => {
-    // The 컴포넌트로 만들기 dialog is modal: no key reaches the canvas behind it,
-    // wherever focus went. The dialog handles its own keys (Escape).
-    if (extractDialogStore.getState().request !== null) return;
+    // A modal dialog (컴포넌트로 만들기, 노출 해제) is open: no key reaches the
+    // canvas behind it, wherever focus went. The dialog handles its own keys (Escape).
+    if (isModalOpen()) return;
     // keyCode 229: Safari reports composition this way without isComposing.
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const command = resolveKey(event);

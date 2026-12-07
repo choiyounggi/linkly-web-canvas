@@ -37,9 +37,17 @@ export interface ExposeCandidate {
 
 const PREVIEW_MAX = 24;
 
+/** A value as the user reads it: "토큰 <name>" for a token, "데이터 <path>" for a binding. */
+function shownValue(value: unknown): string {
+  if (value === undefined) return '';
+  if (isToken(value)) return `토큰 ${value.token}`;
+  if (isBind(value)) return `데이터 ${value.bind}`;
+  return String(value);
+}
+
 /** `value` as one line of at most 24 characters (an ellipsis when cut); "" for undefined. */
 export function preview(value: unknown): string {
-  const chars = [...(value === undefined ? '' : String(value)).replace(/\s+/g, ' ').trim()];
+  const chars = [...shownValue(value).replace(/\s+/g, ' ').trim()];
   return chars.length > PREVIEW_MAX ? `${chars.slice(0, PREVIEW_MAX).join('')}…` : chars.join('');
 }
 

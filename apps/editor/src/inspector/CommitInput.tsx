@@ -8,8 +8,12 @@ interface CommitInputProps<T> {
   /** What the document holds now, as text. */
   value: string;
   parse: (text: string) => Parsed<T>;
-  /** Called once per confirmed change that parses; the caller skips equal values. */
-  onCommit: (value: T) => void;
+  /**
+   * Called once per confirmed change that parses; the caller skips equal
+   * values. Returning false (the document refused it) keeps the typed text in
+   * the field instead of showing the document's value again.
+   */
+  onCommit: (value: T) => void | boolean;
   multiline?: boolean;
   /**
    * Where `onCommit` writes, beyond the node (e.g. the breakpoint). When it
@@ -23,18 +27,23 @@ interface CommitInputProps<T> {
 interface Committer<T> {
   value: string;
   parse: (text: string) => Parsed<T>;
-  onCommit: (value: T) => void;
+  onCommit: (value: T) => void | boolean;
   /** Editing was blocked (project loading or reloading): nothing is sent. */
   disabled: boolean;
 }
 
-/** Sends `text` through `to`; returns the parse error, or null when sent or equal to the shown value. */
-function send<T>(to: Committer<T>, text: string): string | null {
+/** `send`'s answer when `onCommit` refused the value: the text stays, with no message of the field's own. */
+const REFUSED = Symbol('refused');
+
+/**
+ * Sends `text` through `to`; returns the parse error, REFUSED when onCommit
+ * returned false, or null when sent or equal to the shown value.
+ */
+function send<T>(to: Committer<T>, text: string): string | typeof REFUSED | null {
   if (to.disabled || text === to.value) return null;
   const parsed = to.parse(text);
   if (!parsed.ok) return parsed.error;
-  to.onCommit(parsed.value);
-  return null;
+  return to.onCommit(parsed.value) === false ? REFUSED : null;
 }
 
 /**
@@ -111,6 +120,8 @@ export function CommitInput<T>({
     if (pending === null) return;
     const failure = send({ value, parse, onCommit, disabled }, pending);
     if (failure === null) discard();
+    // The caller says why it was refused; the typed text stays to be fixed or sent again.
+    else if (failure === REFUSED) setError(null);
     else setError(failure);
   };
 
