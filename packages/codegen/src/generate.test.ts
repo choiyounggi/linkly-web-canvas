@@ -176,7 +176,7 @@ describe('generatePage: nodes', () => {
     expect(out).toContain('{/* code-island: x */}');
   });
 
-  it('expands a local instance in place, inside a div with its style and a comment', async () => {
+  it('imports a local instance from its own file, inside a div with its style', async () => {
     const doc = pageDoc(
       ['i1', 'i2'],
       [
@@ -189,42 +189,41 @@ describe('generatePage: nodes', () => {
         node('i2', { kind: 'instance', layout: NONE, component: { source: 'local', id: 'c1' } }),
         node('cr', { kind: 'text', text: 'Row', layout: NONE, style: RED }),
       ],
-      { components: { c1: { id: 'c1', name: 'User Row */', root: 'cr', props: [] } } },
+      { components: { c1: { id: 'c1', name: 'UserRow', root: 'cr', props: [] } } },
     );
     const page = await generate(doc);
+    expect(view(page)).toContain("import { UserRow } from '@/components/UserRow/UserRow';");
     expect(view(page)).toContain(
       [
         '      <div className={styles.userRow1}>',
-        '        {/* component: User Row *\\/ */}',
-        '        <p className={styles.text1}>Row</p>',
+        '        <UserRow />',
         '      </div>',
         '      <div>',
-        '        {/* component: User Row *\\/ */}',
-        '        <p className={styles.text1}>Row</p>',
+        '        <UserRow />',
         '      </div>',
       ].join('\n'),
     );
-    // The component's node is compiled once although it is drawn twice.
-    expect(css(page).match(/\.text1 \{/g)).toHaveLength(1);
+    // The component's own node is in its own CSS Module, not the page's.
+    expect(css(page)).not.toContain('color');
+    expect(page.files.map((f) => f.path).slice(4)).toEqual([
+      'src/components/UserRow/UserRow.tsx',
+      'src/components/UserRow/UserRow.module.css',
+      'src/components/UserRow/UserRow.module.css.d.ts',
+    ]);
   });
 
-  it('numbers a local instance whose component name starts with a digit as component<n>', async () => {
+  it('rejects a local component whose name is not PascalCase (it becomes a path)', async () => {
     const doc = pageDoc(
       ['i1'],
       [
-        node('i1', {
-          kind: 'instance',
-          layout: NONE,
-          component: { source: 'local', id: 'c1' },
-          style: { width: 10 },
-        }),
+        node('i1', { kind: 'instance', layout: NONE, component: { source: 'local', id: 'c1' } }),
         text('cr', 'Card'),
       ],
-      { components: { c1: { id: 'c1', name: '3D Card', root: 'cr', props: [] } } },
+      { components: { c1: { id: 'c1', name: '../3D Card', root: 'cr', props: [] } } },
     );
-    const page = await generate(doc);
-    expect(view(page)).toContain('<div className={styles.component1}>');
-    expect(css(page)).toContain('.component1 {');
+    const error = await failure(doc);
+    expect(error.code).toBe('UNSUPPORTED_IN_COMPONENT');
+    expect(error.nodeId).toBe('i1');
   });
 
   it('leaves out hidden nodes and their CSS', async () => {

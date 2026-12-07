@@ -1,11 +1,17 @@
 import {
+  collectSubtree,
+  findParent,
   isValidHandlerName,
+  styleSchema,
   type CanvasDocument,
   type CanvasNode,
+  type ComponentDef,
+  type ComponentPropDef,
   type ComponentRef,
   type NodeId,
+  type PropField,
 } from '@linkly/ir';
-import type { ComponentManifest, Registry } from '@linkly/registry';
+import type { ComponentManifest, PropSpec, Registry } from '@linkly/registry';
 import { compileNodeCss, StyleError } from '@linkly/style';
 import ts from 'typescript';
 import {
@@ -20,6 +26,7 @@ import {
 } from './bindings';
 import { developerSource } from './developer';
 import { CodegenError } from './errors';
+import { inlineStyleOf, inlineStyleType, inlineStyleValue, jsonType } from './exposed';
 import { commentStyleFor, withHeader } from './header';
 import {
   byCodeUnit,
@@ -33,9 +40,11 @@ import { eventType, nativeEventType } from './signature';
 import { isVoidTag, safeTag } from './tags';
 import {
   fixedAttributeValue,
+  literal,
   lookup,
   needsStringLiteral,
   propsAccess,
+  refName,
   resolve,
   type Resolved,
 } from './values';
@@ -57,6 +66,7 @@ export interface GeneratedFile {
 export interface GeneratedPage {
   /** The page's component name, e.g. `Login` (the view is `LoginView`). */
   name: string;
+  /** The page's four files, then the files of each local component it uses (see generatePage). */
   files: GeneratedFile[];
 }
 
@@ -69,11 +79,14 @@ type Tag = { kind: 'intrinsic'; name: string } | { kind: 'component'; key: strin
 interface JsxElementDraft {
   type: 'element';
   tag: Tag;
-  attrs: ts.JsxAttribute[];
+  attrs: ts.JsxAttributeLike[];
   children: JsxDraft[];
 }
 type JsxDraft =
-  JsxElementDraft | { type: 'text'; text: string } | { type: 'comment'; text: string };
+  | JsxElementDraft
+  | { type: 'text'; text: string }
+  | { type: 'comment'; text: string }
+  | { type: 'expr'; expr: ts.Expression };
 
 interface ImportUse {
   importPath: string;
@@ -103,7 +116,47 @@ interface Context {
   binds: Map<string, BindTree>;
   /** Handler names → the node that first used them and their type. */
   handlers: Map<string, Handler>;
+  /** Local components the file renders, by id, in first-use order. */
+  locals: Map<string, LocalUse>;
+  /** Set while generating a component's own file. */
+  component: ComponentScope | undefined;
 }
+
+/** A local component a file renders, with the first node (tree order) that is an instance of it. */
+export interface LocalUse {
+  def: ComponentDef;
+  nodeId: NodeId;
+}
+
+interface ComponentScope {
+  def: ComponentDef;
+  /** The component's exposed props by the node they target. */
+  byNode: Map<NodeId, ComponentPropDef[]>;
+}
+
+const newContext = (
+  doc: CanvasDocument,
+  registry: Pick<Registry, 'get'>,
+  component?: ComponentScope,
+): Context => ({
+  doc,
+  registry,
+  namer: createClassNamer(),
+  classes: new Map(),
+  css: [],
+  imports: new Map(),
+  packUses: new Map(),
+  binds: new Map(),
+  handlers: new Map(),
+  locals: new Map(),
+  component,
+});
+
+const unsupported = (nodeId: NodeId, message: string): CodegenError =>
+  new CodegenError('UNSUPPORTED_IN_COMPONENT', message, nodeId);
+
+/** Where local component `name` lives: `@/components/<Name>/<Name>`. */
+const componentImportPath = (name: string): string => `@/components/${name}/${name}`;
 
 interface Handler {
   nodeId: NodeId;
@@ -198,6 +251,12 @@ function useBinding(
   type: BindType,
   fallback?: BindDefault,
 ): void {
+  if (ctx.component !== undefined) {
+    throw unsupported(
+      node.id,
+      `node ${node.id} in component ${ctx.component.def.name} binds ${parts.join('.')}; bindings in components are not supported yet`,
+    );
+  }
   const top = parts[0] as string;
   if (ctx.handlers.has(top)) {
     throw new CodegenError(
@@ -293,7 +352,85 @@ const NATIVE_EVENT_TYPE: EventType = { type: nativeEventType, native: true };
 const nativeEvents = (ctx: Context, node: CanvasNode): ts.JsxAttribute[] =>
   eventAttrs(ctx, node, (event) => (NATIVE_EVENT.test(event) ? NATIVE_EVENT_TYPE : undefined));
 
-const element = (tag: Tag, attrs: ts.JsxAttribute[], children: JsxDraft[]): JsxElementDraft => ({
+/** The exposed prop of the component being generated that targets `field` of `node`. */
+const exposedProp = (
+  ctx: Context,
+  node: CanvasNode,
+  field: PropField,
+): ComponentPropDef | undefined =>
+  ctx.component?.byNode.get(node.id)?.find((prop) => prop.target.field === field);
+
+/** `props.<name> ?? <value>` */
+const orDefault = (name: string, value: unknown): ts.Expression =>
+  f.createBinaryExpression(
+    propsAccess([name]),
+    f.createToken(ts.SyntaxKind.QuestionQuestionToken),
+    literal(value),
+  );
+
+/** `props.<name> === undefined ? <whenUndefined> : <otherwise>` */
+const ifGiven = (
+  name: string,
+  whenUndefined: ts.Expression,
+  otherwise: ts.Expression,
+): ts.Expression =>
+  f.createConditionalExpression(
+    f.createBinaryExpression(
+      propsAccess([name]),
+      f.createToken(ts.SyntaxKind.EqualsEqualsEqualsToken),
+      f.createIdentifier('undefined'),
+    ),
+    f.createToken(ts.SyntaxKind.QuestionToken),
+    whenUndefined,
+    f.createToken(ts.SyntaxKind.ColonToken),
+    otherwise,
+  );
+
+/**
+ * `style={props.bg === undefined ? undefined : { background: props.bg }}` for
+ * the exposed style props on `node` (several are spread into one object). x
+ * and y only move a child of a free layout, as on the canvas. A border width
+ * on a node with no border style also sets `borderStyle: 'solid'`, as
+ * @linkly/style does.
+ */
+function styleAttrs(ctx: Context, node: CanvasNode): ts.JsxAttribute[] {
+  const props = (ctx.component?.byNode.get(node.id) ?? []).filter((prop) =>
+    prop.target.field.startsWith('style.'),
+  );
+  if (props.length === 0) return [];
+  const parentId = findParent(ctx.doc, node.id);
+  const parent = parentId === undefined ? undefined : lookup(ctx.doc.nodes, parentId)?.layout;
+  const parts: ts.Expression[] = [];
+  for (const prop of props) {
+    const key = prop.target.field.slice('style.'.length);
+    // Checked by exposedMembers before any node is drafted.
+    const style = inlineStyleOf(key);
+    if (style === undefined || (style.freeChildOnly === true && parent?.mode !== 'free')) continue;
+    const members = [
+      f.createPropertyAssignment(style.css, inlineStyleValue(style, propsAccess([prop.name]))),
+    ];
+    if (key === 'borderWidth' && node.style.borderStyle === undefined) {
+      members.push(f.createPropertyAssignment('borderStyle', f.createStringLiteral('solid')));
+    }
+    const object = f.createObjectLiteralExpression(members, false);
+    parts.push(ifGiven(prop.name, f.createIdentifier('undefined'), object));
+  }
+  if (parts.length === 0) return [];
+  const value =
+    parts.length === 1
+      ? (parts[0] as ts.Expression)
+      : f.createObjectLiteralExpression(
+          parts.map((part) => f.createSpreadAssignment(f.createParenthesizedExpression(part))),
+          false,
+        );
+  return [attr('style', f.createJsxExpression(undefined, value))];
+}
+
+const element = (
+  tag: Tag,
+  attrs: ts.JsxAttributeLike[],
+  children: JsxDraft[],
+): JsxElementDraft => ({
   type: 'element',
   tag,
   attrs,
@@ -303,11 +440,14 @@ const intrinsic = (name: string): Tag => ({ kind: 'intrinsic', name });
 const textChildren = (text: string | undefined): JsxDraft[] =>
   text === undefined || text === '' ? [] : [{ type: 'text', text }];
 
-function childDrafts(ctx: Context, node: CanvasNode, stack: readonly string[]): JsxDraft[] {
-  return node.children.flatMap((id) => nodeDrafts(ctx, id, stack));
+function childDrafts(ctx: Context, node: CanvasNode): JsxDraft[] {
+  return node.children.flatMap((id) => nodeDrafts(ctx, id));
 }
 
-/** `src` and `alt` like the renderer: a string, a binding, or '' for anything else. */
+/**
+ * `src` and `alt` like the renderer: a string, a binding, or '' for anything
+ * else. Exposed by the component being generated: `props.<name> ?? <value>`.
+ */
 function imageAttr(ctx: Context, node: CanvasNode, key: 'src' | 'alt'): ts.JsxAttribute[] {
   const resolved: Resolved = Object.hasOwn(node.props, key)
     ? resolveProp(ctx, node, node.props[key], { kind: 'string' })
@@ -317,16 +457,47 @@ function imageAttr(ctx: Context, node: CanvasNode, key: 'src' | 'alt'): ts.JsxAt
   }
   const text =
     resolved.kind === 'fixed' && typeof resolved.value === 'string' ? resolved.value : '';
+  const prop = exposedProp(ctx, node, `props.${key}`);
+  if (prop !== undefined) {
+    const value =
+      key === 'src' && text === '' ? propsAccess([prop.name]) : orDefault(prop.name, text);
+    return [attr(key, f.createJsxExpression(undefined, value))];
+  }
   // An empty src is left out, as on the canvas.
   if (key === 'src' && text === '') return [];
   return [attr(key, fixedAttributeValue(text) as ts.JsxAttributeValue)];
+}
+
+/**
+ * A pack prop the component being generated exposes: `name={props.p ?? v}`
+ * with the node's value, else the manifest default; with neither, the prop is
+ * passed only when given (exactOptionalPropertyTypes refuses an undefined).
+ */
+function exposedPackAttr(
+  node: CanvasNode,
+  name: string,
+  propName: string,
+  spec: Exclude<PropSpec, { type: 'event' }>,
+): ts.JsxAttributeLike {
+  const fallback = Object.hasOwn(node.props, name) ? node.props[name] : defaultOf(spec);
+  if (fallback !== undefined) {
+    return attr(name, f.createJsxExpression(undefined, orDefault(propName, fallback)));
+  }
+  const given = f.createObjectLiteralExpression(
+    [f.createPropertyAssignment(name, propsAccess([propName]))],
+    false,
+  );
+  return f.createJsxSpreadAttribute(
+    f.createParenthesizedExpression(
+      ifGiven(propName, f.createObjectLiteralExpression([], false), given),
+    ),
+  );
 }
 
 function packDrafts(
   ctx: Context,
   node: CanvasNode,
   ref: Extract<ComponentRef, { source: 'pack' }>,
-  stack: readonly string[],
 ): JsxDraft[] {
   const entry = ctx.registry.get({ pack: ref.pack, name: ref.name });
   if (entry === undefined) {
@@ -348,16 +519,22 @@ function packDrafts(
   }
   const wrapped = manifest.style.target !== 'className';
   const cls = classFor(ctx, node, camelCase(manifest.name));
-  const children = manifest.canHaveChildren ? childDrafts(ctx, node, stack) : [];
+  const children = manifest.canHaveChildren ? childDrafts(ctx, node) : [];
 
   // The node's own class and children win, as on the canvas: any child, even a hidden one.
   const ownChildren = manifest.canHaveChildren && node.children.length > 0;
-  const attrs = wrapped ? [] : classAttr(cls);
+  const attrs: ts.JsxAttributeLike[] = wrapped ? [] : classAttr(cls);
   for (const [name, spec] of Object.entries(manifest.props)) {
-    if (spec.type === 'event' || !Object.hasOwn(node.props, name)) continue;
+    if (spec.type === 'event') continue;
     if ((name === 'className' && !wrapped) || (name === 'children' && ownChildren)) {
       continue;
     }
+    const prop = exposedProp(ctx, node, `props.${name}`);
+    if (prop !== undefined) {
+      attrs.push(exposedPackAttr(node, name, prop.name, spec));
+      continue;
+    }
+    if (!Object.hasOwn(node.props, name)) continue;
     attrs.push(...propAttr(ctx, node, name, node.props[name], bindTypeOf(spec), defaultOf(spec)));
   }
   attrs.push(
@@ -369,23 +546,49 @@ function packDrafts(
     }),
   );
   const component = element({ kind: 'component', key }, attrs, children);
-  return [wrapped ? element(intrinsic('div'), classAttr(cls), [component]) : component];
+  if (!wrapped) return [component];
+  return [element(intrinsic('div'), [...classAttr(cls), ...styleAttrs(ctx, node)], [component])];
 }
 
-/** A local instance: its component's tree in place, inside a div carrying the instance's style. */
-function localDrafts(
-  ctx: Context,
-  node: CanvasNode,
-  componentId: string,
-  stack: readonly string[],
-): JsxDraft[] {
-  if (stack.includes(componentId)) {
-    throw new CodegenError(
-      'COMPONENT_CYCLE',
-      `node ${node.id} puts local component ${componentId} inside itself`,
-      node.id,
-    );
+/** Whether the canvas applies an override of `field` with `value` (resolveInstance's rule). */
+function overrideFits(field: PropField, value: unknown): boolean {
+  if (field === 'text') return typeof value === 'string';
+  if (field.startsWith('style.')) {
+    return styleSchema.safeParse({ [field.slice('style.'.length)]: value }).success;
   }
+  return true;
+}
+
+/** `title="X"` for each prop the instance overrides, in the component's prop order. */
+function instanceAttrs(node: CanvasNode, def: ComponentDef): ts.JsxAttribute[] {
+  const attrs: ts.JsxAttribute[] = [];
+  for (const { name, target } of def.props) {
+    if (!Object.hasOwn(node.props, name)) continue;
+    const value = node.props[name];
+    if (refName(value, 'token') !== undefined || refName(value, 'bind') !== undefined) {
+      throw unsupported(
+        node.id,
+        `instance ${node.id} of ${def.name} sets ${name} to a token or binding; an override must be a fixed value`,
+      );
+    }
+    // The canvas ignores an override that does not fit its target; so does the code.
+    if (!overrideFits(target.field, value)) continue;
+    const jsxValue =
+      typeof value === 'string' && !needsStringLiteral(value)
+        ? f.createStringLiteral(value)
+        : f.createJsxExpression(undefined, literal(value));
+    attrs.push(attr(name, jsxValue));
+  }
+  return attrs;
+}
+
+/**
+ * A local instance: `<div className={styles.x}><Name title="X" /></div>`,
+ * the div carrying the instance's own style (it is always there, as on the
+ * canvas, so the component's root sits in the same box), the component
+ * imported from its own file.
+ */
+function localDrafts(ctx: Context, node: CanvasNode, componentId: string): JsxDraft[] {
   const def = lookup(ctx.doc.components, componentId);
   if (def === undefined) {
     throw new CodegenError(
@@ -394,18 +597,33 @@ function localDrafts(
       node.id,
     );
   }
+  // parseDocument refuses such a name; it becomes an identifier and a path, so check anyway.
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
+    throw unsupported(
+      node.id,
+      `local component ${def.id} is named ${JSON.stringify(def.name)}, which is not PascalCase`,
+    );
+  }
+  if (!ctx.locals.has(def.id)) ctx.locals.set(def.id, { def, nodeId: node.id });
+  const importPath = componentImportPath(def.name);
+  const key = importKey(importPath, def.name);
+  if (!ctx.imports.has(key)) {
+    ctx.imports.set(key, { importPath, exportName: def.name, nodeId: node.id });
+  }
   const cls = classFor(ctx, node, camelCase(def.name));
-  const inner = nodeDrafts(ctx, def.root, [...stack, componentId]);
-  return [
-    element(intrinsic('div'), classAttr(cls), [
-      { type: 'comment', text: `component: ${def.name}` },
-      ...inner,
-    ]),
-  ];
+  const component = element({ kind: 'component', key }, instanceAttrs(node, def), []);
+  return [element(intrinsic('div'), [...classAttr(cls), ...styleAttrs(ctx, node)], [component])];
+}
+
+/** A text node's children: its text, or `props.<name> ?? <text>` when the component exposes it. */
+function textNodeChildren(ctx: Context, node: CanvasNode): JsxDraft[] {
+  const prop = exposedProp(ctx, node, 'text');
+  if (prop === undefined) return textChildren(node.text);
+  return [{ type: 'expr', expr: orDefault(prop.name, node.text ?? '') }];
 }
 
 /** The JSX for one node: nothing when hidden, a comment for a code island. */
-function nodeDrafts(ctx: Context, id: NodeId, stack: readonly string[]): JsxDraft[] {
+function nodeDrafts(ctx: Context, id: NodeId): JsxDraft[] {
   const node = getNode(ctx, id);
   if (node.meta?.hidden === true) return [];
   switch (node.kind) {
@@ -413,19 +631,20 @@ function nodeDrafts(ctx: Context, id: NodeId, stack: readonly string[]): JsxDraf
     case 'element': {
       const tag = safeTag(node.tag ?? 'div');
       const cls = classFor(ctx, node, node.kind === 'frame' ? 'frame' : tag);
-      const attrs = [...classAttr(cls), ...nativeEvents(ctx, node)];
-      return [element(intrinsic(tag), attrs, isVoidTag(tag) ? [] : childDrafts(ctx, node, stack))];
+      const attrs = [...classAttr(cls), ...styleAttrs(ctx, node), ...nativeEvents(ctx, node)];
+      return [element(intrinsic(tag), attrs, isVoidTag(tag) ? [] : childDrafts(ctx, node))];
     }
     case 'text': {
       const tag = safeTag(node.tag ?? 'p');
       const cls = classFor(ctx, node, 'text');
-      const attrs = [...classAttr(cls), ...nativeEvents(ctx, node)];
-      return [element(intrinsic(tag), attrs, isVoidTag(tag) ? [] : textChildren(node.text))];
+      const attrs = [...classAttr(cls), ...styleAttrs(ctx, node), ...nativeEvents(ctx, node)];
+      return [element(intrinsic(tag), attrs, isVoidTag(tag) ? [] : textNodeChildren(ctx, node))];
     }
     case 'image': {
       const cls = classFor(ctx, node, 'image');
       const attrs = [
         ...classAttr(cls),
+        ...styleAttrs(ctx, node),
         ...imageAttr(ctx, node, 'src'),
         ...imageAttr(ctx, node, 'alt'),
         ...nativeEvents(ctx, node),
@@ -439,9 +658,7 @@ function nodeDrafts(ctx: Context, id: NodeId, stack: readonly string[]): JsxDraf
       if (ref === undefined) {
         throw new CodegenError('COMPONENT_NOT_FOUND', `instance ${node.id} has no component`, id);
       }
-      return ref.source === 'pack'
-        ? packDrafts(ctx, node, ref, stack)
-        : localDrafts(ctx, node, ref.id, stack);
+      return ref.source === 'pack' ? packDrafts(ctx, node, ref) : localDrafts(ctx, node, ref.id);
     }
     default:
       throw new Error(`unknown node kind ${JSON.stringify((node as { kind: unknown }).kind)}`);
@@ -459,11 +676,11 @@ function rootDraft(ctx: Context, rootId: NodeId): JsxElementDraft {
     case 'text': {
       const cls = classFor(ctx, root, 'root', true);
       const attrs = [...classAttr(cls), ...nativeEvents(ctx, root)];
-      const children = root.kind === 'text' ? textChildren(root.text) : childDrafts(ctx, root, []);
+      const children = root.kind === 'text' ? textChildren(root.text) : childDrafts(ctx, root);
       return element(main, attrs, children);
     }
     default:
-      return element(main, [], nodeDrafts(ctx, rootId, []));
+      return element(main, [], nodeDrafts(ctx, rootId));
   }
 }
 
@@ -655,6 +872,7 @@ function toTs(draft: JsxDraft, names: Map<string, string>): ts.JsxChild {
       : f.createJsxText(draft.text);
   }
   if (draft.type === 'comment') return jsxComment(draft.text);
+  if (draft.type === 'expr') return f.createJsxExpression(undefined, draft.expr);
   const tag = f.createIdentifier(
     draft.tag.kind === 'intrinsic' ? draft.tag.name : (names.get(draft.tag.key) as string),
   );
@@ -667,27 +885,66 @@ function toTs(draft: JsxDraft, names: Map<string, string>): ts.JsxChild {
   );
 }
 
+const generated = async (path: string, body: string): Promise<GeneratedFile> => ({
+  path,
+  content: await withHeader(body, commentStyleFor(path)),
+  kind: 'generated',
+});
+
+/**
+ * Throws COMPONENT_NAME_COLLISION when a local component the file renders
+ * has a name in `reserved` (what the file itself declares) or the import name
+ * of a pack component the same file renders.
+ */
+function checkLocalNames(ctx: Context, reserved: readonly string[], file: string): void {
+  const packNames = new Map<string, PackUse>();
+  for (const use of ctx.packUses.values()) {
+    packNames.set(use.manifest.exportName ?? use.manifest.name, use);
+  }
+  for (const { def, nodeId } of ctx.locals.values()) {
+    const pack = packNames.get(def.name);
+    if (reserved.includes(def.name) || pack !== undefined) {
+      const other =
+        pack === undefined
+          ? `the name ${def.name} that ${file} declares`
+          : `the pack component ${pack.pack}/${pack.manifest.name} (node ${pack.nodeId})`;
+      throw new CodegenError(
+        'COMPONENT_NAME_COLLISION',
+        `local component ${def.name} (node ${nodeId}) in ${file} has the same name as ${other}; rename the component`,
+        nodeId,
+      );
+    }
+  }
+}
+
 /**
  * One page as a view component, its CSS Module and the module's types
  * (`src/pages/<Name>/<Name>.view.tsx`, `<Name>.module.css`,
  * `<Name>.module.css.d.ts`, each under an lc-hash header), then the
- * developer file `<Name>.tsx`. Expects a document that passes
- * `parseDocument`. The same document and registry always give the same bytes.
+ * developer file `<Name>.tsx`, then the files of every local component the
+ * page uses, nested ones included (see buildComponents). Expects a document
+ * that passes `parseDocument`. The same document and registry always give
+ * the same bytes.
  */
 export async function generatePage(
   doc: CanvasDocument,
   pageId: string,
   options: GeneratePageOptions,
 ): Promise<GeneratedPage> {
-  return (await buildPage(doc, pageId, options)).page;
+  const { page, locals } = await buildPage(doc, pageId, options);
+  const components = await buildComponents(doc, locals, options);
+  return { ...page, files: [...page.files, ...components.files] };
 }
 
-/** generatePage plus the pack components the page uses (for the project files). */
+/**
+ * The page's own four files, the pack components the page uses (for the
+ * project files) and the local components its view imports.
+ */
 export async function buildPage(
   doc: CanvasDocument,
   pageId: string,
   { registry }: GeneratePageOptions,
-): Promise<{ page: GeneratedPage; packUses: PackUse[] }> {
+): Promise<{ page: GeneratedPage; packUses: PackUse[]; locals: LocalUse[] }> {
   const page = lookup(doc.pages, pageId);
   if (page === undefined) throw new CodegenError('PAGE_NOT_FOUND', `page ${pageId} does not exist`);
   const position = Object.keys(doc.pages).sort(byCodeUnit).indexOf(pageId) + 1;
@@ -695,18 +952,9 @@ export async function buildPage(
   const viewName = `${name}View`;
   const propsName = `${name}ViewProps`;
 
-  const ctx: Context = {
-    doc,
-    registry,
-    namer: createClassNamer(),
-    classes: new Map(),
-    css: [],
-    imports: new Map(),
-    packUses: new Map(),
-    binds: new Map(),
-    handlers: new Map(),
-  };
+  const ctx = newContext(doc, registry);
   const root = rootDraft(ctx, page.root);
+  checkLocalNames(ctx, [viewName, propsName], `the page ${name}`);
   const uses = [...ctx.imports.values()];
   const reactTypes = reactTypesOf(ctx);
   const names = importNames(uses, [viewName, propsName], reactTypes);
@@ -740,11 +988,6 @@ export async function buildPage(
   const dir = `src/pages/${name}`;
   const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
   const developer = developerSource(name, ctx.binds, ctx.handlers);
-  const generated = async (path: string, body: string): Promise<GeneratedFile> => ({
-    path,
-    content: await withHeader(body, commentStyleFor(path)),
-    kind: 'generated',
-  });
   const generatedPage: GeneratedPage = {
     name,
     files: [
@@ -761,5 +1004,266 @@ export async function buildPage(
       },
     ],
   };
-  return { page: generatedPage, packUses: [...ctx.packUses.values()] };
+  return {
+    page: generatedPage,
+    packUses: [...ctx.packUses.values()],
+    locals: [...ctx.locals.values()],
+  };
+}
+
+/** React treats these as its own, so a component never receives them as props. */
+const RESERVED_PROP_NAMES = new Set(['key', 'ref']);
+
+/** The TypeScript type of exposed pack prop `name`, from its manifest PropSpec as bindings type it. */
+function packPropType(
+  spec: Exclude<PropSpec, { type: 'event' }>,
+  name: string,
+  nodeId: NodeId,
+): { type: ts.TypeNode; node: boolean } {
+  const roots = new Map<string, BindTree>();
+  addBinding(roots, [name], bindTypeOf(spec), nodeId);
+  const tree = roots.get(name) as BindTree;
+  return { type: bindTypeNode(tree), node: usesNode(tree) };
+}
+
+/**
+ * The `<Name>Props` member for each exposed prop, sorted by name, each
+ * optional, and whether one is a slot (`ReactNode`). Throws
+ * UNSUPPORTED_IN_COMPONENT for what a prop cannot carry yet: a token or
+ * binding as its value, a size or a key a state or breakpoint also sets (an
+ * inline style would win over those rules), a style on a pack component
+ * styled through className, an event, and the names key and ref.
+ */
+function exposedMembers(
+  ctx: Context,
+  def: ComponentDef,
+): { members: ts.PropertySignature[]; usesReactNode: boolean } {
+  let usesReactNode = false;
+  const members = def.props.map(({ name, target }) => {
+    const node = getNode(ctx, target.node);
+    const fail = (why: string) =>
+      unsupported(
+        node.id,
+        `component ${def.name} prop ${name} (${target.field} of node ${node.id}) ${why}`,
+      );
+    if (RESERVED_PROP_NAMES.has(name)) throw fail('is named like a React prop');
+    let type: ts.TypeNode;
+    if (target.field === 'text') {
+      type = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+    } else if (target.field.startsWith('props.')) {
+      const key = target.field.slice('props.'.length);
+      const value = Object.hasOwn(node.props, key) ? node.props[key] : undefined;
+      if (refName(value, 'token') !== undefined || refName(value, 'bind') !== undefined) {
+        throw fail('has a token or binding as its value');
+      }
+      const ref = node.component;
+      const entry = ref?.source === 'pack' ? ctx.registry.get(ref) : undefined;
+      if (ref?.source === 'pack' && entry === undefined) {
+        throw new CodegenError(
+          'COMPONENT_NOT_FOUND',
+          `node ${node.id} uses ${ref.pack}/${ref.name}, which is not registered`,
+          node.id,
+        );
+      }
+      const spec = entry === undefined ? undefined : lookup(entry.manifest.props, key);
+      if (spec?.type === 'event') throw fail('is an event');
+      if (spec !== undefined) {
+        const typed = packPropType(spec, name, node.id);
+        usesReactNode ||= typed.node;
+        type = typed.type;
+      } else if (node.kind === 'image' && (key === 'src' || key === 'alt')) {
+        type = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+      } else {
+        type = jsonType(value);
+      }
+    } else {
+      const key = target.field.slice('style.'.length) as keyof CanvasNode['style'];
+      const style = inlineStyleOf(key);
+      if (style === undefined) throw fail('is a size, which depends on the parent layout');
+      const value = node.style[key];
+      if (refName(value, 'token') !== undefined || refName(value, 'bind') !== undefined) {
+        throw fail('has a token or binding as its value');
+      }
+      const layers = [...Object.values(node.states ?? {}), ...Object.values(node.responsive ?? {})];
+      if (layers.some((layer) => layer[key] !== undefined)) {
+        throw fail('is also set by a state or breakpoint');
+      }
+      const ref = node.component;
+      if (ref?.source === 'pack' && ctx.registry.get(ref)?.manifest.style.target === 'className') {
+        throw fail('is on a pack component styled through className');
+      }
+      type = inlineStyleType(style);
+    }
+    return f.createPropertySignature(
+      undefined,
+      name,
+      f.createToken(ts.SyntaxKind.QuestionToken),
+      type,
+    );
+  });
+  members.sort((a, b) =>
+    byCodeUnit((a.name as ts.Identifier).text, (b.name as ts.Identifier).text),
+  );
+  return { members, usesReactNode };
+}
+
+/** A local component's own three files, what they use, and the local components it renders. */
+interface BuiltComponent {
+  files: GeneratedFile[];
+  packUses: PackUse[];
+  locals: LocalUse[];
+}
+
+/**
+ * `src/components/<Name>/<Name>.tsx` (`export interface <Name>Props` with an
+ * optional prop per exposed prop, `export function <Name>(props)` rendering
+ * the tree with `props.x ?? <the component's value>`), `<Name>.module.css`
+ * and its `.d.ts`, all generated. A bind or event in the tree is
+ * UNSUPPORTED_IN_COMPONENT for now.
+ */
+async function buildComponent(
+  doc: CanvasDocument,
+  def: ComponentDef,
+  registry: Pick<Registry, 'get'>,
+): Promise<BuiltComponent> {
+  const byNode = new Map<NodeId, ComponentPropDef[]>();
+  for (const prop of def.props) {
+    byNode.set(prop.target.node, [...(byNode.get(prop.target.node) ?? []), prop]);
+  }
+  const ctx = newContext(doc, registry, { def, byNode });
+  for (const node of collectSubtree(doc, def.root)) {
+    const event = Object.keys(node.events ?? {})[0];
+    if (event !== undefined) {
+      throw unsupported(
+        node.id,
+        `node ${node.id} in component ${def.name} handles ${event}; events in components are not supported yet`,
+      );
+    }
+  }
+  const { members, usesReactNode } = exposedMembers(ctx, def);
+  const name = def.name;
+  const propsName = `${name}Props`;
+  // The root's class is `root`, as a page root's is.
+  const root = getNode(ctx, def.root);
+  if (
+    root.kind === 'frame' ||
+    root.kind === 'element' ||
+    root.kind === 'text' ||
+    root.kind === 'image'
+  ) {
+    classFor(ctx, root, 'root', true);
+  }
+  const [draft] = nodeDrafts(ctx, def.root);
+  const self = ctx.locals.get(def.id);
+  if (self !== undefined) {
+    throw new CodegenError(
+      'COMPONENT_CYCLE',
+      `node ${self.nodeId} puts local component ${def.id} inside itself`,
+      self.nodeId,
+    );
+  }
+  checkLocalNames(ctx, [name, propsName], `the component ${name}`);
+  const uses = [...ctx.imports.values()];
+  const reactTypes = usesReactNode ? ['ReactNode'] : [];
+  const names = importNames(uses, [name, propsName], reactTypes);
+  const body =
+    draft?.type === 'element'
+      ? f.createParenthesizedExpression(toTs(draft, names))
+      : f.createNull();
+  const component = f.createFunctionDeclaration(
+    [f.createModifier(ts.SyntaxKind.ExportKeyword)],
+    undefined,
+    name,
+    undefined,
+    [
+      f.createParameterDeclaration(
+        undefined,
+        undefined,
+        'props',
+        undefined,
+        f.createTypeReferenceNode(propsName),
+      ),
+    ],
+    undefined,
+    f.createBlock([f.createReturnStatement(body)], true),
+  );
+  const props = f.createInterfaceDeclaration(
+    [f.createModifier(ts.SyntaxKind.ExportKeyword)],
+    propsName,
+    undefined,
+    undefined,
+    members,
+  );
+  const cssFile = `${name}.module.css`;
+  const source = printStatements([
+    importStatements(cssFile, reactTypes, uses, names),
+    [props],
+    [component],
+  ]);
+  const dir = `src/components/${name}`;
+  const classNames = [...ctx.classes.values()].filter((cls) => cls !== null);
+  return {
+    files: [
+      await generated(`${dir}/${name}.tsx`, await formatTsx(source, `${name}.tsx`)),
+      await generated(`${dir}/${cssFile}`, ctx.css.length === 0 ? '' : `${ctx.css.join('\n\n')}\n`),
+      await generated(
+        `${dir}/${cssFile}.d.ts`,
+        await formatTsx(printStatements([stylesDeclaration(classNames)]), `${cssFile}.d.ts`),
+      ),
+    ],
+    packUses: [...ctx.packUses.values()],
+    locals: [...ctx.locals.values()],
+  };
+}
+
+/**
+ * The files of each local component in `uses` and of every local component
+ * those render, each component once, in component-name order, with the pack
+ * components they use. Throws COMPONENT_CYCLE when a component ends up inside
+ * itself, and COMPONENT_NAME_COLLISION when one has the name of a page.
+ */
+export async function buildComponents(
+  doc: CanvasDocument,
+  uses: readonly LocalUse[],
+  { registry }: GeneratePageOptions,
+): Promise<{ files: GeneratedFile[]; packUses: PackUse[] }> {
+  const pageNames = new Map(
+    Object.keys(doc.pages)
+      .sort(byCodeUnit)
+      .map((pageId, index) => [
+        pageComponentName((doc.pages[pageId] as { name: string }).name, index + 1),
+        pageId,
+      ]),
+  );
+  const built = new Map<string, BuiltComponent>();
+  const visit = async (use: LocalUse, path: readonly string[]): Promise<void> => {
+    const { def, nodeId } = use;
+    if (path.includes(def.id)) {
+      throw new CodegenError(
+        'COMPONENT_CYCLE',
+        `node ${nodeId} puts local component ${def.id} inside itself (${[...path, def.id].join(' → ')})`,
+        nodeId,
+      );
+    }
+    if (built.has(def.id)) return;
+    const page = pageNames.get(def.name);
+    if (page !== undefined) {
+      throw new CodegenError(
+        'COMPONENT_NAME_COLLISION',
+        `local component ${def.name} (node ${nodeId}) has the name of page ${page}'s component; rename one`,
+        nodeId,
+      );
+    }
+    const component = await buildComponent(doc, def, registry);
+    built.set(def.id, component);
+    for (const inner of component.locals) await visit(inner, [...path, def.id]);
+  };
+  for (const use of uses) await visit(use, []);
+  const sorted = [...built.entries()].sort(([a], [b]) =>
+    byCodeUnit((doc.components[a] as ComponentDef).name, (doc.components[b] as ComponentDef).name),
+  );
+  return {
+    files: sorted.flatMap(([, component]) => component.files),
+    packUses: sorted.flatMap(([, component]) => component.packUses),
+  };
 }
