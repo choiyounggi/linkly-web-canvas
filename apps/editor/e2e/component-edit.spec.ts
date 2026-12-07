@@ -8,6 +8,7 @@ interface Node {
   kind: string;
   props: Record<string, unknown>;
   children: string[];
+  style: Record<string, unknown>;
   component?: { source: string; id?: string };
 }
 interface Doc {
@@ -83,8 +84,8 @@ async function retype(page: Page, id: string, value: string) {
   await page.keyboard.press('Enter');
 }
 
-/** A Stack of three Texts, the first "Alice", made into UserRow with its text exposed. */
-async function buildUserRow(page: Page) {
+/** A Stack of three Texts, the first "Alice"; the layer tab open. */
+async function buildStackOfTexts(page: Page) {
   await page.keyboard.press('ControlOrMeta+0');
   await insertFromPalette(page, 'Stack', 'stack');
   await expect.poll(async () => rootChildren(await docOf(page)).length).toBe(1);
@@ -96,8 +97,32 @@ async function buildUserRow(page: Page) {
   const texts = (await docOf(page)).nodes[stack]!.children;
   await retype(page, texts[0]!, 'Alice');
   await expect.poll(async () => (await docOf(page)).nodes[texts[0]!]!.props['text']).toBe('Alice');
-
   await page.getByRole('tab', { name: '레이어' }).click();
+  return { stack, texts };
+}
+
+/** The selected layer row made into a component under its default name; returns the instance. */
+async function extractOne(page: Page, id: string) {
+  const before = new Set(localInstances(await docOf(page)).map((node) => node.id));
+  await row(page, id).click();
+  await page.keyboard.press('ControlOrMeta+Alt+KeyK');
+  await dialog(page).getByRole('button', { name: '만들기' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect
+    .poll(async () => localInstances(await docOf(page)).filter((n) => !before.has(n.id)).length)
+    .toBe(1);
+  return localInstances(await docOf(page)).find((node) => !before.has(node.id))!.id;
+}
+
+/** Double-clicks node `id` on the canvas. */
+async function dblclickOn(page: Page, id: string) {
+  const at = await pointIn(page, id);
+  await page.mouse.dblclick(at.x, at.y);
+}
+
+/** A Stack of three Texts, the first "Alice", made into UserRow with its text exposed. */
+async function buildUserRow(page: Page) {
+  const { stack, texts } = await buildStackOfTexts(page);
   await row(page, texts[0]!).click();
   await row(page, texts[2]!).click({ modifiers: ['Shift'] });
   await page.keyboard.press('ControlOrMeta+Alt+KeyK');
@@ -183,4 +208,121 @@ test('edits the original on the canvas: instances follow unless overridden, ⌘Z
     "'textText' 값으로 밖에 내보낸 요소라 지울 수 없습니다. 먼저 노출을 해제하세요",
   );
   expect(await docOf(page)).toStrictEqual(before);
+});
+
+test('selects the original root from the layers and by Escape, styles it, and refuses deleting, duplicating or moving it', async ({
+  page,
+}) => {
+  await openReady(page);
+  const { instance } = await buildUserRow(page);
+  await dblclickOn(page, instance);
+  await expect(banner(page)).toBeVisible();
+  const component = Object.values((await docOf(page)).components)[0]!;
+  const rootId = component.root;
+  const [exposed] = (await docOf(page)).nodes[rootId]!.children;
+
+  // The root is the layer panel's top row, and its background can be set.
+  await expect(page.getByTestId('layer-row').first()).toHaveAttribute('data-node-id', rootId);
+  await row(page, rootId).click();
+  await expect(row(page, rootId)).toHaveAttribute('aria-selected', 'true');
+  const background = field(page, 'style.background').locator('input');
+  await background.fill('#ff0000');
+  await background.press('Enter');
+  await expect
+    .poll(async () => (await docOf(page)).nodes[rootId]!.style['background'])
+    .toBe('#ff0000');
+
+  // From a child on the canvas, Escape climbs to the root.
+  const at = await pointIn(page, exposed!);
+  await page.mouse.click(at.x, at.y);
+  await expect(row(page, exposed!)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(row(page, rootId)).toHaveAttribute('aria-selected', 'true');
+
+  // Delete, ⌘D and an arrow leave the document as it was; Delete says why.
+  const before = await docOf(page);
+  await page.keyboard.press('Delete');
+  await expect(page.getByTestId('surface-banner-message')).toHaveText(
+    '원본의 맨 위 요소는 지울 수 없습니다',
+  );
+  await page.keyboard.press('ControlOrMeta+d');
+  await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(300);
+  expect(await docOf(page)).toStrictEqual(before);
+  await expect(row(page, rootId)).toHaveAttribute('aria-selected', 'true');
+});
+
+test('puts nothing into an original whose root is one Text: palette Enter and a drop are refused with a sentence', async ({
+  page,
+}) => {
+  await openReady(page);
+  const { texts } = await buildStackOfTexts(page);
+  const instance = await extractOne(page, texts[1]!);
+  await dblclickOn(page, instance);
+  await expect(banner(page)).toBeVisible();
+  const before = await docOf(page);
+  const refused = '원본의 맨 위 요소가 컨테이너가 아니라 넣을 수 없습니다';
+
+  // A drag from the palette onto the original: no insertion line, nothing added.
+  await page.getByRole('tab', { name: '도구' }).click();
+  const root = Object.values(before.components)[0]!.root;
+  const target = await pointIn(page, root);
+  await page.getByLabel('컴포넌트 검색').fill('Button');
+  const item = page.locator('[data-testid="palette-item"][data-entry-id="@linkly/ui-kit/Button"]');
+  const from = (await item.boundingBox())!;
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2, { steps: 3 });
+  await page.mouse.move(target.x, target.y, { steps: 10 });
+  await expect(page.getByTestId('canvas-insertion')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.getByTestId('surface-banner-message')).toHaveText(refused);
+  expect(await docOf(page)).toStrictEqual(before);
+
+  // Out and back in clears the sentence; then palette Enter is refused the same way.
+  // dnd-kit swallows clicks for 50 ms after a drop (the drop's own click): wait that out.
+  await page.waitForTimeout(100);
+  await page.getByRole('button', { name: '페이지로 돌아가기' }).click();
+  await expect(banner(page)).toHaveCount(0);
+  await dblclickOn(page, instance);
+  await expect(page.getByTestId('surface-banner-message')).toHaveCount(0);
+  await insertFromPalette(page, 'Button', '@linkly/ui-kit/Button');
+  await expect(page.getByTestId('surface-banner-message')).toHaveText(refused);
+  expect(await docOf(page)).toStrictEqual(before);
+});
+
+test('enters an original inside an original and comes back one step at a time', async ({
+  page,
+}) => {
+  await openReady(page);
+  const { texts } = await buildStackOfTexts(page);
+  // B: the third Text alone; A: the first Text and B's instance, named UserRow.
+  const inner = await extractOne(page, texts[2]!);
+  await row(page, texts[0]!).click();
+  await row(page, inner).click({ modifiers: ['ControlOrMeta'] });
+  await page.keyboard.press('ControlOrMeta+Alt+KeyK');
+  await dialog(page).getByRole('textbox', { name: '이름', exact: true }).fill('UserRow');
+  await dialog(page).getByRole('button', { name: '만들기' }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  const doc = await docOf(page);
+  const userRow = Object.values(doc.components).find((c) => c.name === 'UserRow')!;
+  const inside = Object.values(doc.components).find((c) => c.name !== 'UserRow')!;
+  const outer = localInstances(doc).find((node) => node.component?.id === userRow.id)!.id;
+  const nested = localInstances(doc).find(
+    (node) =>
+      node.component?.id === inside.id && doc.nodes[userRow.root]!.children.includes(node.id),
+  )!.id;
+
+  await dblclickOn(page, outer);
+  await expect(page.getByTestId('surface-banner-text')).toContainText('UserRow');
+  await dblclickOn(page, nested);
+  await expect(page.getByTestId('surface-banner-text')).toContainText(inside.name);
+  await expect(page.getByTestId('layers-surface')).toHaveText(`${inside.name} 원본`);
+
+  await page.getByRole('button', { name: 'UserRow 원본으로 돌아가기' }).click();
+  await expect(page.getByTestId('surface-banner-text')).toContainText('UserRow');
+  await expect(row(page, nested)).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: '페이지로 돌아가기' }).click();
+  await expect(banner(page)).toHaveCount(0);
+  await expect(row(page, outer)).toHaveAttribute('aria-selected', 'true');
 });

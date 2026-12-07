@@ -569,13 +569,33 @@ describe('local instance rows', () => {
 });
 
 describe('LayersPanel on a component original', () => {
-  it('shows the component tree under "<name> 원본", without its root', () => {
-    const { store } = setup({ doc: componentDocument() });
+  it('shows the component tree under "<name> 원본", its root as the top row', () => {
+    const { store, row } = setup({ doc: componentDocument() });
     expect(screen.queryByTestId('layers-surface')).toBeNull();
     expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
     act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
     expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
-    expect(rowIds()).toEqual(['name', 'box', 'inner']);
+    expect(rowIds()).toEqual(['row', 'name', 'box', 'inner']);
+    expect(row('row').getAttribute('aria-level')).toBe('1');
+    expect(row('name').getAttribute('aria-level')).toBe('2');
+  });
+
+  it('selects the root from its row, which has no hide or lock button and does not drag', async () => {
+    const { store, row, user, dispatch, children } = setup({ doc: componentDocument() });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    await user.click(row('row'));
+    expect(selectionStore.getState().selected).toEqual(['row']);
+    expect(within(row('row')).queryByRole('button', { name: '숨기기' })).toBeNull();
+    expect(within(row('row')).queryByRole('button', { name: '잠그기' })).toBeNull();
+    expect(within(row('name')).getByRole('button', { name: '잠그기' })).toBeDefined();
+    // Dragging the root row onto the last row: no move.
+    drag(row('row'), 10, 100);
+    // Dragging a child onto the root row's top edge: it goes into the root, never beside it.
+    drag(row('inner'), 90, 2);
+    expect(dispatch.mock.calls.map(([op]) => op)).toEqual([
+      { t: 'move', id: 'inner', parent: 'row', index: 2 },
+    ]);
+    expect(children('row')).toEqual(['name', 'box', 'inner']);
   });
 
   it('goes back to the page tree when the original is left or its component removed', () => {
@@ -589,7 +609,7 @@ describe('LayersPanel on a component original', () => {
     expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
   });
 
-  it('shows the empty state under the name for an original whose root has no children', () => {
+  it('shows only the root row, no empty state, for an original whose root has no children', () => {
     const doc = componentDocument();
     doc.nodes['row'] = frame('row');
     doc.components['cmp_row'] = { ...doc.components['cmp_row']!, props: [] };
@@ -597,7 +617,7 @@ describe('LayersPanel on a component original', () => {
     const { store } = setup({ doc });
     act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
     expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
-    expect(screen.getByTestId('layers-empty')).toBeDefined();
-    expect(rowIds()).toEqual([]);
+    expect(screen.queryByTestId('layers-empty')).toBeNull();
+    expect(rowIds()).toEqual(['row']);
   });
 });

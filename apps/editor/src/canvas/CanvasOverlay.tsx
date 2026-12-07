@@ -20,7 +20,7 @@ import {
   selectionStore as defaultSelectionStore,
   type SelectionStore,
 } from '../selection/selectionStore';
-import { useEditorStore, useEditorStoreApi } from '../store';
+import { surfaceIn, useEditorStore, useEditorStoreApi } from '../store';
 import type { CanvasCommands, GestureSlot } from './canvasCommands';
 import type { CanvasStore } from './canvasStore';
 import { editableSelection, moveOps } from './editOps';
@@ -31,6 +31,7 @@ import {
   findDropContainer,
   hitTestRects,
   insertionLine,
+  isContainer,
   marqueeSelection,
   rectFromPoints,
   RESIZE_HANDLES,
@@ -151,9 +152,10 @@ function siblingRects(
 
 /**
  * Where something dropped at `point` goes, and the insertion line to show.
- * Null when the container under the point is one of `moving` or inside one.
+ * Null when the container under the point is one of `moving` or inside one,
+ * or is no container at all (a component original whose root is a leaf).
  */
-function dropTargetAt(
+export function dropTargetAt(
   doc: CanvasDocument,
   rootId: NodeId,
   rects: Rects,
@@ -169,7 +171,8 @@ function dropTargetAt(
   }
   const node = doc.nodes[parent];
   const containerRect = rects[parent];
-  if (node === undefined || containerRect === undefined) return null;
+  // findDropContainer falls back to the root, which in a component original can be a leaf.
+  if (node === undefined || containerRect === undefined || !isContainer(node)) return null;
   if (node.layout.mode === 'free' || node.layout.mode === 'none') {
     return {
       target: {
@@ -215,7 +218,13 @@ export function CanvasOverlay({
   const editor = useEditorStoreApi();
   const doc = useEditorStore((state) => state.doc);
   const getParent = useEditorStore((state) => state.getParent);
+  // A component original's root can be clicked and selected; a page root cannot.
+  const rootSelectable = useEditorStore(
+    (state) => surfaceIn(state.doc, state.surface).kind === 'component',
+  );
   const rects = useStore(canvasStore, (state) => state.rects);
+  const hitAt = (point: Point): NodeId | null =>
+    hitTestRects(editor.getState().doc, rootId, rects, point, getParent, rootSelectable);
   const selected = useStore(selection, (state) => state.selected);
   const hovered = useStore(selection, (state) => state.hovered);
   const [view, setView] = useState<View>(EMPTY_VIEW);
@@ -299,7 +308,8 @@ export function CanvasOverlay({
   ): void => {
     const state = editor.getState();
     const { selected: current } = selection.getState();
-    if (press.hit === null) {
+    // The root does not move: a drag from it draws a marquee, as from empty canvas.
+    if (press.hit === null || press.hit === rootId) {
       gesture.current = {
         kind: 'marquee',
         start: press.start,
@@ -541,7 +551,7 @@ export function CanvasOverlay({
       kind: 'press',
       start: point,
       client: { x: event.clientX, y: event.clientY },
-      hit: hitTestRects(editor.getState().doc, rootId, rects, point, getParent),
+      hit: hitAt(point),
       shift: event.shiftKey,
     };
   };
@@ -550,9 +560,7 @@ export function CanvasOverlay({
     const point = toDoc(event.clientX, event.clientY);
     const current = gesture.current;
     if (current === null) {
-      selection
-        .getState()
-        .setHovered(hitTestRects(editor.getState().doc, rootId, rects, point, getParent));
+      selection.getState().setHovered(hitAt(point));
       return;
     }
     if (current.kind === 'press') {
@@ -576,9 +584,9 @@ export function CanvasOverlay({
 
   // Palette drops (dnd-kit). The pointer is the press position plus the drag delta.
   const [dropLine, setDropLine] = useState<Segment | null>(null);
-  const paletteTarget = (
-    event: Pick<DragMoveEvent, 'activatorEvent' | 'delta'>,
-  ): DropTarget | null => {
+  type PaletteDrag = Pick<DragMoveEvent, 'activatorEvent' | 'delta'>;
+  /** Where the dragged item is in client px, when it is over the viewport. */
+  const pointerInside = (event: PaletteDrag): Point | null => {
     const start = event.activatorEvent as Partial<MouseEvent>;
     if (typeof start.clientX !== 'number' || typeof start.clientY !== 'number') return null;
     const client = { x: start.clientX + event.delta.x, y: start.clientY + event.delta.y };
@@ -589,7 +597,12 @@ export function CanvasOverlay({
       client.x <= area.right &&
       client.y >= area.top &&
       client.y <= area.bottom;
-    if (!inside) {
+    return inside ? client : null;
+  };
+  const droppedInside = (event: PaletteDrag): boolean => pointerInside(event) !== null;
+  const paletteTarget = (event: PaletteDrag): DropTarget | null => {
+    const client = pointerInside(event);
+    if (client === null) {
       setDropLine(null);
       return null;
     }
@@ -611,7 +624,12 @@ export function CanvasOverlay({
       const data = event.active.data.current as PaletteDragData | undefined;
       const target = commands.canEdit() ? paletteTarget(event) : null;
       setDropLine(null);
-      if (data === undefined || target === null) return;
+      if (data === undefined) return;
+      if (target === null) {
+        // Dropped where nothing can go: say so when the original's root takes nothing.
+        if (commands.canEdit() && droppedInside(event)) commands.noteDropRefused();
+        return;
+      }
       commands.insertFromPalette(data.entryId, target);
     },
     onDragCancel() {
@@ -657,13 +675,7 @@ export function CanvasOverlay({
       onPointerCancel={cancel}
       onPointerLeave={() => selection.getState().setHovered(null)}
       onDoubleClick={(event) => {
-        const hit = hitTestRects(
-          editor.getState().doc,
-          rootId,
-          rects,
-          toDoc(event.clientX, event.clientY),
-          getParent,
-        );
+        const hit = hitAt(toDoc(event.clientX, event.clientY));
         // A local instance opens its original; text and pack labels are edited in place.
         if (hit !== null) commands.activate(hit);
       }}

@@ -49,3 +49,27 @@ export function componentDocument(): CanvasDocument {
     tokens: {},
   };
 }
+
+/**
+ * componentDocument, plus Badge (cmp_badge) → badge ── badge_t (text "New"),
+ * used inside UserRow as `nb` (row ─ name, box, nb), and Leaf (cmp_leaf),
+ * whose root is the text node `leaf`, used on the page as `inst_leaf`.
+ */
+export function nestedDocument(): CanvasDocument {
+  const doc = componentDocument();
+  doc.nodes['root'] = {
+    ...doc.nodes['root']!,
+    children: ['inst1', 'inst2', 'btn', 'label', 'inst_leaf'],
+  };
+  doc.nodes['inst_leaf'] = localInstance('inst_leaf', {
+    component: { source: 'local', id: 'cmp_leaf' },
+  });
+  doc.nodes['row'] = { ...doc.nodes['row']!, children: ['name', 'box', 'nb'] };
+  doc.nodes['nb'] = localInstance('nb', { component: { source: 'local', id: 'cmp_badge' } });
+  doc.nodes['badge'] = frame('badge', { children: ['badge_t'] });
+  doc.nodes['badge_t'] = text('badge_t', 'New');
+  doc.nodes['leaf'] = text('leaf', 'Leaf');
+  doc.components['cmp_badge'] = { id: 'cmp_badge', name: 'Badge', root: 'badge', props: [] };
+  doc.components['cmp_leaf'] = { id: 'cmp_leaf', name: 'Leaf', root: 'leaf', props: [] };
+  return doc;
+}

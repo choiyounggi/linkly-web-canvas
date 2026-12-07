@@ -13,8 +13,8 @@ export const instanceCountText = (count: number): string =>
 
 /**
  * Above the canvas while a component's original is shown: which component,
- * how many instances follow it, the way back to the page, and why the last
- * delete was refused. Nothing on the page.
+ * how many instances follow it, the way back (the outer original or the page),
+ * and why the last delete or insert was refused. Nothing on the page.
  */
 export function SurfaceBanner({
   onExit,
@@ -31,6 +31,13 @@ export function SurfaceBanner({
     component === undefined ? 0 : findInstances(state.doc, component.id).length,
   );
   const message = useStore(session, (state) => state.message);
+  // Where 돌아가기 leads: the original this one was entered from, else the page.
+  const top = useStore(session, (state) => state.entered.at(-1));
+  const backName = useEditorStore((state) =>
+    top !== undefined && top.component === component?.id && top.from.kind === 'component'
+      ? state.doc.components[top.from.id]?.name
+      : undefined,
+  );
   if (component === undefined) return null;
   return (
     <div className={styles.banner} role="status" data-testid="surface-banner">
@@ -38,7 +45,7 @@ export function SurfaceBanner({
         컴포넌트 원본 편집 중 · <strong>{component.name}</strong> · {instanceCountText(count)}
       </p>
       <button type="button" className={styles.exit} onClick={onExit}>
-        페이지로 돌아가기
+        {backName === undefined ? '페이지로 돌아가기' : `${backName} 원본으로 돌아가기`}
       </button>
       {message !== null && (
         <p className={styles.message} data-testid="surface-banner-message">

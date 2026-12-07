@@ -21,13 +21,14 @@ export function LayersPanel() {
     <div className={styles.panel}>
       {heading}
       <div className={styles.body}>
-        <SurfaceLayers rootId={surfaceRootId(doc, surface)} />
+        <SurfaceLayers rootId={surfaceRootId(doc, surface)} rootRow={component !== undefined} />
       </div>
     </div>
   );
 }
 
-function SurfaceLayers({ rootId }: { rootId: string | null }) {
+/** `rootRow`: a component original, whose root is the first row (so never empty). */
+function SurfaceLayers({ rootId, rootRow }: { rootId: string | null; rootRow: boolean }) {
   const doc = useEditorStore((state) => state.doc);
   /** True while DOM focus is in the tree; kept by LayerTree, read here when the tree goes away. */
   const focusInTree = useRef(false);
@@ -51,7 +52,7 @@ function SurfaceLayers({ rootId }: { rootId: string | null }) {
       />
     );
   }
-  if (root.children.length === 0) {
+  if (root.children.length === 0 && !rootRow) {
     return (
       <EmptyState
         ref={emptyRef}
@@ -61,5 +62,5 @@ function SurfaceLayers({ rootId }: { rootId: string | null }) {
       />
     );
   }
-  return <LayerTree doc={doc} rootId={rootId} focusInside={focusInTree} />;
+  return <LayerTree doc={doc} rootId={rootId} focusInside={focusInTree} rootRow={rootRow} />;
 }

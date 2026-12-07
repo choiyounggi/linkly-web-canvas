@@ -10,6 +10,7 @@ import { createEditorStore, EditorStoreProvider } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
 import { createCanvasCommands, createGestureSlot } from './canvasCommands';
 import { CanvasDndProvider } from './CanvasDndProvider';
+import { dropTargetAt } from './CanvasOverlay';
 import { createCanvasStore } from './canvasStore';
 import type { CanvasController } from './useCanvasController';
 import { createViewStore } from './viewStore';
@@ -373,5 +374,25 @@ describe('canvas overlay at 50% zoom', () => {
     expect(screen.getAllByTestId('canvas-snap-guide')).toHaveLength(1);
     fireEvent.pointerUp(overlay, at(117, 65));
     expect(store.getState().doc.nodes['p']?.style.x).toBe(10 + 184 + 6);
+  });
+});
+
+describe('dropTargetAt', () => {
+  it('drops into the container under the point, with its insertion line', () => {
+    const doc = document_();
+    const { getParent } = createEditorStore({ doc }).getState();
+    const found = dropTargetAt(doc, 'root', RECTS, { x: 10, y: 40 }, getParent);
+    expect(found?.target).toEqual({ parent: 's', index: 1 });
+    expect(found?.line).not.toBeNull();
+  });
+
+  it('finds no place in a leaf root (a component made from one Text), so no line either', () => {
+    const doc = smallDocument();
+    doc.nodes = { leaf: text('leaf', 'Leaf') };
+    const { getParent } = createEditorStore({ doc }).getState();
+    expect(
+      dropTargetAt(doc, 'leaf', { leaf: r(0, 0, 400, 30) }, { x: 5, y: 5 }, getParent),
+    ).toBeNull();
+    expect(dropTargetAt(doc, 'leaf', {}, { x: 5, y: 5 }, getParent)).toBeNull();
   });
 });

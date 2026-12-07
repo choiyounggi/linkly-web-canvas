@@ -1,12 +1,19 @@
 import type { PaletteEntry } from '@linkly/canvas-runtime/protocol';
+import type { CanvasDocument } from '@linkly/ir';
 import { describe, expect, it, vi } from 'vitest';
 import { bindSelectionToDocument, createSelectionStore } from '../selection/selectionStore';
 import { createEditorStore } from '../store';
-import { createCanvasCommands, createGestureSlot, propTargetMessage } from './canvasCommands';
+import {
+  createCanvasCommands,
+  createGestureSlot,
+  propTargetMessage,
+  ROOT_DELETE_MESSAGE,
+  ROOT_NOT_CONTAINER_MESSAGE,
+} from './canvasCommands';
 import { createCanvasStore } from './canvasStore';
-import { componentDocument, localInstance } from './componentTestDocument';
+import { componentDocument, localInstance, nestedDocument } from './componentTestDocument';
 import type { RuntimeBridge } from './runtimeBridge';
-import { bindSurfaceSession, createSurfaceSessionStore } from './surfaceSession';
+import { bindSurfaceSession, createSurfaceSessionStore, entriesFor } from './surfaceSession';
 import { createViewStore } from './viewStore';
 
 const BUTTON: PaletteEntry = {
@@ -18,11 +25,16 @@ const BUTTON: PaletteEntry = {
   props: { label: { type: 'text', default: '버튼' } },
 };
 
+const PAGE = { kind: 'page' } as const;
 const ROW = { kind: 'component', id: 'cmp_row' } as const;
+const BADGE = { kind: 'component', id: 'cmp_badge' } as const;
+const LEAF = { kind: 'component', id: 'cmp_leaf' } as const;
 const PROP_MESSAGE = "'title' 값으로 밖에 내보낸 요소라 지울 수 없습니다. 먼저 노출을 해제하세요";
 
-function setup({ lockedInstance = false } = {}) {
-  const doc = componentDocument();
+function setup({
+  lockedInstance = false,
+  doc = componentDocument(),
+}: { lockedInstance?: boolean; doc?: CanvasDocument } = {}) {
   if (lockedInstance) doc.nodes['inst1'] = localInstance('inst1', { meta: { locked: true } });
   const editor = createEditorStore({ doc });
   const selection = createSelectionStore();
@@ -49,15 +61,16 @@ function setup({ lockedInstance = false } = {}) {
   });
   bindSelectionToDocument(selection, editor);
   bindSurfaceSession(session, editor);
-  return { editor, selection, session, commands, bridge };
+  const entered = () => session.getState().entered.map((e) => [e.from, e.component, e.instance]);
+  return { editor, selection, session, commands, bridge, entered };
 }
 
 describe('entering a component original', () => {
   it('double-click (activate) on a local instance opens its original, not a text edit', () => {
-    const { editor, session, commands, bridge } = setup();
+    const { editor, commands, bridge, entered } = setup();
     expect(commands.activate('inst1')).toBe(true);
     expect(editor.getState().surface).toEqual(ROW);
-    expect(session.getState().enteredFrom).toEqual({ component: 'cmp_row', instance: 'inst1' });
+    expect(entered()).toEqual([[PAGE, 'cmp_row', 'inst1']]);
     expect(bridge.startTextEdit).not.toHaveBeenCalled();
   });
 
@@ -77,7 +90,7 @@ describe('entering a component original', () => {
     selection.getState().select(['label']);
     expect(commands.activate()).toBe(true);
     expect(bridge.startTextEdit).toHaveBeenLastCalledWith('label');
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
   });
 
   it('does not open a locked instance, two selected instances, or nothing', () => {
@@ -89,42 +102,44 @@ describe('entering a component original', () => {
     selection.getState().clear();
     expect(commands.enterComponent()).toBe(false);
     expect(commands.enterComponent('ghost')).toBe(false);
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(bridge.startTextEdit).not.toHaveBeenCalled();
   });
 
   it('does not switch while a transaction is open', () => {
-    const { editor, session, commands } = setup();
+    const { editor, commands, entered } = setup();
     editor.getState().beginTransaction('drag');
     expect(commands.enterComponent('inst1')).toBe(false);
-    expect(session.getState().enteredFrom).toBeNull();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(entered()).toEqual([]);
+    expect(editor.getState().surface).toEqual(PAGE);
   });
 });
 
 describe('leaving a component original', () => {
-  it('Escape climbs to the parent, clears at the original root, then goes back to the page', () => {
+  it('Escape climbs child → parent → the original root → nothing, then goes back to the page', () => {
     const { editor, selection, commands } = setup();
     commands.activate('inst1');
     selection.getState().select(['inner']);
     commands.escape();
     expect(selection.getState().selected).toEqual(['box']);
     commands.escape();
+    expect(selection.getState().selected).toEqual(['row']);
+    commands.escape();
     expect(selection.getState().selected).toEqual([]);
     expect(editor.getState().surface).toEqual(ROW);
     commands.escape();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(selection.getState().selected).toEqual(['inst1']);
   });
 
   it('the banner button goes back and selects the instance entered from', () => {
-    const { editor, selection, session, commands } = setup();
+    const { editor, selection, commands, entered } = setup();
     commands.activate('inst2');
     selection.getState().select(['name']);
     commands.exitComponent();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(selection.getState().selected).toEqual(['inst2']);
-    expect(session.getState().enteredFrom).toBeNull();
+    expect(entered()).toEqual([]);
   });
 
   it('selects nothing when the instance entered from is gone, or was never recorded', () => {
@@ -133,20 +148,172 @@ describe('leaving a component original', () => {
     // An instance removed while the original was shown (e.g. by another tab's reload).
     editor.getState().dispatch({ t: 'remove', id: 'inst1' });
     commands.exitComponent();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(selection.getState().selected).toEqual([]);
 
     expect(editor.getState().setSurface(ROW)).toBe(true);
     commands.exitComponent();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(selection.getState().selected).toEqual([]);
   });
 
   it('Escape with nothing selected on the page changes nothing', () => {
     const { editor, selection, commands } = setup();
     commands.escape();
-    expect(editor.getState().surface).toEqual({ kind: 'page' });
+    expect(editor.getState().surface).toEqual(PAGE);
     expect(selection.getState().selected).toEqual([]);
+  });
+});
+
+describe('entering an original inside an original', () => {
+  it('page → A → B, then each exit goes one step back and selects the instance', () => {
+    const { editor, selection, commands, entered } = setup({ doc: nestedDocument() });
+    expect(commands.activate('inst1')).toBe(true);
+    expect(commands.activate('nb')).toBe(true);
+    expect(editor.getState().surface).toEqual(BADGE);
+    expect(entered()).toEqual([
+      [PAGE, 'cmp_row', 'inst1'],
+      [ROW, 'cmp_badge', 'nb'],
+    ]);
+    commands.exitComponent();
+    expect(editor.getState().surface).toEqual(ROW);
+    expect(selection.getState().selected).toEqual(['nb']);
+    commands.exitComponent();
+    expect(editor.getState().surface).toEqual(PAGE);
+    expect(selection.getState().selected).toEqual(['inst1']);
+    expect(entered()).toEqual([]);
+  });
+
+  it('goes to the page with an empty stack when the outer original is gone', () => {
+    const { editor, selection, commands, entered } = setup({ doc: nestedDocument() });
+    commands.activate('inst1');
+    commands.activate('nb');
+    // A reload without the outer component: its entry leads nowhere.
+    editor.getState().loadDocument({
+      ...editor.getState().doc,
+      components: { cmp_badge: editor.getState().doc.components['cmp_badge']! },
+    });
+    commands.exitComponent();
+    expect(editor.getState().surface).toEqual(PAGE);
+    expect(selection.getState().selected).toEqual([]);
+    expect(entered()).toEqual([]);
+  });
+});
+
+describe('the stack after a surface change from elsewhere', () => {
+  it('is emptied by ⌘Z back to the page', () => {
+    const { editor, selection, commands, entered } = setup();
+    editor.getState().dispatch({ t: 'setText', id: 'label', text: 'y' });
+    commands.activate('inst1');
+    expect(entered()).toHaveLength(1);
+    // The last edit was made on the page: undo shows the page again.
+    editor.getState().undo();
+    expect(editor.getState().surface).toEqual(PAGE);
+    expect(entered()).toEqual([]);
+    // Back in the original from outside (redo has nothing; another panel's 편집):
+    expect(editor.getState().setSurface(ROW)).toBe(true);
+    commands.exitComponent();
+    expect(selection.getState().selected).toEqual([]);
+  });
+
+  it('forgets the instance when another panel opens the same component (setSurface)', () => {
+    const { editor, selection, commands, entered } = setup();
+    commands.activate('inst1');
+    expect(editor.getState().setSurface(PAGE)).toBe(true);
+    expect(entered()).toEqual([]);
+    expect(editor.getState().setSurface(ROW)).toBe(true);
+    commands.exitComponent();
+    expect(editor.getState().surface).toEqual(PAGE);
+    expect(selection.getState().selected).toEqual([]);
+  });
+
+  it('keeps only A’s entry after ⌘Z from B back to A', () => {
+    const { editor, commands, entered } = setup({ doc: nestedDocument() });
+    commands.activate('inst1');
+    editor.getState().dispatch({ t: 'setText', id: 'inner', text: 'in A' });
+    commands.activate('nb');
+    editor.getState().dispatch({ t: 'setText', id: 'badge_t', text: 'in B' });
+    editor.getState().undo();
+    editor.getState().undo();
+    expect(editor.getState().surface).toEqual(ROW);
+    expect(entered()).toEqual([[PAGE, 'cmp_row', 'inst1']]);
+  });
+
+  it('entriesFor: empty for the page and for a component no entry entered', () => {
+    const stack = [
+      { from: PAGE, component: 'cmp_row', instance: 'inst1' },
+      { from: ROW, component: 'cmp_badge', instance: 'nb' },
+    ];
+    expect(entriesFor(stack, PAGE)).toEqual([]);
+    expect(entriesFor(stack, LEAF)).toEqual([]);
+    expect(entriesFor(stack, ROW)).toEqual([stack[0]]);
+    expect(entriesFor([], BADGE)).toEqual([]);
+  });
+});
+
+describe('the root of an original', () => {
+  it('can be selected and styled, but Delete, ⌘D and arrows leave the document as it was', () => {
+    const { editor, selection, session, commands } = setup();
+    commands.activate('inst1');
+    selection.getState().select(['row']);
+    const styled = editor.getState().dispatch({
+      t: 'setStyle',
+      id: 'row',
+      patch: { background: '#ff0000' },
+    });
+    expect(styled.ok).toBe(true);
+    const before = editor.getState().doc;
+    commands.deleteSelection();
+    expect(session.getState().message).toBe(ROOT_DELETE_MESSAGE);
+    commands.duplicate();
+    commands.nudge('ArrowDown', false);
+    commands.nudge('ArrowRight', true);
+    expect(editor.getState().doc).toBe(before);
+    expect(selection.getState().selected).toEqual(['row']);
+  });
+
+  it('refuses a delete of the root together with other nodes, and a page root stays unselectable by Escape', () => {
+    const { editor, selection, session, commands } = setup();
+    commands.activate('inst1');
+    selection.getState().select(['inner', 'row']);
+    const before = editor.getState().doc;
+    commands.deleteSelection();
+    expect(editor.getState().doc).toBe(before);
+    expect(session.getState().message).toBe(ROOT_DELETE_MESSAGE);
+    commands.exitComponent();
+    selection.getState().select(['label']);
+    commands.escape();
+    expect(selection.getState().selected).toEqual([]);
+  });
+});
+
+describe('an original whose root is a leaf', () => {
+  it('Enter on a palette item inserts nothing and says why', () => {
+    const { editor, selection, session, commands } = setup({ doc: nestedDocument() });
+    commands.activate('inst_leaf');
+    expect(editor.getState().surface).toEqual(LEAF);
+    const before = editor.getState().doc;
+    expect(commands.insertFromPalette('@linkly/ui-kit/Button')).toBeNull();
+    selection.getState().select(['leaf']);
+    expect(commands.insertFromPalette('@linkly/ui-kit/Button')).toBeNull();
+    expect(
+      commands.insertFromPalette('@linkly/ui-kit/Button', { parent: 'leaf', index: 0 }),
+    ).toBeNull();
+    expect(editor.getState().doc).toBe(before);
+    expect(session.getState().message).toBe(ROOT_NOT_CONTAINER_MESSAGE);
+  });
+
+  it('a refused drop says why only there, not on a container original or the page', () => {
+    const { session, commands } = setup({ doc: nestedDocument() });
+    commands.noteDropRefused();
+    expect(session.getState().message).toBeNull();
+    commands.activate('inst1');
+    commands.noteDropRefused();
+    expect(session.getState().message).toBeNull();
+    commands.exitComponent();
+    commands.activate('inst_leaf');
+    commands.noteDropRefused();
+    expect(session.getState().message).toBe(ROOT_NOT_CONTAINER_MESSAGE);
   });
 });
 
@@ -161,9 +328,10 @@ describe('deleting in a component original', () => {
     expect(session.getState().message).toBe(PROP_MESSAGE);
   });
 
-  it('names the prop when an ancestor of its target is deleted', () => {
+  it('names the prop when only an ancestor of its target is deleted', () => {
     const { editor } = setup();
     const { doc, getParent } = editor.getState();
+    expect(propTargetMessage(doc, 'cmp_row', ['row'], getParent)).toBe(PROP_MESSAGE);
     expect(propTargetMessage(doc, 'cmp_row', ['box', 'name'], getParent)).toBe(PROP_MESSAGE);
     expect(propTargetMessage(doc, 'cmp_row', ['box'], getParent)).toBe(
       '밖에 내보낸 요소라 지울 수 없습니다. 먼저 노출을 해제하세요',
@@ -178,7 +346,7 @@ describe('deleting in a component original', () => {
     commands.deleteSelection();
     expect(session.getState().message).toBe(PROP_MESSAGE);
     // A failing edit keeps it.
-    selection.getState().select(['row']);
+    selection.getState().select(['box', 'name']);
     commands.deleteSelection();
     expect(session.getState().message).toBe(PROP_MESSAGE);
     selection.getState().select(['inner']);
@@ -204,6 +372,21 @@ describe('deleting in a component original', () => {
   });
 });
 
+describe('a text edit that ends on another surface', () => {
+  it('ends the edit without an op when its node is no longer under the shown root', () => {
+    const { editor, selection, commands } = setup();
+    commands.activate('inst1');
+    expect(commands.startTextEdit('inner')).toBe(true);
+    // Another panel switches back to the page while the edit is open.
+    expect(editor.getState().setSurface(PAGE)).toBe(true);
+    selection.getState().setEditingText('inner');
+    commands.finishTextEdit({ id: 'inner', text: 'Late', committed: true });
+    expect(selection.getState().editingText).toBeNull();
+    expect(editor.getState().doc.nodes['inner']?.text).toBe('Inner');
+    expect(editor.getState().undoStack).toHaveLength(0);
+  });
+});
+
 describe('the selection on a surface change', () => {
   it('drops ids outside the new root when entering, leaving and undoing across surfaces', () => {
     const { editor, selection, commands } = setup();
@@ -213,7 +396,7 @@ describe('the selection on a surface change', () => {
     selection.getState().select(['name', 'inner']);
     selection.getState().setHovered('box');
     editor.getState().dispatch({ t: 'setText', id: 'name', text: 'Carol' });
-    expect(editor.getState().setSurface({ kind: 'page' })).toBe(true);
+    expect(editor.getState().setSurface(PAGE)).toBe(true);
     expect(selection.getState()).toMatchObject({ selected: [], hovered: null });
 
     selection.getState().select(['label']);

@@ -205,8 +205,10 @@ describe('EditorShell', () => {
     // The selection was the page's instance: gone in the original.
     expect(selectionStore.getState().selected).toEqual([]);
 
-    // Inside: Escape goes up from cr_t (cleared at the root), then out.
+    // Inside: Escape goes up from cr_t to the original's root, clears, then goes out.
     act(() => selectionStore.getState().select(['cr_t']));
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(selectionStore.getState().selected).toEqual(['cr']);
     fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
     expect(selectionStore.getState().selected).toEqual([]);
     expect(store.getState().surface.kind).toBe('component');

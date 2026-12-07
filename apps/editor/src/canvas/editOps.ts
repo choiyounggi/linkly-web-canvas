@@ -247,12 +247,18 @@ function defaultText(
 
 /**
  * What Escape selects: the primary selection's parent, or nothing when that
- * parent is a page root (or nothing is selected).
+ * parent is a page root (or nothing is selected). `selectableRoot` (the root of
+ * a component's original) is selected on the way up, then nothing.
  */
-export function escapeSelection(selected: readonly NodeId[], getParent: GetParent): NodeId[] {
+export function escapeSelection(
+  selected: readonly NodeId[],
+  getParent: GetParent,
+  selectableRoot: NodeId | null = null,
+): NodeId[] {
   const primary = selected.at(-1);
   if (primary === undefined) return [];
   const parent = getParent(primary);
+  if (parent !== undefined && parent === selectableRoot) return [parent];
   if (parent === undefined || getParent(parent) === undefined) return [];
   return [parent];
 }

@@ -191,3 +191,60 @@ describe('visibleRange', () => {
     expect(visibleRange(0, 100, 500)).toEqual({ start: 0, end: 0 });
   });
 });
+
+describe('the root row of a component original', () => {
+  /** smallDocument with the root as a row: y 0–28 root · 28–56 a · 56–84 a1 · 84–112 b · 112–140 label */
+  const withRootRow = (doc: CanvasDocument = smallDocument()) => {
+    const store = createEditorStore({ doc });
+    const rows = flattenTree(doc, 'root', NO_COLLAPSE, { rootRow: true });
+    const options = {
+      getParent: store.getState().getParent,
+      canContain: (id: NodeId) => doc.nodes[id]?.layout.mode !== 'none',
+    };
+    return {
+      rows,
+      drop: (dragged: NodeId, y: number) => computeLayerDrop(rows, dragged, y, options),
+    };
+  };
+
+  it('is the first row at depth 0, its children one level down', () => {
+    const { rows } = withRootRow();
+    expect(rows.map((row) => [row.id, row.depth, row.root ?? false])).toEqual([
+      ['root', 0, true],
+      ['a', 1, false],
+      ['a1', 2, false],
+      ['b', 1, false],
+      ['label', 1, false],
+    ]);
+    expect(flattenTree(smallDocument(), 'root', new Set(['root']), { rootRow: true })).toHaveLength(
+      1,
+    );
+  });
+
+  it('takes drops into itself, never beside it, and never moves', () => {
+    const { drop } = withRootRow();
+    // Top edge of the root row: into the root, at its end (a1 comes up out of a).
+    expect(drop('a1', 2)).toEqual({
+      kind: 'move',
+      parent: 'root',
+      index: 3,
+      marker: { kind: 'inside', row: 0 },
+    });
+    // label is already the root's last child: dropping it there changes nothing.
+    expect(drop('label', 2)).toEqual({ kind: 'none' });
+    // Bottom edge: the root's first place.
+    expect(drop('label', 26)).toMatchObject({ kind: 'move', parent: 'root', index: 0 });
+    // Below every row: the root's end.
+    expect(drop('a', 500)).toMatchObject({ kind: 'move', parent: 'root', index: 2 });
+    expect(drop('root', 100)).toEqual({ kind: 'none' });
+  });
+
+  it('takes no drop at all when the root holds nothing (a leaf root)', () => {
+    const doc = smallDocument();
+    doc.nodes['root'] = text('root', 'Leaf');
+    const { rows, drop } = withRootRow(doc);
+    expect(rows.map((row) => row.id)).toEqual(['root']);
+    expect(drop('root', 2)).toEqual({ kind: 'none' });
+    expect(drop('root', 500)).toEqual({ kind: 'none' });
+  });
+});

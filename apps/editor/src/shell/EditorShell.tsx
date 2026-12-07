@@ -68,7 +68,7 @@ export function EditorShell({
     return () => {
       unbind();
       surfaceSessionStore.getState().setMessage(null);
-      surfaceSessionStore.getState().setEnteredFrom(null);
+      surfaceSessionStore.getState().setEntered([]);
     };
   }, [editorStore]);
   // A 분리 failure belongs to the selection it was made in, and to this editor.
