@@ -8,6 +8,12 @@ export const OP_ERROR_CODES = [
   'TOKEN_NOT_FOUND',
   'TOKEN_IN_USE',
   'INVALID_OP',
+  // Local components (M3)
+  'NOT_SIBLINGS',
+  'LOCKED',
+  'DUPLICATE_NAME',
+  'COMPONENT_CYCLE',
+  'COMPONENT_IN_USE',
 ] as const;
 
 export type OpErrorCode = (typeof OP_ERROR_CODES)[number];

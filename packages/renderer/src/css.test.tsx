@@ -159,7 +159,7 @@ describe('stylesheet', () => {
         node('i2', { kind: 'instance', component: { source: 'local', id: 'c' } }),
         node('c-root', { style: { paddingTop: 4 } }),
       ],
-      { components: { c: { id: 'c', name: 'C', root: 'c-root' } } },
+      { components: { c: { id: 'c', name: 'C', root: 'c-root', props: [] } } },
     );
     const { view, styleText } = renderCanvas(doc);
     expect(view.container.querySelectorAll('[data-lc-id="c-root"]')).toHaveLength(2);

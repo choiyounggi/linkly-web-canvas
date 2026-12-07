@@ -9,18 +9,30 @@ import {
   rootIds,
   tokenUsages,
 } from './document';
+import {
+  checkNoComponentCycle,
+  fieldFits,
+  findInstances,
+  hasLocalInstance,
+  walk,
+} from './components';
 import { OpError } from './errors';
 import { opSchema } from './schema';
 import type {
+  AddComponentOp,
   AddPageOp,
   CanvasDocument,
   CanvasNode,
+  ComponentDef,
+  ComponentPropDef,
   InsertOp,
   MoveOp,
   NodeId,
   Op,
+  RemoveComponentOp,
   RemoveOp,
   RemovePageOp,
+  SetComponentOp,
   SetEventOp,
   SetLayoutOp,
   SetMetaOp,
@@ -83,6 +95,12 @@ export function applyOp(doc: CanvasDocument, op: Op): ApplyResult {
       return addPage(doc, op);
     case 'removePage':
       return removePage(doc, op);
+    case 'addComponent':
+      return addComponent(doc, op);
+    case 'removeComponent':
+      return removeComponent(doc, op);
+    case 'setComponent':
+      return setComponent(doc, op);
   }
 }
 
@@ -200,11 +218,17 @@ const checkTokens = (doc: CanvasDocument, values: object, where: string): void =
 };
 
 /**
- * Checks nodes an insert or addPage brings in: ids are new, nodes[0] is the
- * root and every other node is reached from it exactly once, and each node's
- * token, component and handler references resolve.
+ * Checks nodes an insert, addPage or addComponent brings in: ids are new,
+ * nodes[0] is the root and every other node is reached from it exactly once,
+ * and each node's token, component and handler references resolve.
+ * `addingComponent` is the id of a component the same op adds, which its own
+ * tree may reference (the cycle check then reports it).
  */
-function checkNewSubtree(doc: CanvasDocument, nodes: readonly CanvasNode[]): void {
+function checkNewSubtree(
+  doc: CanvasDocument,
+  nodes: readonly CanvasNode[],
+  addingComponent?: string,
+): void {
   const byId = new Map<NodeId, CanvasNode>();
   for (const node of nodes) {
     if (Object.hasOwn(doc.nodes, node.id) || byId.has(node.id)) {
@@ -245,7 +269,11 @@ function checkNewSubtree(doc: CanvasDocument, nodes: readonly CanvasNode[]): voi
     if (node.kind === 'instance' && node.component === undefined) {
       throw new OpError('INVALID_OP', `instance ${node.id} has no component`);
     }
-    if (node.component?.source === 'local' && !Object.hasOwn(doc.components, node.component.id)) {
+    if (
+      node.component?.source === 'local' &&
+      node.component.id !== addingComponent &&
+      !Object.hasOwn(doc.components, node.component.id)
+    ) {
       throw new OpError('INVALID_OP', `local component ${node.component.id} does not exist`);
     }
     for (const [event, handler] of Object.entries(node.events ?? {})) {
@@ -276,7 +304,9 @@ function insert(doc: CanvasDocument, op: InsertOp): ApplyResult {
   const nodes = { ...doc.nodes };
   for (const node of op.nodes) nodes[node.id] = node;
   nodes[parent.id] = { ...parent, children: inserted(parent.children, op.index, root.id) };
-  return { doc: withNodes(doc, nodes), inverse: { t: 'remove', id: root.id } };
+  const next = withNodes(doc, nodes);
+  if (hasLocalInstance(op.nodes)) checkNoComponentCycle(next);
+  return { doc: next, inverse: { t: 'remove', id: root.id } };
 }
 
 function remove(doc: CanvasDocument, op: RemoveOp): ApplyResult {
@@ -289,10 +319,32 @@ function remove(doc: CanvasDocument, op: RemoveOp): ApplyResult {
   const nodes = { ...doc.nodes };
   for (const node of subtree) delete nodes[node.id];
   nodes[parent.id] = { ...parent, children: parent.children.filter((c) => c !== op.id) };
-  return {
-    doc: withNodes(doc, nodes),
-    inverse: { t: 'insert', parent: parent.id, index, nodes: subtree },
-  };
+  const next = withNodes(doc, nodes);
+  checkPropTargetsKept(next, subtree);
+  return { doc: next, inverse: { t: 'insert', parent: parent.id, index, nodes: subtree } };
+}
+
+/**
+ * INVALID_OP when a node of `moved` is the target of a component prop and is
+ * no longer inside that component's tree in `next`. Keeps every prop target
+ * inside its component, so removeComponent and setComponent can always be
+ * undone; drop the prop with setComponent first.
+ */
+function checkPropTargetsKept(next: CanvasDocument, moved: readonly CanvasNode[]): void {
+  const ids = new Set(moved.map((node) => node.id));
+  for (const component of Object.values(next.components)) {
+    let tree: Set<NodeId> | undefined;
+    for (const { name, target } of component.props) {
+      if (!ids.has(target.node)) continue;
+      tree ??= new Set(walk(next.nodes, component.root).map((node) => node.id));
+      if (!tree.has(target.node)) {
+        throw new OpError(
+          'INVALID_OP',
+          `node ${target.node} is the target of prop ${name} of component ${component.id}`,
+        );
+      }
+    }
+  }
 }
 
 function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
@@ -302,7 +354,8 @@ function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
   if (rootIds(doc).has(op.id)) {
     throw new OpError('INVALID_OP', `node ${op.id} is a page or component root`);
   }
-  if (collectSubtree(doc, op.id).some((n) => n.id === op.parent)) {
+  const subtree = collectSubtree(doc, op.id);
+  if (subtree.some((n) => n.id === op.parent)) {
     throw new OpError('CYCLE', `cannot move ${op.id} under itself or its descendant ${op.parent}`);
   }
   const { parent: from, index: fromIndex } = locate(doc, op.id);
@@ -318,7 +371,12 @@ function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
     nodes[from.id] = { ...from, children: fromChildren };
     nodes[target.id] = { ...target, children: inserted(target.children, op.index, op.id) };
   }
-  return { doc: withNodes(doc, nodes), inverse };
+  const next = withNodes(doc, nodes);
+  if (from.id !== target.id) {
+    if (hasLocalInstance(subtree)) checkNoComponentCycle(next);
+    checkPropTargetsKept(next, subtree);
+  }
+  return { doc: next, inverse };
 }
 
 function setStyle(doc: CanvasDocument, op: SetStyleOp): ApplyResult {
@@ -452,4 +510,104 @@ function removePage(doc: CanvasDocument, op: RemovePageOp): ApplyResult {
     doc: { ...doc, pages: omit(doc.pages, op.id), nodes },
     inverse: { t: 'addPage', page, nodes: subtree },
   };
+}
+
+/**
+ * Checks a component's props against its tree (`tree` maps every node of the
+ * tree by id): names are unique JS identifiers, each target is a node of the
+ * tree, the field fits that node (text only on a text node), and no two props
+ * share a target. INVALID_OP otherwise.
+ */
+function checkComponentProps(
+  props: readonly ComponentPropDef[],
+  tree: ReadonlyMap<NodeId, CanvasNode>,
+  where: string,
+): void {
+  const names = new Set<string>();
+  const targets = new Set<string>();
+  for (const { name, target } of props) {
+    if (!isValidHandlerName(name)) {
+      throw new OpError('INVALID_OP', `${where}: prop name ${JSON.stringify(name)} is not valid`);
+    }
+    if (names.has(name)) throw new OpError('INVALID_OP', `${where}: prop ${name} appears twice`);
+    names.add(name);
+    const node = tree.get(target.node);
+    if (node === undefined) {
+      throw new OpError('INVALID_OP', `${where}: prop ${name} targets ${target.node} outside it`);
+    }
+    if (!fieldFits(node, target.field)) {
+      throw new OpError(
+        'INVALID_OP',
+        `${where}: ${target.node} (${node.kind}) has no ${target.field}`,
+      );
+    }
+    const key = JSON.stringify([target.node, target.field]);
+    if (targets.has(key)) {
+      throw new OpError('INVALID_OP', `${where}: two props target ${target.node} ${target.field}`);
+    }
+    targets.add(key);
+  }
+}
+
+function addComponent(doc: CanvasDocument, op: AddComponentOp): ApplyResult {
+  const { component } = op;
+  if (Object.hasOwn(doc.components, component.id)) {
+    throw new OpError('DUPLICATE_ID', `component id ${component.id} already exists`);
+  }
+  const root = op.nodes[0] as CanvasNode;
+  if (root.id !== component.root) {
+    throw new OpError('INVALID_OP', `nodes[0] is ${root.id}, component root is ${component.root}`);
+  }
+  checkNewSubtree(doc, op.nodes, component.id);
+  const tree = new Map(op.nodes.map((node) => [node.id, node]));
+  checkComponentProps(component.props, tree, `component ${component.id}`);
+  const nodes = { ...doc.nodes };
+  for (const node of op.nodes) nodes[node.id] = node;
+  const next = { ...doc, components: { ...doc.components, [component.id]: component }, nodes };
+  if (hasLocalInstance(op.nodes)) checkNoComponentCycle(next);
+  return { doc: next, inverse: { t: 'removeComponent', id: component.id } };
+}
+
+function getComponent(doc: CanvasDocument, id: string): ComponentDef {
+  const component = lookup(doc.components, id);
+  if (component === undefined) throw new OpError('INVALID_OP', `component ${id} does not exist`);
+  return component;
+}
+
+function removeComponent(doc: CanvasDocument, op: RemoveComponentOp): ApplyResult {
+  const component = getComponent(doc, op.id);
+  const instances = findInstances(doc, op.id);
+  if (instances.length > 0) {
+    const shown = instances.slice(0, 5).join(', ');
+    const more = instances.length > 5 ? ` and ${instances.length - 5} more` : '';
+    throw new OpError('COMPONENT_IN_USE', `component ${op.id} has instances ${shown}${more}`);
+  }
+  const subtree = collectSubtree(doc, component.root);
+  const nodes = { ...doc.nodes };
+  for (const node of subtree) delete nodes[node.id];
+  return {
+    doc: { ...doc, components: omit(doc.components, op.id), nodes },
+    inverse: { t: 'addComponent', component, nodes: subtree },
+  };
+}
+
+function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
+  const component = getComponent(doc, op.id);
+  if (op.patch.props !== undefined) {
+    const tree = new Map(collectSubtree(doc, component.root).map((node) => [node.id, node]));
+    checkComponentProps(op.patch.props, tree, `setComponent ${op.id}`);
+  }
+  const undo: SetComponentOp['patch'] = {};
+  const next: ComponentDef = { ...component };
+  if (op.patch.name !== undefined) {
+    undo.name = component.name;
+    next.name = op.patch.name;
+  }
+  if (op.patch.props !== undefined) {
+    undo.props = component.props;
+    next.props = op.patch.props;
+  }
+  const inverse: SetComponentOp = { t: 'setComponent', id: op.id, patch: undo };
+  if (sameJson(component, next)) return { doc, inverse };
+  return { doc: { ...doc, components: { ...doc.components, [op.id]: next } }, inverse };
 }

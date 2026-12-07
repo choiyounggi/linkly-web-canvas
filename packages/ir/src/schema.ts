@@ -4,6 +4,7 @@ import type {
   CanvasDocument,
   CanvasNode,
   ComponentDef,
+  ComponentPropDef,
   ComponentRef,
   InteractionState,
   Layout,
@@ -11,9 +12,11 @@ import type {
   Op,
   Page,
   Patch,
+  PropField,
   ResponsiveBreakpoint,
   Size,
   Style,
+  StyleKey,
   TokenValue,
   Value,
 } from './types';
@@ -76,7 +79,7 @@ export const layoutSchema = z.discriminatedUnion('mode', [
 
 const num = valueSchema(z.number());
 const str = valueSchema(z.string());
-const styleFields = {
+export const styleFields = {
   width: sizeSchema,
   height: sizeSchema,
   minWidth: sizeSchema,
@@ -199,17 +202,42 @@ export const pageSchema = z.strictObject({
   root: safeName,
 });
 
+const styleKeys = Object.keys(styleFields) as [StyleKey, ...StyleKey[]];
+export const propFieldSchema = z
+  .union([
+    z.literal('text'),
+    z.templateLiteral(['props.', z.string()]),
+    z.templateLiteral(['style.', z.enum(styleKeys)]),
+  ])
+  .refine((field) => !field.startsWith('props.') || safeName.safeParse(field.slice(6)).success, {
+    message: 'props.<name> needs a non-empty, non-reserved name',
+  });
+
+export const componentPropDefSchema = z.strictObject({
+  name: safeName,
+  target: z.strictObject({ node: safeName, field: propFieldSchema }),
+});
+
 export const componentDefSchema = z.strictObject({
   id: safeName,
   name: z.string().min(1),
   root: safeName,
+  props: z.array(componentPropDefSchema),
+});
+
+/**
+ * Documents saved before M3 have no `props` on their components; reading one
+ * fills in []. Ops still require `props` (the server stores ops as sent).
+ */
+const storedComponentDefSchema = componentDefSchema.extend({
+  props: z.array(componentPropDefSchema).default([]),
 });
 
 export const documentSchema = z.strictObject({
   schemaVersion: z.literal(1),
   pages: safeRecord(pageSchema),
   nodes: safeRecord(nodeSchema),
-  components: safeRecord(componentDefSchema),
+  components: safeRecord(storedComponentDefSchema),
   tokens: safeRecord(tokenValueSchema),
 });
 
@@ -241,6 +269,20 @@ export const opSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('setToken'), name: safeName, value: tokenValueSchema.nullable() }),
   z.strictObject({ t: z.literal('addPage'), page: pageSchema, nodes: z.array(nodeSchema).min(1) }),
   z.strictObject({ t: z.literal('removePage'), id }),
+  z.strictObject({
+    t: z.literal('addComponent'),
+    component: componentDefSchema,
+    nodes: z.array(nodeSchema).min(1),
+  }),
+  z.strictObject({ t: z.literal('removeComponent'), id }),
+  z.strictObject({
+    t: z.literal('setComponent'),
+    id,
+    patch: z.strictObject({
+      name: z.string().min(1).exactOptional(),
+      props: z.array(componentPropDefSchema).exactOptional(),
+    }),
+  }),
 ]);
 
 // ---------------------------------------------------------------------------
@@ -265,7 +307,10 @@ export type SchemaTypeChecks = [
   Assert<Same<z.infer<typeof nodeSchema>, CanvasNode>>,
   Assert<Same<z.infer<typeof tokenValueSchema>, TokenValue>>,
   Assert<Same<z.infer<typeof pageSchema>, Page>>,
+  Assert<Same<z.infer<typeof propFieldSchema>, PropField>>,
+  Assert<Same<z.infer<typeof componentPropDefSchema>, ComponentPropDef>>,
   Assert<Same<z.infer<typeof componentDefSchema>, ComponentDef>>,
+  Assert<Same<z.infer<typeof storedComponentDefSchema>, ComponentDef>>,
   Assert<Same<z.infer<typeof documentSchema>, CanvasDocument>>,
   Assert<Same<z.infer<typeof opSchema>, Op>>,
 ];

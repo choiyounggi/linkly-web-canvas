@@ -108,10 +108,31 @@ export interface Page {
   root: NodeId;
 }
 
+export type StyleKey = keyof Style;
+/** A value inside one node of a component tree that an instance may override. */
+export type PropField = 'text' | `props.${string}` | `style.${StyleKey}`;
+
+/**
+ * One prop a component exposes. Its default is the current value of
+ * `target.field` on `target.node` in the component tree (not stored here).
+ */
+export interface ComponentPropDef {
+  /** A JS identifier, unique within the component. */
+  name: string;
+  target: { node: NodeId; field: PropField };
+}
+
+/**
+ * A local component. Its tree lives in `doc.nodes` as a separate root. An
+ * instance is a node with kind 'instance', component { source: 'local', id },
+ * no children, and only the overridden values in `props[name]`; its `style`
+ * places it where it sits (x, y, width, height, …).
+ */
 export interface ComponentDef {
   id: string;
   name: string;
   root: NodeId;
+  props: ComponentPropDef[];
 }
 
 export interface CanvasDocument {
@@ -147,6 +168,15 @@ export type SetTokenOp = { t: 'setToken'; name: string; value: TokenValue | null
 /** nodes[0] is the page root; the rest are all of its descendants. */
 export type AddPageOp = { t: 'addPage'; page: Page; nodes: CanvasNode[] };
 export type RemovePageOp = { t: 'removePage'; id: string };
+/** nodes[0] is `component.root`; the rest are all of its descendants. */
+export type AddComponentOp = { t: 'addComponent'; component: ComponentDef; nodes: CanvasNode[] };
+/** Fails with COMPONENT_IN_USE while any instance of the component exists. */
+export type RemoveComponentOp = { t: 'removeComponent'; id: string };
+export type SetComponentOp = {
+  t: 'setComponent';
+  id: string;
+  patch: { name?: string; props?: ComponentPropDef[] };
+};
 
 export type Op =
   | InsertOp
@@ -160,6 +190,9 @@ export type Op =
   | SetMetaOp
   | SetTokenOp
   | AddPageOp
-  | RemovePageOp;
+  | RemovePageOp
+  | AddComponentOp
+  | RemoveComponentOp
+  | SetComponentOp;
 
 export type OpType = Op['t'];

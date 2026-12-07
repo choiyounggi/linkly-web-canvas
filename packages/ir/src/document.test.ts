@@ -117,7 +117,7 @@ describe('rootIds', () => {
   it('contains page and component roots', () => {
     const doc: CanvasDocument = {
       ...sampleDocument(),
-      components: { c: { id: 'c', name: 'C', root: 'free' } },
+      components: { c: { id: 'c', name: 'C', root: 'free', props: [] } },
     };
     expect([...rootIds(doc)].sort()).toEqual(['free', 'root']);
   });

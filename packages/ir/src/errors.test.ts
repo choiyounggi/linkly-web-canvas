@@ -21,7 +21,7 @@ describe('OpError', () => {
     expect(new OpError('INVALID_OP', '').message).toBe('INVALID_OP: ');
   });
 
-  it('lists exactly the nine codes from the plan', () => {
+  it('lists exactly the nine M1 codes plus the five local-component codes', () => {
     expect([...OP_ERROR_CODES].sort()).toEqual(
       [
         'NODE_NOT_FOUND',
@@ -33,6 +33,11 @@ describe('OpError', () => {
         'TOKEN_NOT_FOUND',
         'TOKEN_IN_USE',
         'INVALID_OP',
+        'NOT_SIBLINGS',
+        'LOCKED',
+        'DUPLICATE_NAME',
+        'COMPONENT_CYCLE',
+        'COMPONENT_IN_USE',
       ].sort(),
     );
   });

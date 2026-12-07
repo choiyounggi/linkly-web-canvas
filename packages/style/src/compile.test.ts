@@ -574,7 +574,7 @@ describe('compileDocumentCss', () => {
         p2: { id: 'p2', name: 'B', route: '/b', root: 'b' },
         p1: { id: 'p1', name: 'A', route: '/a', root: 'a' },
       },
-      components: { c1: { id: 'c1', name: 'C', root: 'c' } },
+      components: { c1: { id: 'c1', name: 'C', root: 'c', props: [] } },
       nodes: {
         c: node('c', { style: { width: 3 } }),
         b: node('b', { style: { width: 2 } }),
