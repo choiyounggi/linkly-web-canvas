@@ -84,6 +84,7 @@ const freezePack = <C>(pack: ComponentPack<C>): ComponentPack<C> => {
       ...(pack.providers && { providers: freezeData(pack.providers, 'providers') }),
       dependencies: freezeData(pack.dependencies),
       ...(pack.themeBridge && { themeBridge: pack.themeBridge }),
+      ...(pack.source && { source: freezeData(pack.source, 'source') }),
     });
   } catch (error) {
     if (error instanceof TypeError) throw new RegistryError('INVALID_PACK', error.message);

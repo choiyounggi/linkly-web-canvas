@@ -415,6 +415,64 @@ describe('createRegistry: subscribe', () => {
   });
 });
 
+describe('createRegistry: pack source', () => {
+  const withSource = (source: unknown) => pack('p', [], { source: source as never });
+
+  it('keeps valid source files and globalCss, frozen and copied', () => {
+    const files = {
+      'components/Button.tsx': 'export const Button = 1;\n',
+      'components/forms/Field_2.ts': 'export {};\n',
+      'ui-kit.css': '.a {}\n',
+      'components/a..b.tsx': 'x',
+    };
+    const input = withSource({ files, globalCss: ['ui-kit.css'] });
+    const registry = createRegistry();
+    registry.registerPack(input);
+    files['ui-kit.css'] = 'changed';
+    const source = registry.packs()[0]!.source!;
+    expect(source.files['ui-kit.css']).toBe('.a {}\n');
+    expect(Object.keys(source.files)).toHaveLength(4);
+    expect(source.globalCss).toEqual(['ui-kit.css']);
+    expect(Object.isFrozen(source.files)).toBe(true);
+  });
+
+  it('accepts a pack without source and empty files (boundary)', () => {
+    const registry = createRegistry();
+    registry.registerPack(pack('npm-lib', [], { dependencies: { '@mui/material': '7.0.0' } }));
+    registry.registerPack(withSource({ files: {} }));
+    expect(registry.packs()[0]!.source).toBeUndefined();
+    expect(registry.packs()[1]!.source).toEqual({ files: {} });
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a parent segment', { files: { '../x.tsx': 'x' } }, 'source.files.../x.tsx: "../x.tsx"'],
+    ['an absolute path', { files: { '/abs.tsx': 'x' } }, 'source.files./abs.tsx: "/abs.tsx"'],
+    ['a .js file', { files: { 'a.js': 'x' } }, 'source.files.a.js: "a.js"'],
+    ['a middle parent segment', { files: { 'a/../b.ts': 'x' } }, 'source.files.a/../b.ts:'],
+    ['a dot segment', { files: { 'a/./b.ts': 'x' } }, 'source.files.a/./b.ts:'],
+    ['a trailing slash', { files: { 'a/': 'x' } }, 'source.files.a/:'],
+    ['a backslash', { files: { 'a\\b.ts': 'x' } }, 'source.files.a\\b.ts:'],
+    ['an empty file', { files: { 'a.css': '' } }, 'source.files.a.css:'],
+    [
+      'globalCss not in files',
+      { files: { 'a.css': 'x' }, globalCss: ['b.css'] },
+      'source.globalCss.0: "b.css" is not a .css file in files',
+    ],
+    [
+      'globalCss that is not CSS',
+      { files: { 'a.tsx': 'x' }, globalCss: ['a.tsx'] },
+      'source.globalCss.0: "a.tsx"',
+    ],
+    ['files missing', { globalCss: [] }, 'source.files:'],
+    ['an unknown key', { files: {}, extra: 1 }, 'source:'],
+  ])('rejects %s with INVALID_PACK naming the path', (_case, source, message) => {
+    const registry = createRegistry();
+    expect(() => registry.registerPack(withSource(source))).toThrow(`INVALID_PACK: `);
+    expect(() => registry.registerPack(withSource(source))).toThrow(message);
+    expect(registry.packs()).toEqual([]);
+  });
+});
+
 describe('createRegistry: immutability', () => {
   it('throws a TypeError (strict mode) when a returned manifest or pack is changed', () => {
     const registry = createRegistry<Fake>();
