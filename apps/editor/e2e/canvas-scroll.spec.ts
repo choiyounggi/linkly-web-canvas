@@ -74,7 +74,7 @@ test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
 });
 
-test('scrolls the canvas area, not the page, to the right end of a 1440px frame at 100% and selects the node clicked there', async ({
+test('scrolls the canvas area, not the page, to the right and bottom ends of a 1440×2000 frame at 100% and selects the nodes clicked there', async ({
   page,
 }) => {
   await page.goto('/');
@@ -87,13 +87,34 @@ test('scrolls the canvas area, not the page, to the right end of a 1440px frame 
   const frameId = (await rootChildren(page))[0]!;
   await field(page, 'style.width').fill('fill');
   await field(page, 'style.width').press('Enter');
-  await expect.poll(async () => (await rectOf(page, frameId))?.width).toBe(1440);
+  await field(page, 'style.height').fill('2000');
+  await field(page, 'style.height').press('Enter');
+  await expect
+    .poll(async () => {
+      const rect = await rectOf(page, frameId);
+      return rect && [rect.width, rect.height];
+    })
+    .toEqual([1440, 2000]);
   await insertFromPalette(page, '@linkly/ui-kit/Button', 'Button');
   await expect.poll(async () => (await childrenOf(page, frameId)).length).toBe(1);
   const buttonId = (await childrenOf(page, frameId))[0]!;
   await field(page, 'style.x').fill('1300');
   await field(page, 'style.x').press('Enter');
   await expect.poll(async () => (await rectOf(page, buttonId))?.x).toBe(1300);
+  // A second Button at the bottom right (Enter puts it after the selected one, in the frame).
+  await insertFromPalette(page, '@linkly/ui-kit/Button', 'Button');
+  await expect.poll(async () => (await childrenOf(page, frameId)).length).toBe(2);
+  const bottomId = (await childrenOf(page, frameId))[1]!;
+  await field(page, 'style.x').fill('1300');
+  await field(page, 'style.x').press('Enter');
+  await field(page, 'style.y').fill('1900');
+  await field(page, 'style.y').press('Enter');
+  await expect
+    .poll(async () => {
+      const rect = await rectOf(page, bottomId);
+      return rect && [rect.x, rect.y];
+    })
+    .toEqual([1300, 1900]);
 
   // Fit (⌘1): the frame fits, nothing to scroll sideways.
   await page.getByTestId('canvas-viewport').click({ position: { x: 4, y: 4 } });
@@ -109,7 +130,14 @@ test('scrolls the canvas area, not the page, to the right end of a 1440px frame 
   await expect(page.getByTestId('canvas-zoom')).toHaveText('100%');
   const actual = await scrollSizes(page);
   expect(actual.viewport!.scrollWidth).toBeGreaterThan(actual.viewport!.clientWidth);
+  expect(actual.viewport!.scrollHeight).toBeGreaterThan(actual.viewport!.clientHeight);
   expect(actual.page.scrollWidth).toBe(actual.page.clientWidth);
+  // The canvas area itself stays inside the 1280px window.
+  expect(
+    await page
+      .getByTestId('canvas-viewport')
+      .evaluate((element) => element.getBoundingClientRect().right),
+  ).toBeLessThanOrEqual(1280);
 
   // Scroll to the right end with the wheel, as a user does (a script can set scrollLeft
   // even on an overflow: hidden box): the frame's right edge shows inside the canvas area.
@@ -118,7 +146,9 @@ test('scrolls the canvas area, not the page, to the right end of a 1440px frame 
   const maxScroll = actual.viewport!.scrollWidth - actual.viewport!.clientWidth;
   await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + 200);
   await page.mouse.wheel(maxScroll + 100, 0);
-  await expect.poll(() => viewport.evaluate((element) => element.scrollLeft)).toBe(maxScroll);
+  await expect
+    .poll(async () => Math.abs((await viewport.evaluate((e) => e.scrollLeft)) - maxScroll))
+    .toBeLessThanOrEqual(1);
   const frameBox = (await page.getByTestId('canvas-frame').boundingBox())!;
   expect(frameBox.x + frameBox.width).toBeLessThanOrEqual(viewportBox.x + viewportBox.width);
   expect(frameBox.x + frameBox.width).toBeGreaterThan(viewportBox.x);
@@ -139,4 +169,24 @@ test('scrolls the canvas area, not the page, to the right end of a 1440px frame 
   const selection = (await page.getByTestId('canvas-selection').boundingBox())!;
   expect(Math.abs(selection.x - (frameBox.x + button.x))).toBeLessThanOrEqual(2);
   expect(Math.abs(selection.width - button.width)).toBeLessThanOrEqual(4);
+
+  // Down to the bottom with the wheel: the frame's bottom edge shows, and a click on the
+  // Button there selects it.
+  const maxScrollY = actual.viewport!.scrollHeight - actual.viewport!.clientHeight;
+  await page.mouse.move(viewportBox.x + viewportBox.width / 2, viewportBox.y + 200);
+  await page.mouse.wheel(0, maxScrollY + 100);
+  await expect
+    .poll(async () => Math.abs((await viewport.evaluate((e) => e.scrollTop)) - maxScrollY))
+    .toBeLessThanOrEqual(1);
+  const lowered = (await page.getByTestId('canvas-frame').boundingBox())!;
+  expect(lowered.y + lowered.height).toBeLessThanOrEqual(viewportBox.y + viewportBox.height);
+  const bottom = (await rectOf(page, bottomId))!;
+  const bottomPoint = {
+    x: lowered.x + bottom.x + bottom.width / 2,
+    y: lowered.y + bottom.y + bottom.height / 2,
+  };
+  expect(bottomPoint.y).toBeLessThan(viewportBox.y + viewportBox.height);
+  await page.mouse.click(bottomPoint.x, bottomPoint.y);
+  await expect.poll(() => selected(page)).toEqual([bottomId]);
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(0);
 });
