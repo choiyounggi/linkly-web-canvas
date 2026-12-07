@@ -205,7 +205,7 @@ export function CanvasArea({
           {Math.round(zoom * 100)}%
         </p>
       </div>
-      <div className={styles.viewport} ref={viewportRef}>
+      <div className={styles.viewport} ref={viewportRef} data-testid="canvas-viewport">
         <div className={styles.stage}>
           <div
             ref={frameBoxRef}
