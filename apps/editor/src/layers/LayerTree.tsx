@@ -56,17 +56,21 @@ interface Press {
 }
 
 /**
- * The rows of the page root `rootId`, which has at least one child. `focusInside` is kept true
- * while DOM focus is in the tree, so the panel can catch focus when the last row goes away.
+ * The rows under root `rootId`, which has at least one child unless `rootRow`. With `rootRow`
+ * (a component original) the root is the first row: it can be selected and renamed, never
+ * dragged, hidden or locked. `focusInside` is kept true while DOM focus is in the tree, so the
+ * panel can catch focus when the last row goes away.
  */
 export function LayerTree({
   doc,
   rootId,
   focusInside,
+  rootRow = false,
 }: {
   doc: CanvasDocument;
   rootId: NodeId;
   focusInside: RefObject<boolean>;
+  rootRow?: boolean;
 }) {
   const editor = useEditorStoreApi();
   const editingAllowed = useEditingAllowed();
@@ -94,7 +98,10 @@ export function LayerTree({
   /** The row index DOM focus sat on at the last commit: where focus goes if that row vanishes. */
   const lastFocusIndex = useRef(0);
 
-  const rows = useMemo(() => flattenTree(doc, rootId, collapsed), [doc, rootId, collapsed]);
+  const rows = useMemo(
+    () => flattenTree(doc, rootId, collapsed, { rootRow }),
+    [doc, rootId, collapsed, rootRow],
+  );
   const rowIndex = useMemo(() => new Map(rows.map((row, index) => [row.id, index])), [rows]);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const primary = selected.at(-1) ?? null;
@@ -242,7 +249,7 @@ export function LayerTree({
   };
 
   const toggleMeta = (node: CanvasNode, flag: 'hidden' | 'locked') => {
-    if (!editingAllowed) return;
+    if (!editingAllowed || (rootRow && node.id === rootId)) return;
     const on = node.meta?.[flag] === true;
     dispatch({ t: 'setMeta', id: node.id, patch: { [flag]: on ? null : true } });
   };
@@ -358,7 +365,7 @@ export function LayerTree({
 
   const onRowPointerDown = (event: ReactPointerEvent<HTMLDivElement>, row: LayerRow) => {
     suppressClick.current = false;
-    if (event.button !== 0 || !editingAllowed || renamingId !== null) return;
+    if (event.button !== 0 || !editingAllowed || renamingId !== null || row.root) return;
     // No pointer capture yet: it would retarget the name's dblclick (rename) to the row.
     press.current = {
       id: row.id,
@@ -540,40 +547,45 @@ export function LayerTree({
                   <LockIcon open={false} />
                 </span>
               ) : null}
-              <button
-                type="button"
-                className={styles.iconButton}
-                tabIndex={-1}
-                aria-label={selfHidden ? '보이기' : '숨기기'}
-                aria-pressed={selfHidden}
-                disabled={!editingAllowed}
-                data-on={selfHidden || undefined}
-                onPointerDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggleMeta(node, 'hidden');
-                }}
-              >
-                <EyeIcon off={selfHidden} />
-              </button>
-              <button
-                type="button"
-                className={styles.iconButton}
-                tabIndex={-1}
-                aria-label={selfLocked ? '잠금 해제' : '잠그기'}
-                aria-pressed={selfLocked}
-                disabled={!editingAllowed}
-                data-on={selfLocked || undefined}
-                onPointerDown={(event) => event.stopPropagation()}
-                onDoubleClick={(event) => event.stopPropagation()}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggleMeta(node, 'locked');
-                }}
-              >
-                <LockIcon open={!selfLocked} />
-              </button>
+              {/* The original's root is never hidden or locked: no toggles. */}
+              {!row.root && (
+                <>
+                  <button
+                    type="button"
+                    className={styles.iconButton}
+                    tabIndex={-1}
+                    aria-label={selfHidden ? '보이기' : '숨기기'}
+                    aria-pressed={selfHidden}
+                    disabled={!editingAllowed}
+                    data-on={selfHidden || undefined}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleMeta(node, 'hidden');
+                    }}
+                  >
+                    <EyeIcon off={selfHidden} />
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.iconButton}
+                    tabIndex={-1}
+                    aria-label={selfLocked ? '잠금 해제' : '잠그기'}
+                    aria-pressed={selfLocked}
+                    disabled={!editingAllowed}
+                    data-on={selfLocked || undefined}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onDoubleClick={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleMeta(node, 'locked');
+                    }}
+                  >
+                    <LockIcon open={!selfLocked} />
+                  </button>
+                </>
+              )}
             </div>
           );
         })}

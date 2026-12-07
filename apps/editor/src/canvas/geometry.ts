@@ -69,7 +69,8 @@ function deepestAt(
  * The node a click at `point` selects: the deepest drawn node there, later
  * siblings first. Hidden nodes and nodes without a rect are skipped. A locked
  * node (or one inside a locked node) gives its nearest unlocked ancestor. The
- * page root is never returned: null means empty canvas.
+ * root is returned only when `rootSelectable` (a component's original); a
+ * page root never is: null means empty canvas.
  */
 export function hitTestRects(
   doc: CanvasDocument,
@@ -77,6 +78,7 @@ export function hitTestRects(
   rects: Rects,
   point: Point,
   getParent: GetParent,
+  rootSelectable = false,
 ): NodeId | null {
   let hit = deepestAt(
     doc,
@@ -89,7 +91,7 @@ export function hitTestRects(
   while (hit !== null && hit !== rootId && isEffectivelyLocked(doc.nodes, getParent, hit)) {
     hit = getParent(hit) ?? null;
   }
-  return hit === rootId ? null : hit;
+  return hit === rootId && !rootSelectable ? null : hit;
 }
 
 /** Can hold children on the canvas: any layout but none. */

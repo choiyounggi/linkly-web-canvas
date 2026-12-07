@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEditorStore } from '../store';
+import { componentDocument } from '../canvas/componentTestDocument';
 import { smallDocument } from '../store/testDocument';
 import { bindSelectionToDocument, createSelectionStore } from './selectionStore';
 
@@ -85,6 +86,32 @@ describe('selection store', () => {
     selection.getState().select(['missing', 'root']);
     const stop = bindSelectionToDocument(selection, editor);
     expect(selection.getState().selected).toEqual(['root']);
+    stop();
+  });
+
+  it('keepOnly drops selected, hovered and edited ids it says no to, and keeps the array otherwise', () => {
+    const store = createSelectionStore();
+    store.getState().select(['a', 'b', 'label']);
+    store.getState().setHovered('b');
+    store.getState().setEditingText('label');
+    const kept = store.getState().selected;
+    store.getState().keepOnly(() => true);
+    expect(store.getState().selected).toBe(kept);
+    store.getState().keepOnly((id) => id === 'a');
+    expect(store.getState()).toMatchObject({ selected: ['a'], hovered: null, editingText: null });
+    store.getState().keepOnly(() => false);
+    expect(store.getState().selected).toEqual([]);
+  });
+
+  it('drops ids outside the component root when the surface switches to its original', () => {
+    const editor = createEditorStore({ doc: componentDocument() });
+    const selection = createSelectionStore();
+    const stop = bindSelectionToDocument(selection, editor);
+    selection.getState().select(['inst1', 'inner', 'name']);
+    expect(editor.getState().setSurface({ kind: 'component', id: 'cmp_row' })).toBe(true);
+    expect(selection.getState().selected).toEqual(['inner', 'name']);
+    expect(editor.getState().setSurface({ kind: 'page' })).toBe(true);
+    expect(selection.getState().selected).toEqual([]);
     stop();
   });
 });

@@ -2,6 +2,7 @@ import type { CanvasDocument, NodeId } from '@linkly/ir';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { componentDocument } from '../canvas/componentTestDocument';
 import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
@@ -564,5 +565,59 @@ describe('local instance rows', () => {
     await user.dblClick(within(row('i1')).getByText('UserRow'));
     await user.keyboard('{Enter}');
     expect(dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('LayersPanel on a component original', () => {
+  it('shows the component tree under "<name> 원본", its root as the top row', () => {
+    const { store, row } = setup({ doc: componentDocument() });
+    expect(screen.queryByTestId('layers-surface')).toBeNull();
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
+    expect(rowIds()).toEqual(['row', 'name', 'box', 'inner']);
+    expect(row('row').getAttribute('aria-level')).toBe('1');
+    expect(row('name').getAttribute('aria-level')).toBe('2');
+  });
+
+  it('selects the root from its row, which has no hide or lock button and does not drag', async () => {
+    const { store, row, user, dispatch, children } = setup({ doc: componentDocument() });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    await user.click(row('row'));
+    expect(selectionStore.getState().selected).toEqual(['row']);
+    expect(within(row('row')).queryByRole('button', { name: '숨기기' })).toBeNull();
+    expect(within(row('row')).queryByRole('button', { name: '잠그기' })).toBeNull();
+    expect(within(row('name')).getByRole('button', { name: '잠그기' })).toBeDefined();
+    // Dragging the root row onto the last row: no move.
+    drag(row('row'), 10, 100);
+    // Dragging a child onto the root row's top edge: it goes into the root, never beside it.
+    drag(row('inner'), 90, 2);
+    expect(dispatch.mock.calls.map(([op]) => op)).toEqual([
+      { t: 'move', id: 'inner', parent: 'row', index: 2 },
+    ]);
+    expect(children('row')).toEqual(['name', 'box', 'inner']);
+  });
+
+  it('goes back to the page tree when the original is left or its component removed', () => {
+    const { store } = setup({ doc: componentDocument() });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    act(() => void store.getState().setSurface({ kind: 'page' }));
+    expect(screen.queryByTestId('layers-surface')).toBeNull();
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+    // A component that does not exist is refused: the page stays.
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'ghost' }));
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+  });
+
+  it('shows only the root row, no empty state, for an original whose root has no children', () => {
+    const doc = componentDocument();
+    doc.nodes['row'] = frame('row');
+    doc.components['cmp_row'] = { ...doc.components['cmp_row']!, props: [] };
+    for (const id of ['name', 'box', 'inner']) delete doc.nodes[id];
+    const { store } = setup({ doc });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
+    expect(screen.queryByTestId('layers-empty')).toBeNull();
+    expect(rowIds()).toEqual(['row']);
   });
 });

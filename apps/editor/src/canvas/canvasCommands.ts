@@ -1,9 +1,10 @@
 // Canvas edits wired to the stores: what the keymap, the palette and the
 // overlay call. Every command that makes ops checks canEdit() first; the
 // keyboard and palette ones also wait for a drag's transaction to end.
-import { createId, type CanvasNode, type NodeId } from '@linkly/ir';
+import { createId, OpError, type CanvasDocument, type CanvasNode, type NodeId } from '@linkly/ir';
+import { isEffectivelyLocked } from '../model/nodeModel';
 import type { SelectionStore } from '../selection/selectionStore';
-import type { EditorStore } from '../store';
+import { PAGE_SURFACE, surfaceRootId, type EditorStore } from '../store';
 import type { CanvasStore } from './canvasStore';
 import { createNodeFromPalette, resolveCreatableEntry } from './createNode';
 import {
@@ -11,14 +12,39 @@ import {
   duplicateOps,
   editableSelection,
   escapeSelection,
+  isSelfOrDescendant,
   nudgeOps,
   textEditOp,
   textEditTarget,
   type ArrowKey,
 } from './editOps';
 import { isContainer } from './geometry';
-import { firstRootId, type RuntimeBridge, type TextEditEnd } from './runtimeBridge';
+import type { RuntimeBridge, TextEditEnd } from './runtimeBridge';
+import {
+  surfaceSessionStore as defaultSurfaceSession,
+  type SurfaceSessionStore,
+} from './surfaceSession';
 import type { ViewStore } from './viewStore';
+
+/**
+ * What the banner says when a delete in component `componentId`'s original
+ * hit a node one of its props exposes (`removed` are the ids the delete took).
+ */
+export function propTargetMessage(
+  doc: CanvasDocument,
+  componentId: string,
+  removed: readonly NodeId[],
+  getParent: (id: NodeId) => NodeId | undefined,
+): string {
+  const prop = doc.components[componentId]?.props.find(({ target }) =>
+    removed.some((id) => isSelfOrDescendant(target.node, id, getParent)),
+  );
+  const what = prop === undefined ? '' : `'${prop.name}' 값으로 `;
+  return `${what}밖에 내보낸 요소라 지울 수 없습니다. 먼저 노출을 해제하세요`;
+}
+
+export const ROOT_DELETE_MESSAGE = '원본의 맨 위 요소는 지울 수 없습니다';
+export const ROOT_NOT_CONTAINER_MESSAGE = '원본의 맨 위 요소가 컨테이너가 아니라 넣을 수 없습니다';
 
 /** The drag or resize in progress registers its cancel here (Escape calls it). */
 export interface GestureSlot {
@@ -54,6 +80,8 @@ export interface CanvasCommandDeps {
   getBridge: () => RuntimeBridge | null;
   /** useEditingAllowed() at the time of the call. */
   isEditingAllowed: () => boolean;
+  /** Defaults to the editor's one session. */
+  session?: SurfaceSessionStore;
   newId?: () => NodeId;
 }
 
@@ -69,6 +97,21 @@ export interface CanvasCommands {
   startTextEdit(id?: NodeId): boolean;
   /** What the runtime's textEditEnd does: keeps the text and leaves edit mode. */
   finishTextEdit(end: TextEditEnd): void;
+  /**
+   * Opens the original of local instance `id` (default: the only selected
+   * node) on the canvas; false when it is not one, is locked, or cannot switch.
+   */
+  enterComponent(id?: NodeId): boolean;
+  /** Double-click and Enter: enterComponent, else startTextEdit. */
+  activate(id?: NodeId): boolean;
+  /**
+   * Back to where the original was entered from (the outer original or the
+   * page), selecting the instance it was entered through when it is still there.
+   */
+  exitComponent(): void;
+  /** A palette drop found no place: says why in the banner when the original's root holds nothing. */
+  noteDropRefused(): void;
+  /** Ends a text edit, a gesture, then climbs the selection; with nothing selected, leaves the original. */
   escape(): void;
   /**
    * Inserts what palette item `entryId` makes at `parent`/`index` (x/y for a
@@ -92,6 +135,7 @@ export function createCanvasCommands({
   gesture,
   getBridge,
   isEditingAllowed,
+  session = defaultSurfaceSession,
   newId = () => createId('n'),
 }: CanvasCommandDeps): CanvasCommands {
   const canEdit = () => isEditingAllowed() && canvas.getState().status === 'ready';
@@ -102,14 +146,33 @@ export function createCanvasCommands({
   const canKeyEdit = () => canEdit() && editor.getState().transaction === null;
   const selected = () => selection.getState().selected;
 
-  /** Where Enter on a palette item inserts: into the selected container, after a selected leaf, or at the root's end. */
+  /** The root of the component original shown, which can be selected; null on the page. */
+  const selectableRoot = (): NodeId | null => {
+    const { doc, surface } = editor.getState();
+    return surface.kind === 'component' ? surfaceRootId(doc, surface) : null;
+  };
+
+  /** The original's root is a leaf (one Text made into a component): nothing goes in it. */
+  const rootHoldsNothing = (): boolean => {
+    const root = selectableRoot();
+    const node = root === null ? undefined : editor.getState().doc.nodes[root];
+    return node !== undefined && !isContainer(node);
+  };
+
+  /**
+   * Where Enter on a palette item inserts: into the selected container, after a
+   * selected leaf, or at the root's end; null when the root cannot hold children.
+   */
   const defaultInsertPoint = (): { parent: NodeId; index: number } | null => {
-    const { doc, getParent } = editor.getState();
-    const root = firstRootId(doc);
-    if (root === null) return null;
-    const atRootEnd = { parent: root, index: doc.nodes[root]?.children.length ?? 0 };
+    const { doc, getParent, surface } = editor.getState();
+    const root = surfaceRootId(doc, surface);
+    const rootNode = root === null ? undefined : doc.nodes[root];
+    if (root === null || rootNode === undefined) return null;
+    const atRootEnd = isContainer(rootNode)
+      ? { parent: root, index: rootNode.children.length }
+      : null;
     const primary = selected().at(-1);
-    // Nothing selected, a page root, or a locked node: the root's end.
+    // Nothing selected, a root, or a locked node: the root's end.
     if (primary === undefined || editableSelection(doc, [primary], getParent).length === 0) {
       return atRootEnd;
     }
@@ -119,7 +182,45 @@ export function createCanvasCommands({
     return { parent, index: (doc.nodes[parent]?.children.indexOf(primary) ?? -1) + 1 };
   };
 
-  return {
+  const enterComponent = (id?: NodeId): boolean => {
+    const current = selected();
+    const target = id ?? (current.length === 1 ? current[0] : undefined);
+    if (target === undefined) return false;
+    const { doc, getParent, setSurface, surface: from } = editor.getState();
+    const node = doc.nodes[target];
+    if (node?.kind !== 'instance' || node.component?.source !== 'local') return false;
+    const component = node.component.id;
+    if (isEffectivelyLocked(doc.nodes, getParent, target)) return false;
+    const s = session.getState();
+    if (!s.internally(() => setSurface({ kind: 'component', id: component }))) return false;
+    s.setEntered([...session.getState().entered, { from, component, instance: target }]);
+    return true;
+  };
+
+  const exitComponent = (): void => {
+    const { surface, setSurface } = editor.getState();
+    if (surface.kind !== 'component') return;
+    const s = session.getState();
+    const top = s.entered.at(-1);
+    const entry = top?.component === surface.id ? top : undefined;
+    const back = entry?.from ?? PAGE_SURFACE;
+    const rest = entry === undefined ? [] : s.entered.slice(0, -1);
+    if (!s.internally(() => setSurface(back))) {
+      // The outer original is gone: the page, with nothing to come back through.
+      if (back.kind === 'page' || !s.internally(() => setSurface(PAGE_SURFACE))) return;
+      s.setEntered([]);
+      return;
+    }
+    s.setEntered(rest);
+    if (entry === undefined) return;
+    const { doc, getParent } = editor.getState();
+    const root = surfaceRootId(doc, back);
+    if (root !== null && isSelfOrDescendant(entry.instance, root, getParent)) {
+      selection.getState().select([entry.instance], 'replace');
+    }
+  };
+
+  const commands: CanvasCommands = {
     canEdit,
     undo() {
       if (isEditingAllowed()) editor.getState().undo();
@@ -129,9 +230,25 @@ export function createCanvasCommands({
     },
     deleteSelection() {
       if (!canKeyEdit()) return;
-      const { doc, getParent, dispatch } = editor.getState();
+      const { doc, getParent, dispatch, surface } = editor.getState();
+      const root = selectableRoot();
+      if (root !== null && selected().includes(root)) {
+        session.getState().setMessage(ROOT_DELETE_MESSAGE);
+        return;
+      }
       const ops = deleteOps(doc, selected(), getParent);
-      if (ops.length > 0) dispatch(ops);
+      if (ops.length === 0) return;
+      const result = dispatch(ops);
+      // Only a component's original holds prop targets: a page never hits this.
+      if (
+        !result.ok &&
+        result.error instanceof OpError &&
+        result.error.code === 'PROP_TARGET_IN_USE' &&
+        surface.kind === 'component'
+      ) {
+        const removed = ops.flatMap((op) => (op.t === 'remove' ? [op.id] : []));
+        session.getState().setMessage(propTargetMessage(doc, surface.id, removed, getParent));
+      }
     },
     nudge(key, large) {
       if (!canKeyEdit()) return;
@@ -152,9 +269,12 @@ export function createCanvasCommands({
       if (target === undefined || bridge === null) return false;
       const { doc, getParent } = editor.getState();
       const node = doc.nodes[target];
-      if (node === undefined || editableSelection(doc, [target], getParent).length === 0) {
-        return false;
-      }
+      // An original's root has no parent (editableSelection drops it) but its text can change.
+      const editable =
+        target === selectableRoot()
+          ? !isEffectivelyLocked(doc.nodes, getParent, target)
+          : editableSelection(doc, [target], getParent).length > 0;
+      if (node === undefined || !editable) return false;
       if (textEditTarget(node, canvas.getState().palette) === null) return false;
       if (!bridge.startTextEdit(target)) return false;
       if (!selected().includes(target)) selection.getState().select([target], 'replace');
@@ -164,7 +284,10 @@ export function createCanvasCommands({
     finishTextEdit({ id, text, committed }) {
       if (selection.getState().editingText === id) selection.getState().setEditingText(null);
       if (!committed || !canEdit()) return;
-      const { doc, dispatch } = editor.getState();
+      const { doc, dispatch, surface, getParent } = editor.getState();
+      // Started on another surface (the original was left mid-edit): the edit just ends.
+      const root = surfaceRootId(doc, surface);
+      if (root === null || !isSelfOrDescendant(id, root, getParent)) return;
       const op = textEditOp(doc, canvas.getState().palette, id, text);
       if (op !== null) dispatch(op);
     },
@@ -177,17 +300,34 @@ export function createCanvasCommands({
         return;
       }
       if (gesture.cancel()) return;
-      const next = escapeSelection(selected(), editor.getState().getParent);
+      if (selected().length === 0) {
+        exitComponent();
+        return;
+      }
+      const next = escapeSelection(selected(), editor.getState().getParent, selectableRoot());
       if (next.length === 0) selection.getState().clear();
       else selection.getState().select(next, 'replace');
+    },
+    enterComponent,
+    activate(id) {
+      return enterComponent(id) || commands.startTextEdit(id);
+    },
+    exitComponent,
+    noteDropRefused() {
+      if (rootHoldsNothing()) session.getState().setMessage(ROOT_NOT_CONTAINER_MESSAGE);
     },
     insertFromPalette(entryId, at) {
       if (!canKeyEdit()) return null;
       const { doc, dispatch } = editor.getState();
       const entry = resolveCreatableEntry(entryId, canvas.getState().palette, doc.components);
+      if (entry === null) return null;
       const point = at ?? defaultInsertPoint();
-      if (entry === null || point === null) return null;
-      if (doc.nodes[point.parent] === undefined) return null;
+      const parent = point === null ? undefined : doc.nodes[point.parent];
+      // A leaf takes no children; the IR does not check it, so it is checked here.
+      if (point === null || parent === undefined || !isContainer(parent)) {
+        commands.noteDropRefused();
+        return null;
+      }
       const id = newId();
       let node = createNodeFromPalette(entry, id);
       if (at?.x !== undefined && at.y !== undefined) {
@@ -205,4 +345,5 @@ export function createCanvasCommands({
     zoomReset: () => view.getState().zoomReset(),
     zoomFit: () => view.getState().zoomFit(),
   };
+  return commands;
 }

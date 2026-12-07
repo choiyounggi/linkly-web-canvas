@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEditorStore, type EditorStore } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
 import { createCanvasStore, type CanvasStore } from './canvasStore';
-import { createRuntimeBridge, firstRootId, type RuntimeBridge } from './runtimeBridge';
+import { componentDocument } from './componentTestDocument';
+import { createRuntimeBridge, type RuntimeBridge } from './runtimeBridge';
 
 const PALETTE = [
   {
@@ -319,10 +320,64 @@ describe('hitTest', () => {
   });
 });
 
-describe('firstRootId', () => {
-  it('is the first page root, or null without pages', () => {
-    expect(firstRootId(smallDocument())).toBe('root');
-    expect(firstRootId({ ...smallDocument(), pages: {} })).toBeNull();
+describe('the root follows the surface', () => {
+  const useComponentDocument = () => {
+    bridge?.dispose();
+    store = createEditorStore({ doc: componentDocument() });
+    bridge = createRuntimeBridge({ iframe, nonce: NONCE, store, canvasStore: canvas });
+  };
+  const setRoots = () => posted.filter((m) => m.type === 'setRoot');
+
+  it('sends setRoot exactly once per surface change, and none for the same surface again', () => {
+    useComponentDocument();
+    ready();
+    expect(store.getState().setSurface({ kind: 'component', id: 'cmp_row' })).toBe(true);
+    expect(setRoots()).toEqual([message({ type: 'setRoot', rootId: 'row' })]);
+    store.getState().setSurface({ kind: 'component', id: 'cmp_row' });
+    store.getState().setBreakpoint('mobile');
+    expect(setRoots()).toHaveLength(1);
+    store.getState().setSurface({ kind: 'page' });
+    expect(setRoots().map((m) => m['rootId'])).toEqual(['row', 'root']);
+  });
+
+  it('loads the shown surface root, and sends nothing before ready', () => {
+    useComponentDocument();
+    store.getState().setSurface({ kind: 'component', id: 'cmp_row' });
+    expect(posted).toEqual([]);
+    ready();
+    expect(posted).toEqual([
+      message({ type: 'load', doc: store.getState().doc, rootId: 'row', docVersion: 0, loadId: 1 }),
+    ]);
+  });
+
+  it('sends the ops before the root when an undo changes both', () => {
+    useComponentDocument();
+    ready();
+    store.getState().setSurface({ kind: 'component', id: 'cmp_row' });
+    store.getState().dispatch({ t: 'setText', id: 'name', text: 'Carol' });
+    store.getState().setSurface({ kind: 'page' });
+    expect(types().slice(-1)).toEqual(['setRoot']);
+    store.getState().undo();
+    expect(types().slice(-2)).toEqual(['applyOps', 'setRoot']);
+    expect(posted.at(-1)).toMatchObject({ rootId: 'row' });
+    expect(setRoots()).toHaveLength(3);
+  });
+
+  it('goes back to the page root when the shown component is removed', () => {
+    useComponentDocument();
+    ready();
+    store.getState().setSurface({ kind: 'component', id: 'cmp_row' });
+    // A failing op changes nothing and sends nothing.
+    expect(store.getState().dispatch({ t: 'remove', id: 'ghost' }).ok).toBe(false);
+    expect(types()).toEqual(['load', 'setRoot']);
+    const removed = store.getState().dispatch([
+      { t: 'remove', id: 'inst1' },
+      { t: 'remove', id: 'inst2' },
+      { t: 'removeComponent', id: 'cmp_row' },
+    ]);
+    expect(removed.ok).toBe(true);
+    expect(store.getState().surface).toEqual({ kind: 'page' });
+    expect(posted.at(-1)).toEqual(message({ type: 'setRoot', rootId: 'root' }));
   });
 });
 

@@ -21,26 +21,44 @@ export interface LayerRow {
   childCount: number;
   /** True when the node has children and they are shown. */
   expanded: boolean;
+  /** The root's own row (a component original's): its parentId is itself. */
+  root?: true;
 }
 
 /**
  * The rows the layer panel shows, depth first: the root's children and,
- * under every node not in `collapsed`, its children. The root itself is not a
- * row. Ids missing from `doc.nodes` and nodes already visited (a broken
- * document with a cycle) are skipped.
+ * under every node not in `collapsed`, its children. The root itself is a
+ * row only with `rootRow` (a component original, whose root can be edited);
+ * its children then start at depth 1. Ids missing from `doc.nodes` and nodes
+ * already visited (a broken document with a cycle) are skipped.
  */
 export function flattenTree(
   doc: CanvasDocument,
   rootId: NodeId,
   collapsed: ReadonlySet<NodeId>,
+  { rootRow = false }: { rootRow?: boolean } = {},
 ): LayerRow[] {
   const rows: LayerRow[] = [];
   const root = doc.nodes[rootId];
   if (root === undefined) return rows;
   const seen = new Set<NodeId>([rootId]);
+  if (rootRow) {
+    const expanded = root.children.length > 0 && !collapsed.has(rootId);
+    rows.push({
+      id: rootId,
+      depth: 0,
+      parentId: rootId,
+      index: 0,
+      siblingCount: 1,
+      childCount: root.children.length,
+      expanded,
+      root: true,
+    });
+    if (!expanded) return rows;
+  }
   // An explicit stack, so a very deep tree cannot overflow the call stack.
   const stack: { parentId: NodeId; children: readonly NodeId[]; next: number; depth: number }[] = [
-    { parentId: rootId, children: root.children, next: 0, depth: 0 },
+    { parentId: rootId, children: root.children, next: 0, depth: rootRow ? 1 : 0 },
   ];
   while (stack.length > 0) {
     const frame = stack[stack.length - 1]!;
@@ -123,7 +141,8 @@ export function computeLayerDrop(
   const first = rows[0];
   if (first === undefined || !Number.isFinite(pointerY)) return NONE;
   const dragged = rows.find((row) => row.id === draggedId);
-  if (dragged === undefined) return NONE;
+  // The root stays where it is.
+  if (dragged === undefined || dragged.root) return NONE;
 
   let parent: NodeId;
   let rawIndex: number;
@@ -132,10 +151,24 @@ export function computeLayerDrop(
   const target = rows[rowIndex];
 
   if (target === undefined) {
-    // Below every row: the end of the page root.
-    parent = first.parentId;
-    rawIndex = first.siblingCount;
-    marker = { kind: 'line', top: rows.length * rowHeight, depth: 0 };
+    // Below every row: the end of the root (the root row's node when it has one).
+    if (first.root && !canContain(first.id)) return NONE;
+    parent = first.root ? first.id : first.parentId;
+    rawIndex = first.root ? first.childCount : first.siblingCount;
+    marker = { kind: 'line', top: rows.length * rowHeight, depth: first.root ? 1 : 0 };
+  } else if (target.root) {
+    // Nothing goes beside the root: into it, at its start from its bottom edge.
+    if (!canContain(target.id)) return NONE;
+    const top = rowIndex * rowHeight;
+    const fraction = (Math.max(0, pointerY) - top) / rowHeight;
+    parent = target.id;
+    if (target.expanded && fraction >= 0.75) {
+      rawIndex = 0;
+      marker = { kind: 'line', top: top + rowHeight, depth: target.depth + 1 };
+    } else {
+      rawIndex = target.childCount;
+      marker = { kind: 'inside', row: rowIndex };
+    }
   } else {
     if (isSelfOrDescendant(target.id, draggedId, getParent)) return { kind: 'forbidden' };
     const offset = Math.max(0, pointerY) - rowIndex * rowHeight;
