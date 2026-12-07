@@ -14,7 +14,7 @@ type DevWindow = Window & {
       undo: () => { ok: boolean };
     };
   };
-  __linklyCanvasStore?: { getState: () => { status: string } };
+  __linklyCanvasStore?: { getState: () => { status: string; rects: Record<string, unknown> } };
 };
 
 const STACK = 'n_e2elstack1';
@@ -152,6 +152,15 @@ test('deleting a node from the canvas leaves keyboard focus out of the layer pan
   await expect(page.getByTestId('layer-row')).toHaveCount(4);
 
   // Select the second text by clicking it on the canvas (the overlay takes the click).
+  // The overlay hit-tests against measured rects, so wait until the runtime has reported this one.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (id) => (window as DevWindow).__linklyCanvasStore?.getState().rects[id] ?? null,
+        TEXTS[1]!,
+      ),
+    )
+    .not.toBeNull();
   const canvas = page.frameLocator('[data-testid="canvas-frame"]');
   const box = (await canvas.locator(`[data-lc-id="${TEXTS[1]}"]`).boundingBox())!;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
