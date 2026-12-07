@@ -194,6 +194,12 @@ test('overrides an exposed value from the property panel, resets it, then detach
       textText: 'Bob',
     });
   await expect(field(page, 'props.textText')).toHaveAttribute('data-overridden', 'true');
+  // The canvas draws the override inside the instance.
+  const drawn = page
+    .frameLocator('[data-testid="canvas-frame"]')
+    .locator(`[data-lc-id="${instance}"]`);
+  await expect(drawn).toContainText('Bob');
+  await expect(drawn).not.toContainText('Alice');
 
   await page.getByRole('button', { name: 'textText 기본값으로' }).click();
   await expect.poll(async () => (await docOf(page)).nodes[instance]!.props).toEqual({});

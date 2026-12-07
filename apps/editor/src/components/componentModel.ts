@@ -5,6 +5,7 @@ import type { PaletteEntry, PalettePropSpec } from '@linkly/canvas-runtime/proto
 // The names subpath only: the main entry pulls in TypeScript.
 import { byCodeUnit, pageComponentName } from '@linkly/codegen/names';
 import {
+  componentNamedLike,
   isValidPropName,
   OpError,
   type CanvasDocument,
@@ -87,21 +88,24 @@ export function uniqueName(base: string, taken: (name: string) => boolean): stri
   }
 }
 
-const componentNameTaken = (doc: CanvasDocument, name: string): boolean =>
-  Object.values(doc.components).some((component) => component.name === name);
+// Names compare without case: each becomes a folder or file name, and macOS
+// and Windows fold case (the IR's componentNamedLike does the same).
+const fold = (name: string): string => name.toLowerCase();
 
-/** The component names generated code gives the pages: the code generator's rule and page order. */
+/** The component names generated code gives the pages (code generator's rule and page order), folded. */
 const pageComponentNames = (doc: CanvasDocument): Set<string> =>
   new Set(
     Object.keys(doc.pages)
       .sort(byCodeUnit)
-      .map((key, index) => pageComponentName((doc.pages[key] as Page).name, index + 1)),
+      .map((key, index) => fold(pageComponentName((doc.pages[key] as Page).name, index + 1))),
   );
 
-/** The names pack components are imported under in generated code. */
+/** The names pack components are imported under in generated code, folded. */
 const packComponentNames = (palette: readonly PaletteEntry[] | null): Set<string> =>
   new Set(
-    (palette ?? []).map((entry) => packManifest(entry.pack, entry.name)?.exportName ?? entry.name),
+    (palette ?? []).map((entry) =>
+      fold(packManifest(entry.pack, entry.name)?.exportName ?? entry.name),
+    ),
   );
 
 /**
@@ -128,7 +132,8 @@ export const RESERVED_PROP_ERROR = '예약된 이름이라 쓸 수 없습니다'
 /**
  * Why `name` cannot name a new component, or null when it can: not
  * PascalCase, another component's name, or a name generated code already
- * gives a page or a pack component in `palette` (COMPONENT_NAME_COLLISION).
+ * gives a page or a pack component in `palette` (COMPONENT_NAME_COLLISION),
+ * each compared without case.
  */
 export function componentNameError(
   doc: CanvasDocument,
@@ -136,9 +141,9 @@ export function componentNameError(
   palette: readonly PaletteEntry[] | null,
 ): string | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return COMPONENT_NAME_ERROR;
-  if (componentNameTaken(doc, name)) return DUPLICATE_COMPONENT_ERROR;
-  if (pageComponentNames(doc).has(name)) return PAGE_NAME_CLASH_ERROR;
-  return packComponentNames(palette).has(name) ? PACK_NAME_CLASH_ERROR : null;
+  if (componentNamedLike(doc, name) !== undefined) return DUPLICATE_COMPONENT_ERROR;
+  if (pageComponentNames(doc).has(fold(name))) return PAGE_NAME_CLASH_ERROR;
+  return packComponentNames(palette).has(fold(name)) ? PACK_NAME_CLASH_ERROR : null;
 }
 
 /**

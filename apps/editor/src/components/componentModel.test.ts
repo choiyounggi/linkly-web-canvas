@@ -262,6 +262,20 @@ describe('component and prop names', () => {
     expect(componentNameError(doc, 'TeamCard', [UI_KIT_BUTTON])).toBeNull();
   });
 
+  it('compares component, page and pack names without case (one folder each on macOS)', () => {
+    const doc = makeDoc();
+    doc.pages.team = { id: 'team', name: 'Team', route: '/team', root: 'root' };
+    // makeDoc has component UserRow.
+    expect(componentNameError(doc, 'USERROW', null)).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'Userrow', null)).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'TEAM', null)).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'BUTTON', [UI_KIT_BUTTON])).toBe(PACK_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'UserRows', null)).toBeNull();
+    // The default name steps past a case-folded clash too.
+    doc.nodes.title = { ...doc.nodes.title!, meta: { name: 'userrow' } };
+    expect(defaultComponentName(doc, ['title'], null)).toBe('Userrow2');
+  });
+
   it('starts past a page’s or a pack component’s name', () => {
     const doc = makeDoc();
     doc.pages.title = { id: 'title', name: 'Title', route: '/title', root: 'root' };
