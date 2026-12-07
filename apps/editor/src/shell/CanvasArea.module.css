@@ -1,5 +1,5 @@
 /* The label sits on top; the viewport below scrolls the page frame; the
-   overlay (empty, loading, failed) stays centred over the visible part. */
+   overlay (empty, loading, failed) stays centred over the visible frame. */
 .canvas {
   position: relative;
   display: flex;
@@ -12,10 +12,15 @@
   background-size: 16px 16px;
 }
 
+/* The breakpoint and the zoom, side by side above the viewport. */
+.labels {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-4) var(--space-6) 0;
+}
+
 /* Text sits on a solid chip, never directly on the dot grid. */
 .label {
-  align-self: flex-start;
-  margin: var(--space-4) var(--space-6) 0;
   padding: 2px var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--color-surface);
@@ -41,11 +46,19 @@
   padding: var(--space-6);
 }
 
-.frame {
+/* Takes the zoomed size in the layout; .frame inside is the unzoomed page,
+   scaled from its top left corner. */
+.frameBox {
   flex: none;
+  position: relative;
   /* A shadow, not a border, so the iframe is exactly the breakpoint width. */
   box-shadow: 0 0 0 1px var(--color-border);
   background: #ffffff;
+}
+
+.frame {
+  position: relative;
+  transform-origin: 0 0;
 }
 
 .iframe {
@@ -55,17 +68,17 @@
   border: 0;
 }
 
+/* Centred in the whole canvas until CanvasArea places it over the visible
+   part of the frame (inline left/top/width/height). */
 .overlay {
   position: absolute;
-  top: 50%;
-  left: 0;
-  right: 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: var(--space-3);
-  padding: 0 var(--space-6);
-  transform: translateY(-50%);
+  padding: var(--space-4);
   pointer-events: none;
 }
 
@@ -74,6 +87,8 @@
 }
 
 .empty {
+  /* A hint over the canvas: clicks and drops go through to the canvas overlay. */
+  pointer-events: none;
   max-width: 320px;
   padding: var(--space-4) var(--space-6);
   border: 1px dashed var(--color-border-strong);

@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type Ref,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { LayersPanel } from '../layers/LayersPanel';
-import { Palette } from '../palette/Palette';
+import { Palette, type PaletteActions } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
 import { EmptyState } from './EmptyState';
-import { isTogglePanelShortcut, rovingIndex, togglePanelShortcutLabel } from './keyboard';
+import { rovingIndex, togglePanelShortcutLabel } from './keyboard';
 import { readLeftPanelCollapsed, writeLeftPanelCollapsed } from './leftPanelStorage';
 import styles from './LeftPanel.module.css';
 
@@ -20,7 +27,20 @@ const PANEL_ID = 'left-panel';
 const tabId = (id: TabId) => `left-panel-tab-${id}`;
 const tabPanelId = (id: TabId) => `left-panel-tabpanel-${id}`;
 
-export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
+/** What the editor keymap calls when ⌘\ (Ctrl+\) is pressed. */
+export interface LeftPanelHandle {
+  toggle(): void;
+}
+
+export function LeftPanel({
+  paletteSource,
+  paletteActions,
+  ref,
+}: {
+  paletteSource: PaletteSource;
+  paletteActions?: PaletteActions;
+  ref?: Ref<LeftPanelHandle>;
+}) {
   const [collapsed, setCollapsed] = useState(readLeftPanelCollapsed);
   // Both live here, not in the tab contents, so collapsing (which unmounts them) keeps them.
   const [activeTab, setActiveTab] = useState<TabId>('tools');
@@ -32,19 +52,18 @@ export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
     writeLeftPanelCollapsed(collapsed);
   }, [collapsed]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isTogglePanelShortcut(event)) return;
-      event.preventDefault();
-      if (event.repeat) return;
-      const hadFocus = document.activeElement !== document.body;
-      flushSync(() => setCollapsed((value) => !value));
-      // The focused control (search box, tab) may have just unmounted.
-      if (hadFocus && document.activeElement === document.body) toggleRef.current?.focus();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  useImperativeHandle(
+    ref,
+    () => ({
+      toggle() {
+        const hadFocus = document.activeElement !== document.body;
+        flushSync(() => setCollapsed((value) => !value));
+        // The focused control (search box, tab) may have just unmounted.
+        if (hadFocus && document.activeElement === document.body) toggleRef.current?.focus();
+      },
+    }),
+    [],
+  );
 
   const focusTab = (id: TabId) => tabRefs.current.get(id)?.focus();
 
@@ -124,6 +143,7 @@ export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
               type="button"
               className={styles.railTab}
               data-active={tab.id === activeTab}
+              aria-current={tab.id === activeTab ? 'true' : undefined}
               aria-label={tab.label}
               title={tab.label}
               onClick={() => openTab(tab.id)}
@@ -148,6 +168,7 @@ export function LeftPanel({ paletteSource }: { paletteSource: PaletteSource }) {
                 source={paletteSource}
                 query={paletteQuery}
                 onQueryChange={setPaletteQuery}
+                actions={paletteActions}
               />
             ) : tab.id === 'layers' ? (
               <LayersPanel />

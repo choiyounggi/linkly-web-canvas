@@ -1,22 +1,30 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CanvasDndProvider } from '../canvas/CanvasDndProvider';
 import { createCanvasStore } from '../canvas/canvasStore';
+import { createViewStore } from '../canvas/viewStore';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { smallDocument } from '../store/testDocument';
-import { CanvasArea } from './CanvasArea';
+import { CanvasArea, visibleFrameArea } from './CanvasArea';
 import type { BreakpointId } from './breakpoints';
 
 function setup(breakpoint: BreakpointId = 'desktop', doc = smallDocument()) {
   const store = createEditorStore({ doc });
   const canvas = createCanvasStore();
+  const viewStore = createViewStore();
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <EditorStoreProvider store={store}>{children}</EditorStoreProvider>
+    <EditorStoreProvider store={store}>
+      <CanvasDndProvider>{children}</CanvasDndProvider>
+    </EditorStoreProvider>
   );
-  const view = render(<CanvasArea breakpoint={breakpoint} canvasStore={canvas} />, { wrapper });
+  const view = render(
+    <CanvasArea breakpoint={breakpoint} canvasStore={canvas} viewStore={viewStore} />,
+    { wrapper },
+  );
   const frame = () => screen.getByTestId('canvas-frame') as HTMLIFrameElement;
-  return { store, canvas, view, frame };
+  return { store, canvas, view, frame, viewStore };
 }
 
 const emptyDocument = () => {
@@ -111,5 +119,89 @@ describe('CanvasArea', () => {
     expect(screen.queryByTestId('canvas-empty')).toBeNull();
     act(() => store.getState().loadDocument({ ...smallDocument(), pages: {} }));
     expect(screen.getByTestId('canvas-empty')).toBeTruthy();
+  });
+});
+
+const box = (left: number, top: number, right: number, bottom: number) => ({
+  left,
+  top,
+  right,
+  bottom,
+});
+
+describe('visibleFrameArea', () => {
+  const canvas = box(260, 48, 1000, 800);
+  const viewport = box(260, 90, 1000, 800);
+
+  it('is the frame itself when it is smaller than the viewport, relative to the canvas', () => {
+    expect(visibleFrameArea(canvas, viewport, box(290, 108, 970, 390))).toEqual({
+      left: 30,
+      top: 60,
+      width: 680,
+      height: 282,
+    });
+  });
+
+  it('is the visible part of the viewport when the frame is larger or scrolled', () => {
+    expect(visibleFrameArea(canvas, viewport, box(-200, -300, 1240, 1500))).toEqual({
+      left: 0,
+      top: 42,
+      width: 740,
+      height: 710,
+    });
+    expect(visibleFrameArea(canvas, viewport, box(290, 500, 970, 2000))?.top).toBe(452);
+  });
+
+  it('is null when nothing of the frame shows or nothing is laid out', () => {
+    expect(visibleFrameArea(canvas, viewport, box(290, 900, 970, 1200))).toBeNull();
+    expect(visibleFrameArea(canvas, viewport, box(290, 800, 970, 1200))).toBeNull();
+    const none = box(0, 0, 0, 0);
+    expect(visibleFrameArea(none, none, none)).toBeNull();
+  });
+});
+
+describe('CanvasArea hints placement', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('puts the hints over the visible frame, follows scrolling, and falls back without layout', () => {
+    const { frame } = setup('desktop', emptyDocument());
+    const frameBox = frame().parentElement!.parentElement!;
+    const viewport = frameBox.parentElement!.parentElement!;
+    const main = screen.getByRole('main');
+    let frameTop = 108;
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      const [l, t, r, b] =
+        this === main
+          ? [260, 48, 1000, 800]
+          : this === viewport
+            ? [260, 90, 1000, 800]
+            : this === frameBox
+              ? [290, frameTop, 970, frameTop + 282]
+              : [0, 0, 0, 0];
+      return DOMRect.fromRect({ x: l, y: t, width: r - l, height: b - t });
+    });
+    const hints = screen.getByTestId('canvas-hints');
+    expect(hints.contains(screen.getByTestId('canvas-empty'))).toBe(true);
+
+    fireEvent.scroll(viewport);
+    expect(hints.style).toMatchObject({
+      left: '30px',
+      top: '60px',
+      width: '680px',
+      height: '282px',
+    });
+    expect(hints.style.bottom).toBe('auto');
+
+    frameTop = 700; // scrolled: only 100px of the frame shows
+    fireEvent.scroll(viewport);
+    expect(hints.style).toMatchObject({ top: '652px', height: '100px' });
+
+    frameTop = 900; // scrolled out: back to the whole canvas
+    fireEvent.scroll(viewport);
+    expect(hints.style).toMatchObject({ left: '', top: '', bottom: '', height: '' });
   });
 });

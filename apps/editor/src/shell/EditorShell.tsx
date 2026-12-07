@@ -1,4 +1,12 @@
-import { staticPaletteSource, type PaletteSource } from '../palette/paletteSource';
+import { useEffect, useMemo, useRef } from 'react';
+import { CanvasDndProvider } from '../canvas/CanvasDndProvider';
+import { canvasStore } from '../canvas/canvasStore';
+import { resolveCreatableEntry } from '../canvas/createNode';
+import { useCanvasController } from '../canvas/useCanvasController';
+import { viewStore } from '../canvas/viewStore';
+import type { PaletteActions } from '../palette/Palette';
+import type { PaletteSource } from '../palette/paletteSource';
+import { useRuntimePaletteSource } from '../palette/runtimePaletteSource';
 import {
   CanvasLoadState,
   SaveMessages,
@@ -6,21 +14,22 @@ import {
   usePersistenceState,
   type Persistence,
 } from '../persistence';
-import { useEffect } from 'react';
 import { bindSelectionToDocument, selectionStore } from '../selection/selectionStore';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { EditingAllowedContext, isEditingAllowed } from './editingAllowed';
 import { Inspector } from './Inspector';
-import { LeftPanel } from './LeftPanel';
+import { installKeymap } from './keymap';
+import { LeftPanel, type LeftPanelHandle } from './LeftPanel';
 import { TopBar } from './TopBar';
 import styles from './EditorShell.module.css';
 
 /** Needs an <EditorStoreProvider> above it. */
 export function EditorShell({
-  paletteSource = staticPaletteSource,
+  paletteSource,
   persistence,
 }: {
+  /** Defaults to the palette the canvas runtime announces (the static list until then). */
   paletteSource?: PaletteSource;
   /** Shows the save status and holds the canvas until the project is loaded. */
   persistence?: Persistence | undefined;
@@ -29,36 +38,80 @@ export function EditorShell({
   const setBreakpoint = useEditorStore((state) => state.setBreakpoint);
   const save = usePersistenceState(persistence);
   const editorStore = useEditorStoreApi();
+  const runtimePaletteSource = useRuntimePaletteSource();
+  const editingAllowed = isEditingAllowed(save);
+  const controller = useCanvasController({
+    editor: editorStore,
+    canvas: canvasStore,
+    view: viewStore,
+    editingAllowed,
+  });
+  const leftPanel = useRef<LeftPanelHandle>(null);
   // Deleted or reloaded nodes leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
+
+  // The editor's one keydown listener.
+  useEffect(() => {
+    const { commands } = controller;
+    return installKeymap(window, () => ({
+      togglePanel: () => leftPanel.current?.toggle(),
+      undo: () => commands.undo(),
+      redo: () => commands.redo(),
+      zoomIn: () => commands.zoomIn(),
+      zoomOut: () => commands.zoomOut(),
+      zoomReset: () => commands.zoomReset(),
+      zoomFit: () => commands.zoomFit(),
+      delete: () => commands.deleteSelection(),
+      nudge: ({ key, large }) => commands.nudge(key, large),
+      duplicate: () => commands.duplicate(),
+      editText: () => commands.startTextEdit(),
+      escape: () => commands.escape(),
+    }));
+  }, [controller]);
+
+  const paletteActions = useMemo<PaletteActions>(
+    () => ({
+      canCreate: (entryId) =>
+        resolveCreatableEntry(entryId, canvasStore.getState().palette) !== null,
+      insert: (entryId) => void controller.commands.insertFromPalette(entryId),
+    }),
+    [controller],
+  );
+
   return (
-    <EditingAllowedContext value={isEditingAllowed(save)}>
-      <div className={styles.shell} data-testid="editor-shell">
-        <TopBar
-          breakpoint={breakpoint}
-          onBreakpointChange={setBreakpoint}
-          status={
-            save !== null &&
-            persistence !== undefined && (
-              <SaveStatus
-                state={save}
-                onReload={() => void persistence.reload()}
-                onRetry={() => persistence.retry()}
-              />
-            )
-          }
-          message={save !== null && <SaveMessages state={save} />}
-        />
-        <div className={styles.body}>
-          <LeftPanel paletteSource={paletteSource} />
-          {save === null || save.phase === 'ready' ? (
-            <CanvasArea breakpoint={breakpoint} />
-          ) : (
-            <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
-          )}
-          <Inspector />
+    <EditingAllowedContext value={editingAllowed}>
+      <CanvasDndProvider>
+        <div className={styles.shell} data-testid="editor-shell">
+          <TopBar
+            breakpoint={breakpoint}
+            onBreakpointChange={setBreakpoint}
+            status={
+              save !== null &&
+              persistence !== undefined && (
+                <SaveStatus
+                  state={save}
+                  onReload={() => void persistence.reload()}
+                  onRetry={() => persistence.retry()}
+                />
+              )
+            }
+            message={save !== null && <SaveMessages state={save} />}
+          />
+          <div className={styles.body}>
+            <LeftPanel
+              ref={leftPanel}
+              paletteSource={paletteSource ?? runtimePaletteSource}
+              paletteActions={paletteActions}
+            />
+            {save === null || save.phase === 'ready' ? (
+              <CanvasArea breakpoint={breakpoint} controller={controller} />
+            ) : (
+              <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
+            )}
+            <Inspector />
+          </div>
         </div>
-      </div>
+      </CanvasDndProvider>
     </EditingAllowedContext>
   );
 }

@@ -471,3 +471,109 @@ describe('hitTest', () => {
     expect(hitTest(fake, 0, 0)).toEqual([]);
   });
 });
+
+describe('in-place text editing', () => {
+  const textNode = (id: string, value: string): CanvasNode => ({
+    id,
+    kind: 'text',
+    text: value,
+    props: {},
+    layout: { mode: 'none' },
+    style: {},
+    children: [],
+  });
+
+  function loaded() {
+    const harness = setup();
+    harness.send({
+      type: 'load',
+      doc: docOf([frame('root', ['t1', 'b1']), textNode('t1', 'Hello'), button('b1', 'Go')]),
+      rootId: 'root',
+      docVersion: 1,
+      loadId: 1,
+    });
+    const copy = () => document.querySelector<HTMLElement>('[data-lc-text-edit]');
+    const key = (init: KeyboardEventInit) =>
+      act(() => {
+        copy()?.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    return { ...harness, copy, key };
+  }
+
+  it('lays a focused editable copy over a text node, hides the original by a rule, and commits on Enter', () => {
+    const { send, copy, key, container, ofType } = loaded();
+    const original = container.querySelector<HTMLElement>('[data-lc-id="t1"]')!;
+    send({ type: 'startTextEdit', id: 't1' });
+
+    expect(copy()?.textContent).toBe('Hello');
+    expect(document.activeElement).toBe(copy());
+    expect(copy()?.getAttribute('aria-multiline')).toBe('true');
+    // The React-rendered element is untouched: hidden by a stylesheet rule only.
+    expect(original.getAttribute('style')).toBeNull();
+    expect(document.head.textContent).toContain('[data-lc-id="t1"]{visibility:hidden !important}');
+
+    copy()!.textContent = 'Bye';
+    key({ key: 'Enter' });
+    expect(ofType('textEditEnd')).toEqual([
+      expect.objectContaining({ id: 't1', text: 'Bye', committed: true }),
+    ]);
+    expect(copy()).toBeNull();
+    expect(document.head.textContent).not.toContain('visibility:hidden');
+  });
+
+  it('edits a component label, single line: Shift+Enter commits too; Escape cancels', () => {
+    const { send, copy, key, ofType } = loaded();
+    send({ type: 'startTextEdit', id: 'b1' });
+    expect(copy()?.textContent).toBe('Go');
+    expect(copy()?.getAttribute('aria-multiline')).toBe('false');
+    key({ key: 'Enter', shiftKey: true });
+    expect(ofType('textEditEnd').at(-1)).toMatchObject({ id: 'b1', text: 'Go', committed: true });
+
+    send({ type: 'startTextEdit', id: 'b1' });
+    copy()!.textContent = 'thrown away';
+    key({ key: 'Escape' });
+    expect(ofType('textEditEnd').at(-1)).toMatchObject({ id: 'b1', committed: false });
+  });
+
+  it('ignores Enter during IME composition and commits on blur', () => {
+    const { send, copy, key, ofType } = loaded();
+    send({ type: 'startTextEdit', id: 't1' });
+    key({ key: 'Enter', isComposing: true });
+    expect(ofType('textEditEnd')).toHaveLength(0);
+    copy()!.textContent = '안녕';
+    act(() => copy()!.blur());
+    expect(ofType('textEditEnd')).toEqual([
+      expect.objectContaining({ id: 't1', text: '안녕', committed: true }),
+    ]);
+  });
+
+  it('ends without committing when the node is removed, cancelled, or cannot be edited', () => {
+    const { send, copy, ofType } = loaded();
+    send({ type: 'startTextEdit', id: 't1' });
+    send({ type: 'applyOps', ops: [{ t: 'remove', id: 't1' }], docVersion: 2 });
+    expect(ofType('textEditEnd').at(-1)).toMatchObject({ id: 't1', committed: false });
+    expect(copy()).toBeNull();
+
+    send({ type: 'startTextEdit', id: 'b1' });
+    send({ type: 'cancelTextEdit' });
+    expect(ofType('textEditEnd').at(-1)).toMatchObject({ id: 'b1', committed: false });
+
+    send({ type: 'startTextEdit', id: 'root' });
+    send({ type: 'startTextEdit', id: 'missing' });
+    expect(ofType('textEditEnd').slice(-2)).toEqual([
+      expect.objectContaining({ id: 'root', text: '', committed: false }),
+      expect.objectContaining({ id: 'missing', text: '', committed: false }),
+    ]);
+    expect(copy()).toBeNull();
+  });
+
+  it('caps the sent text at 10000 characters', () => {
+    const { send, copy, key, ofType } = loaded();
+    send({ type: 'startTextEdit', id: 't1' });
+    copy()!.textContent = 'x'.repeat(10050);
+    key({ key: 'Enter' });
+    expect(ofType('textEditEnd').at(-1)?.text).toHaveLength(10000);
+  });
+});

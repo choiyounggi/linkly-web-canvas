@@ -1,0 +1,64 @@
+/* Everything here is in iframe document px inside the scaled frame; --inv is
+   1 / zoom, so lines stay 1px (or 2px) on screen at any zoom. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  touch-action: none;
+  user-select: none;
+}
+
+.overlay > * {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.hover {
+  border: calc(1px * var(--inv)) solid var(--color-accent);
+}
+
+.selection {
+  border: calc(2px * var(--inv)) solid var(--color-accent);
+}
+
+.handle {
+  pointer-events: auto;
+  border: calc(1px * var(--inv)) solid var(--color-accent);
+  background: var(--color-surface);
+}
+
+.marquee {
+  border: calc(1px * var(--inv)) solid var(--color-accent);
+  background: rgb(35 87 217 / 8%);
+}
+
+.insertion {
+  background: var(--color-accent);
+}
+
+.guide {
+  background: #e5484d;
+}
+
+.sizeLabel {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--color-on-accent);
+  transform-origin: 0 0;
+}
+
+.dragGhost {
+  padding: var(--space-1) 10px;
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  color: var(--color-text);
+  cursor: grabbing;
+}

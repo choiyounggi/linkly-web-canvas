@@ -13,10 +13,12 @@ import {
   editorMessageSchema,
   INVALID_LOAD_CODE,
   message,
+  textEditProp,
   type EditorMessage,
   type RuntimeMessageBody,
 } from './protocol';
 import { createRectReporter } from './rects';
+import { createTextEditor } from './textEdit';
 
 export interface RuntimeOptions {
   /** The iframe's window: receives the editor's messages. */
@@ -112,6 +114,30 @@ export function startRuntime({
     send: (report) => post({ type: 'rects', loadId, docVersion, ...report }),
   });
 
+  const textEditor = createTextEditor({
+    win,
+    container,
+    onEnd: (end) => post({ type: 'textEditEnd', ...end }),
+  });
+
+  /** What editing `id` starts from, or null when it has no editable text. */
+  const textEditStart = (id: NodeId): { text: string; multiline: boolean } | null => {
+    const node = source?.getSnapshot().nodes[id];
+    if (node === undefined) return null;
+    if (node.kind === 'text') return { text: node.text ?? '', multiline: true };
+    if (node.kind !== 'instance' || node.component?.source !== 'pack') return null;
+    const manifest = registry.get({
+      pack: node.component.pack,
+      name: node.component.name,
+    })?.manifest;
+    const prop = manifest === undefined ? null : textEditProp(manifest.props);
+    const spec = prop === null ? undefined : manifest?.props[prop];
+    if (prop === null || spec?.type !== 'text') return null;
+    const value = node.props[prop];
+    if (value !== undefined && typeof value !== 'string') return null;
+    return { text: value ?? spec.default ?? '', multiline: spec.multiline === true };
+  };
+
   const render = (): void => {
     const current = source;
     flushSync(() => {
@@ -155,6 +181,7 @@ export function startRuntime({
     rootId = nextRoot;
     render();
     reporter.requestFull();
+    textEditor.syncDocument(doc.nodes);
   };
 
   const handle = (msg: EditorMessage): void => {
@@ -183,6 +210,7 @@ export function startRuntime({
         }
         docVersion = msg.docVersion;
         source.setDocument(next);
+        textEditor.syncDocument(next.nodes);
         return;
       }
       case 'setRoot':
@@ -196,6 +224,15 @@ export function startRuntime({
           requestId: msg.requestId,
           nodeIds: hitTest(container.ownerDocument, msg.x, msg.y),
         });
+        return;
+      case 'startTextEdit': {
+        const init = textEditStart(msg.id);
+        if (init === null) post({ type: 'textEditEnd', id: msg.id, text: '', committed: false });
+        else textEditor.start(msg.id, init);
+        return;
+      }
+      case 'cancelTextEdit':
+        textEditor.cancel();
         return;
     }
   };
@@ -227,6 +264,7 @@ export function startRuntime({
     dispose() {
       win.removeEventListener('message', onMessage);
       stopBlocking();
+      textEditor.dispose();
       reporter.dispose();
       root.unmount();
     },

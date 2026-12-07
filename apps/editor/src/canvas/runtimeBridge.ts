@@ -25,11 +25,24 @@ export interface RuntimeBridgeOptions {
   readyTimeoutMs?: number;
   /** After this long without `hit`, hitTest resolves to []. */
   hitTestTimeoutMs?: number;
+  /** The runtime ended an in-place text edit (see startTextEdit). */
+  onTextEditEnd?: (end: TextEditEnd) => void;
+}
+
+export interface TextEditEnd {
+  id: NodeId;
+  text: string;
+  /** False: cancelled, or the node went away. */
+  committed: boolean;
 }
 
 export interface RuntimeBridge {
   /** Node ids under (x, y) in iframe coordinates, innermost first; [] if no answer comes. */
   hitTest(x: number, y: number): Promise<NodeId[]>;
+  /** Asks the runtime to edit the node's text in place; false when it is not ready. */
+  startTextEdit(id: NodeId): boolean;
+  /** Ends the current text edit without keeping it. */
+  cancelTextEdit(): void;
   dispose(): void;
 }
 
@@ -50,6 +63,7 @@ export function createRuntimeBridge({
   canvasStore,
   readyTimeoutMs = READY_TIMEOUT_MS,
   hitTestTimeoutMs = HIT_TEST_TIMEOUT_MS,
+  onTextEditEnd,
 }: RuntimeBridgeOptions): RuntimeBridge {
   const win = iframe.ownerDocument.defaultView ?? window;
   let ready = false;
@@ -136,6 +150,9 @@ export function createRuntimeBridge({
       case 'hit':
         pendingHits.get(msg.requestId)?.(msg.nodeIds);
         return;
+      case 'textEditEnd':
+        onTextEditEnd?.({ id: msg.id, text: msg.text, committed: msg.committed });
+        return;
       case 'error': {
         const { scope, message: text } = msg;
         console.warn(`[canvas] runtime reported a ${scope} error: ${text}`);
@@ -205,6 +222,17 @@ export function createRuntimeBridge({
         pendingHits.set(requestId, finish);
         post({ type: 'hitTest', requestId, x, y });
       });
+    },
+    startTextEdit(id) {
+      if (!ready || stopped) return false;
+      // The edit focuses its field inside the frame; a frame the user never
+      // clicked (clicks land on the overlay) may not take focus by itself.
+      iframe.focus();
+      post({ type: 'startTextEdit', id });
+      return true;
+    },
+    cancelTextEdit() {
+      if (ready) post({ type: 'cancelTextEdit' });
     },
     dispose() {
       win.clearTimeout(readyTimer);
