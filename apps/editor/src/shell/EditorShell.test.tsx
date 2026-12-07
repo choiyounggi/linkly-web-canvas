@@ -77,7 +77,9 @@ describe('EditorShell', () => {
     });
     await user.click(screen.getByRole('button', { name: 'zip 내보내기' }));
     expect(zip).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('zip-export-error').textContent).toBe('Worker is not defined');
+    const error = screen.getByTestId('zip-export-error');
+    expect(error.textContent).toBe('코드 생성기가 멈췄습니다. 탭을 다시 열면 다시 시도합니다.');
+    expect(error.title).toBe('Worker is not defined');
   });
 
   it('shows the palette empty state when given an empty palette source', () => {

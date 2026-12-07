@@ -1,11 +1,16 @@
 import type { CanvasDocument } from '@linkly/ir';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import type { CodegenClient, ZipOutcome } from './codegenClient';
-import { downloadZip, ZIP_FILE_NAME, ZipExportButton } from './ZipExportButton';
+import {
+  downloadZip,
+  ZIP_FILE_NAME,
+  ZIP_URL_LIFETIME_MS,
+  ZipExportButton,
+} from './ZipExportButton';
 
 /** A client whose zip answers when the test calls `finish`. */
 function heldZip() {
@@ -64,7 +69,9 @@ describe('ZipExportButton', () => {
       error: { code: 'COMPONENT_NOT_FOUND', message: 'node n_x uses a/B', nodeId: 'n_x' },
     });
     const error = screen.getByTestId('zip-export-error');
-    expect(error.textContent).toBe('node n_x uses a/B');
+    // The code tab's sentence; the generator's own text is the tooltip.
+    expect(error.textContent).toBe('등록되지 않은 컴포넌트를 쓰는 노드가 있습니다.');
+    expect(error.title).toBe('node n_x uses a/B');
     expect(error.getAttribute('role')).toBe('alert');
     expect(save).not.toHaveBeenCalled();
 
@@ -77,6 +84,50 @@ describe('ZipExportButton', () => {
     renderButton(held.client, false);
     expect(button().disabled).toBe(true);
     expect(held.zip).not.toHaveBeenCalled();
+  });
+
+  it('frees the download URL 40 s after the download, not before', async () => {
+    vi.useFakeTimers();
+    try {
+      const release = vi.fn();
+      const held = heldZip();
+      renderButton(
+        held.client,
+        true,
+        vi.fn(() => release),
+      );
+      fireEvent.click(button());
+      await held.finish({ id: 1, ok: true, zip: new Uint8Array([1]) });
+      await act(() => vi.advanceTimersByTimeAsync(39_000));
+      expect(release).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(ZIP_URL_LIFETIME_MS).toBe(40_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('frees a URL still held at once when the button goes away, and only once', async () => {
+    vi.useFakeTimers();
+    try {
+      const release = vi.fn();
+      const held = heldZip();
+      const store = createEditorStore();
+      const view = render(
+        <EditorStoreProvider store={store}>
+          <ZipExportButton client={held.client} save={() => release} />
+        </EditorStoreProvider>,
+      );
+      fireEvent.click(button());
+      await held.finish({ id: 1, ok: true, zip: new Uint8Array([1]) });
+      view.unmount();
+      expect(release).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(40_000));
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -92,7 +143,7 @@ function stubBlobUrls(create: (blob: Blob) => string, revoke: (url: string) => v
 }
 
 describe('downloadZip', () => {
-  it('downloads the bytes as linkly-app.zip through a Blob URL and frees the URL', async () => {
+  it('downloads the bytes as linkly-app.zip through a Blob URL, freed only by what it returns', () => {
     const created: Blob[] = [];
     const createObjectURL = vi.fn((blob: Blob) => {
       created.push(blob);
@@ -107,14 +158,16 @@ describe('downloadZip', () => {
       clicked.push(this);
     });
 
-    downloadZip(new Uint8Array([1, 2, 3]));
+    const release = downloadZip(new Uint8Array([1, 2, 3]));
     expect(clicked).toHaveLength(1);
     expect(clicked[0]?.download).toBe(ZIP_FILE_NAME);
     expect(clicked[0]?.getAttribute('href')).toBe('blob:zip-1');
     expect(clicked[0]?.isConnected).toBe(false);
     expect(created[0]?.size).toBe(3);
     expect(created[0]?.type).toBe('application/zip');
-    await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledWith('blob:zip-1'));
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    release();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:zip-1');
   });
 
   it('downloads an empty zip too (0 bytes is still a file)', () => {

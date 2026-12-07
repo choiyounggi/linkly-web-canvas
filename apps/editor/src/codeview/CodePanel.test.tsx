@@ -178,8 +178,128 @@ describe('CodePanel', () => {
     const { client } = fakeClient(failure({ code: 'INTERNAL', message: 'Worker is not defined' }));
     renderPanel(client);
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toBe('코드를 만들지 못했습니다Worker is not defined');
+    expect(alert.firstElementChild?.textContent).toBe(
+      '코드 생성기가 멈췄습니다. 탭을 다시 열면 다시 시도합니다.',
+    );
+    expect(screen.getByTestId('codeview-error-detail').tagName).toBe('CODE');
+    expect(screen.getByTestId('codeview-error-detail').textContent).toBe('Worker is not defined');
     expect(screen.queryByTestId('codeview-error-node')).toBeNull();
+  });
+
+  it('says 코드를 만들지 못했습니다 for an error code it does not know', async () => {
+    const { client } = fakeClient(failure({ code: 'SOMETHING_NEW', message: 'raw text' }));
+    renderPanel(client);
+    const alert = await screen.findByRole('alert');
+    expect(alert.firstElementChild?.textContent).toBe('코드를 만들지 못했습니다.');
+    expect(screen.getByTestId('codeview-error-detail').textContent).toBe('raw text');
+  });
+
+  it('tries again after a failed generation when the tab is shown again, and the error goes on success', async () => {
+    const { client, generate } = fakeClient(
+      failure({ code: 'INTERNAL', message: 'Worker is not defined' }),
+      success(PAGE_FILES),
+    );
+    const { rerender } = renderPanel(client);
+    await screen.findByRole('alert');
+    expect(generate).toHaveBeenCalledTimes(1);
+
+    rerender({ active: false });
+    rerender({ active: true });
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(filePaths()).toHaveLength(3);
+  });
+
+  it('does not generate a succeeded document again when the tab is shown again', async () => {
+    const { client, generate } = fakeClient(success(PAGE_FILES));
+    const { rerender } = renderPanel(client);
+    await waitFor(() => expect(filePaths()).toHaveLength(3));
+    rerender({ active: false });
+    rerender({ active: true });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows 생성 중… while the document has changed since the shown result, even if a request just answered', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer: (outcome: GenerateOutcome) => void = () => {};
+      const generate = vi.fn<(doc: CanvasDocument) => Promise<GenerateOutcome | null>>(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const { store } = renderPanel({ generate, zip: vi.fn() });
+      const status = () => screen.getByTestId('codeview-status').textContent;
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await act(async () => answer(success(PAGE_FILES)));
+      expect(status()).toBe('');
+
+      edit(store, 'a');
+      // Within the debounce window: what is shown is from the old document.
+      expect(status()).toBe('생성 중…');
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      edit(store, 'ab');
+      // The request for 'a' answers inside the debounce window for 'ab'.
+      await act(async () => answer(success(PAGE_FILES)));
+      expect(status()).toBe('생성 중…');
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      await act(async () => answer(success(PAGE_FILES)));
+      expect(status()).toBe('');
+      expect(generate).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays on the first file after the chosen file went away and came back', async () => {
+    const user = userEvent.setup();
+    const { client } = fakeClient(
+      success(PAGE_FILES, { page_home: 'src/pages/Home/Home.view.tsx' }),
+      success([file('index.html'), file('src/main.tsx')]),
+      success(PAGE_FILES, { page_home: 'src/pages/Home/Home.view.tsx' }),
+    );
+    const { store } = renderPanel(client);
+    await waitFor(() => expect(filePaths()).toHaveLength(3));
+    await user.click(screen.getByRole('button', { name: 'src/App.tsx' }));
+    expect(shownPath()).toBe('src/App.tsx');
+
+    edit(store, 'gone');
+    await waitFor(() => expect(filePaths()).toHaveLength(2));
+    expect(shownPath()).toBe('index.html');
+    edit(store, 'back');
+    await waitFor(() => expect(filePaths()).toHaveLength(3));
+    // No click since: the panel does not jump back to src/App.tsx.
+    expect(shownPath()).toBe('index.html');
+  });
+
+  it('marks the open file and scrolls its row into the list view', async () => {
+    const scrolled: Element[] = [];
+    const scrollIntoView = vi.fn(function (this: Element) {
+      scrolled.push(this);
+    });
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    try {
+      const { client } = fakeClient(
+        success(PAGE_FILES, { page_home: 'src/pages/Home/Home.view.tsx' }),
+      );
+      renderPanel(client);
+      const row = await screen.findByRole('button', { name: 'src/pages/Home/Home.view.tsx' });
+      await waitFor(() => expect(scrolled.at(-1)).toBe(row));
+      expect(row.getAttribute('aria-current')).toBe('true');
+      expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' });
+      expect(
+        screen.getAllByTestId('codeview-file').filter((b) => b.hasAttribute('aria-current')),
+      ).toHaveLength(1);
+    } finally {
+      if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+      else delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
   });
 
   it('shows a document with no page: the app files, the first one open', async () => {

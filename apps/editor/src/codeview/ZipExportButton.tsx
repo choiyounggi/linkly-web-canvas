@@ -1,13 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStoreApi } from '../store';
 import type { CodegenClient } from './codegenClient';
+import { errorText } from './errorText';
+import type { CodegenFailure } from './protocol';
 import styles from './ZipExportButton.module.css';
 
 export const ZIP_FILE_NAME = 'linkly-app.zip';
 
-/** Hands `zip` to the browser as a download named `linkly-app.zip`. */
-export function downloadZip(zip: Uint8Array): void {
+/**
+ * How long a download's Blob URL is kept. Firefox and Safari can still be
+ * reading it after the click returns; 40 s is FileSaver.js's value.
+ */
+export const ZIP_URL_LIFETIME_MS = 40_000;
+
+/** Hands `zip` to the browser as a download named `linkly-app.zip`; returns what frees its URL. */
+export function downloadZip(zip: Uint8Array): () => void {
   const url = URL.createObjectURL(
     new Blob([zip as Uint8Array<ArrayBuffer>], { type: 'application/zip' }),
   );
@@ -17,8 +25,7 @@ export function downloadZip(zip: Uint8Array): void {
   document.body.append(link);
   link.click();
   link.remove();
-  // The download has started from the click; the URL is not needed after this task.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return () => URL.revokeObjectURL(url);
 }
 
 /** "zip 내보내기": the whole project as linkly-app.zip, made by the code generator Worker. */
@@ -27,27 +34,55 @@ export function ZipExportButton({
   save = downloadZip,
 }: {
   client: CodegenClient;
-  save?: (zip: Uint8Array) => void;
+  /** Starts the download; what it returns is called ZIP_URL_LIFETIME_MS later, or on unmount. */
+  save?: (zip: Uint8Array) => (() => void) | void;
 }) {
   const store = useEditorStoreApi();
   const editingAllowed = useEditingAllowed();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CodegenFailure | null>(null);
+  const releases = useRef(new Map<ReturnType<typeof setTimeout>, () => void>());
+
+  // Unmounting frees the URLs still held right away.
+  useEffect(() => {
+    const held = releases.current;
+    return () => {
+      for (const [timer, release] of held) {
+        clearTimeout(timer);
+        release();
+      }
+      held.clear();
+    };
+  }, []);
 
   const exportZip = async () => {
     setBusy(true);
     setError(null);
     const outcome = await client.zip(store.getState().doc);
     setBusy(false);
-    if (outcome.ok) save(outcome.zip);
-    else setError(outcome.error.message);
+    if (!outcome.ok) {
+      setError(outcome.error);
+      return;
+    }
+    const release = save(outcome.zip);
+    if (typeof release !== 'function') return;
+    const timer = setTimeout(() => {
+      releases.current.delete(timer);
+      release();
+    }, ZIP_URL_LIFETIME_MS);
+    releases.current.set(timer, release);
   };
 
   return (
     <div className={styles.wrap}>
       {error !== null && (
-        <p className={styles.error} role="alert" title={error} data-testid="zip-export-error">
-          {error}
+        <p
+          className={styles.error}
+          role="alert"
+          title={error.message}
+          data-testid="zip-export-error"
+        >
+          {errorText(error.code)}
         </p>
       )}
       <button

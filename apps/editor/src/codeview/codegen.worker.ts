@@ -1,5 +1,5 @@
-// The code generator Web Worker: one handleRequest per message, the zip transferred.
-import { handleRequest } from './handleRequest';
+// The code generator Web Worker: one answerRequest per message.
+import { answerRequest } from './answerRequest';
 import type { CodegenRequest, CodegenResponse } from './protocol';
 
 interface WorkerScope {
@@ -10,8 +10,13 @@ interface WorkerScope {
 const scope = self as unknown as WorkerScope;
 
 scope.onmessage = (event) => {
-  void handleRequest(event.data).then((response) => {
-    const transfer = 'zip' in response ? [response.zip.buffer as ArrayBuffer] : [];
-    scope.postMessage(response, { transfer });
+  void answerRequest(event.data, {
+    post: (response, transfer) => scope.postMessage(response, { transfer }),
+    crash: (error) => {
+      // Thrown outside any handler, it reaches the editor as the Worker's `error` event.
+      setTimeout(() => {
+        throw error;
+      }, 0);
+    },
   });
 };

@@ -64,6 +64,34 @@ describe('handleRequest generate', () => {
     expect(response.files.find((file) => file.path === 'index.html')?.kind).toBe('developer');
   });
 
+  it('names, for every page, a view file the project really has (watches codegen path drift)', async () => {
+    const base = smallDocument();
+    const frame = base.nodes['b'] as CanvasNode;
+    const pages = [
+      ['p_home', 'Home', '/'],
+      ['p_about', 'About us', '/about'],
+      ['p_contact', 'Contact', '/contact'],
+    ] as const;
+    const doc: CanvasDocument = {
+      ...base,
+      pages: Object.fromEntries(
+        pages.map(([id, name, route]) => [id, { id, name, route, root: `${id}_root` }]),
+      ),
+      nodes: Object.fromEntries(
+        pages.map(([id]) => [`${id}_root`, { ...frame, id: `${id}_root` }]),
+      ),
+    };
+    const response = generated(await handleRequest({ id: 8, kind: 'generate', doc }));
+    const paths = new Set(response.files.map((file) => file.path));
+    expect(Object.keys(response.views).sort()).toEqual(pages.map(([id]) => id).sort());
+    for (const [pageId] of pages) {
+      const view = response.views[pageId];
+      expect(view, pageId).toMatch(/\.view\.tsx$/);
+      expect(paths.has(view as string), `${pageId} → ${view}`).toBe(true);
+    }
+    expect(new Set(Object.values(response.views)).size).toBe(3);
+  });
+
   it('fails with the node for a component the registry does not have', async () => {
     const response = await handleRequest({
       id: 1,

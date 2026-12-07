@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import type { CanvasDocument } from '@linkly/ir';
+import { useEffect, useRef, useState } from 'react';
+import { firstRootId } from '../canvas/runtimeBridge';
 import { nodeLabel } from '../model/nodeModel';
 import { selectionStore } from '../selection/selectionStore';
 import { useEditorStore } from '../store';
 import type { CodegenClient } from './codegenClient';
+import { errorText } from './errorText';
 import type { CodegenFailure, CodeFile } from './protocol';
 import { useCodeGeneration } from './useCodeGeneration';
 import styles from './CodePanel.module.css';
@@ -23,8 +26,10 @@ function ErrorBox({ error }: { error: CodegenFailure }) {
   );
   return (
     <div className={styles.error} role="alert" data-testid="codeview-error">
-      <p className={styles.errorTitle}>코드를 만들지 못했습니다</p>
-      <p className={styles.errorMessage}>{error.message}</p>
+      <p className={styles.errorTitle}>{errorText(error.code)}</p>
+      <code className={styles.errorMessage} data-testid="codeview-error-detail">
+        {error.message}
+      </code>
       {error.nodeId !== undefined &&
         (node === undefined ? (
           <p className={styles.errorNode} data-testid="codeview-error-node">
@@ -47,6 +52,12 @@ function ErrorBox({ error }: { error: CodegenFailure }) {
     </div>
   );
 }
+
+/** The page the canvas shows (the editor has no page switcher yet: the first page). */
+const shownPageId = (doc: CanvasDocument): string | undefined => {
+  const root = firstRootId(doc);
+  return Object.values(doc.pages).find((page) => page.root === root)?.id;
+};
 
 /** The selected path, the page's view, or the first file. */
 function shownFile(
@@ -74,6 +85,15 @@ export function CodePanel({
   const doc = useEditorStore((state) => state.doc);
   const { result, error, pending } = useCodeGeneration(client, doc, active && blocked === null);
   const [selected, setSelected] = useState<string | null>(null);
+  const currentItem = useRef<HTMLButtonElement>(null);
+  const files = result?.files ?? [];
+  const pageId = shownPageId(doc);
+  const file = shownFile(files, selected, pageId === undefined ? undefined : result?.views[pageId]);
+
+  // Keep the open file's row in sight when the result or the choice changes.
+  useEffect(() => {
+    currentItem.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [result, file?.path]);
 
   if (blocked !== null) {
     return (
@@ -83,23 +103,15 @@ export function CodePanel({
     );
   }
 
-  const files = result?.files ?? [];
-  // A file the newest result no longer has: fall back to the first file.
-  if (selected !== null && result !== null && !files.some((file) => file.path === selected)) {
+  // A file the newest result no longer has: fall back to the first file, and stay there.
+  if (selected !== null && result !== null && !files.some((item) => item.path === selected)) {
     setSelected(files[0]?.path ?? null);
   }
-  const firstPage = Object.keys(doc.pages)[0];
-  const file = shownFile(
-    files,
-    selected,
-    firstPage === undefined ? undefined : result?.views[firstPage],
-  );
-  const waiting = pending || (result === null && error === null);
 
   return (
     <div className={styles.panel}>
       <p className={styles.status} aria-live="polite" data-testid="codeview-status">
-        {waiting ? '생성 중…' : ''}
+        {pending ? '생성 중…' : ''}
       </p>
       {error !== null && <ErrorBox error={error} />}
       {result !== null && (
@@ -113,6 +125,7 @@ export function CodePanel({
             {files.map((item) => (
               <li key={item.path}>
                 <button
+                  ref={item === file ? currentItem : undefined}
                   type="button"
                   className={styles.file}
                   data-testid="codeview-file"
