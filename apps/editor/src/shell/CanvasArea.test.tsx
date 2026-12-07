@@ -64,12 +64,21 @@ describe('CanvasArea', () => {
     expect(document.activeElement).toBe(frame());
     fireEvent.blur(window);
     expect(frame().hasAttribute('data-focused')).toBe(true);
-    act(() => selectionStore.getState().setEditingText('n1'));
-    expect(frame().hasAttribute('data-focused')).toBe(false);
-    act(() => selectionStore.getState().setEditingText(null));
-    expect(frame().hasAttribute('data-focused')).toBe(true);
     fireEvent.focus(window);
     expect(frame().hasAttribute('data-focused')).toBe(false);
+
+    // A double-click edit: its focus moving in draws no ring, and none is left when it ends.
+    fireEvent.blur(window);
+    expect(frame().hasAttribute('data-focused')).toBe(true);
+    act(() => selectionStore.getState().setEditingText('n1'));
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    fireEvent.blur(window);
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    act(() => selectionStore.getState().setEditingText(null));
+    expect(frame().hasAttribute('data-focused')).toBe(false);
+    // Tab back into the frame later: the ring again.
+    fireEvent.blur(window);
+    expect(frame().hasAttribute('data-focused')).toBe(true);
   });
 
   it('is at least 600px tall and grows with the content height', () => {

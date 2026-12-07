@@ -61,14 +61,16 @@ export function EditorShell({
   const leftPanel = useRef<LeftPanelHandle>(null);
   // Deleted or reloaded nodes leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
-  // A 분리 failure belongs to the selection it was made in.
-  useEffect(
-    () =>
-      selectionStore.subscribe((state, previous) => {
-        if (state.selected !== previous.selected) detachErrorStore.getState().clear();
-      }),
-    [],
-  );
+  // A 분리 failure belongs to the selection it was made in, and to this editor.
+  useEffect(() => {
+    const unsubscribe = selectionStore.subscribe((state, previous) => {
+      if (state.selected !== previous.selected) detachErrorStore.getState().clear();
+    });
+    return () => {
+      unsubscribe();
+      detachErrorStore.getState().clear();
+    };
+  }, []);
 
   // The editor's one keydown listener.
   useEffect(() => {

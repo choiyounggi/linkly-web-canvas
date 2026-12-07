@@ -231,57 +231,68 @@ describe('collectExposeCandidates', () => {
 describe('component and prop names', () => {
   it('starts from one node’s label in PascalCase, else Component, numbered past taken names', () => {
     const doc = makeDoc();
-    expect(defaultComponentName(doc, ['title'], null)).toBe('Title');
-    expect(defaultComponentName(doc, ['title', 'body'], null)).toBe('Component');
-    expect(defaultComponentName(doc, ['ko'], null)).toBe('Component');
-    expect(defaultComponentName(doc, ['inst'], null)).toBe('UserRow2');
-    expect(defaultComponentName(doc, [], null)).toBe('Component');
+    expect(defaultComponentName(doc, ['title'])).toBe('Title');
+    expect(defaultComponentName(doc, ['title', 'body'])).toBe('Component');
+    expect(defaultComponentName(doc, ['ko'])).toBe('Component');
+    expect(defaultComponentName(doc, ['inst'])).toBe('UserRow2');
+    expect(defaultComponentName(doc, [])).toBe('Component');
   });
 
   it('accepts a free PascalCase name and refuses others with the dialog’s sentences', () => {
     const doc = makeDoc();
-    expect(componentNameError(doc, 'ProfileCard', [UI_KIT_BUTTON])).toBeNull();
-    expect(componentNameError(doc, 'userRow', null)).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, 'User Row', null)).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, '', null)).toBe(COMPONENT_NAME_ERROR);
-    expect(componentNameError(doc, 'UserRow', null)).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'ProfileCard')).toBeNull();
+    expect(componentNameError(doc, 'userRow')).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, 'User Row')).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, '')).toBe(COMPONENT_NAME_ERROR);
+    expect(componentNameError(doc, 'UserRow')).toBe(DUPLICATE_COMPONENT_ERROR);
   });
 
-  it('refuses the names generated code gives the pages and the pack components', () => {
+  it('refuses the names a page file declares: the page, <Page>View and <Page>ViewProps', () => {
     const doc = makeDoc();
     // Page keys in code-unit order: "a" (소개, no ASCII → Page1), "home" (Home), "team" (Team).
     doc.pages.team = { id: 'team', name: 'Team', route: '/team', root: 'root' };
     doc.pages.a = { id: 'a', name: '소개', route: '/about', root: 'root' };
-    expect(componentNameError(doc, 'Team', null)).toBe(PAGE_NAME_CLASH_ERROR);
-    expect(componentNameError(doc, 'Home', null)).toBe(PAGE_NAME_CLASH_ERROR);
-    expect(componentNameError(doc, 'Page1', null)).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Team')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'TeamView')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'TeamViewProps')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Home')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Page1')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Page1View')).toBe(PAGE_NAME_CLASH_ERROR);
     // Page2 would be the second page's name only if it had no ASCII letters.
-    expect(componentNameError(doc, 'Page2', null)).toBeNull();
-    expect(componentNameError(doc, 'Button', [UI_KIT_BUTTON])).toBe(PACK_NAME_CLASH_ERROR);
-    expect(componentNameError(doc, 'Button', null)).toBeNull();
-    expect(componentNameError(doc, 'TeamCard', [UI_KIT_BUTTON])).toBeNull();
+    expect(componentNameError(doc, 'Page2')).toBeNull();
+    expect(componentNameError(doc, 'TeamCard')).toBeNull();
+    expect(componentNameError(doc, 'TeamViews')).toBeNull();
+  });
+
+  it('refuses a ui-kit component’s name from the manifests, before the runtime sends a palette', () => {
+    const doc = makeDoc();
+    expect(componentNameError(doc, 'Button')).toBe(PACK_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Text')).toBe(PACK_NAME_CLASH_ERROR);
+    // Another pack's component is not imported by generated code.
+    expect(componentNameError(doc, 'Widget')).toBeNull();
   });
 
   it('compares component, page and pack names without case (one folder each on macOS)', () => {
     const doc = makeDoc();
     doc.pages.team = { id: 'team', name: 'Team', route: '/team', root: 'root' };
     // makeDoc has component UserRow.
-    expect(componentNameError(doc, 'USERROW', null)).toBe(DUPLICATE_COMPONENT_ERROR);
-    expect(componentNameError(doc, 'Userrow', null)).toBe(DUPLICATE_COMPONENT_ERROR);
-    expect(componentNameError(doc, 'TEAM', null)).toBe(PAGE_NAME_CLASH_ERROR);
-    expect(componentNameError(doc, 'BUTTON', [UI_KIT_BUTTON])).toBe(PACK_NAME_CLASH_ERROR);
-    expect(componentNameError(doc, 'UserRows', null)).toBeNull();
+    expect(componentNameError(doc, 'USERROW')).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'Userrow')).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'TEAM')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'Teamviewprops')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'BUTTON')).toBe(PACK_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'UserRows')).toBeNull();
     // The default name steps past a case-folded clash too.
     doc.nodes.title = { ...doc.nodes.title!, meta: { name: 'userrow' } };
-    expect(defaultComponentName(doc, ['title'], null)).toBe('Userrow2');
+    expect(defaultComponentName(doc, ['title'])).toBe('Userrow2');
   });
 
   it('starts past a page’s or a pack component’s name', () => {
     const doc = makeDoc();
     doc.pages.title = { id: 'title', name: 'Title', route: '/title', root: 'root' };
-    expect(defaultComponentName(doc, ['title'], null)).toBe('Title2');
+    expect(defaultComponentName(doc, ['title'])).toBe('Title2');
     doc.nodes.title = { ...doc.nodes.title!, meta: { name: 'Button' } };
-    expect(defaultComponentName(doc, ['title'], [UI_KIT_BUTTON])).toBe('Button2');
+    expect(defaultComponentName(doc, ['title'])).toBe('Button2');
   });
 
   it('checks a prop name as a unique JS identifier', () => {
@@ -334,6 +345,26 @@ describe('block reasons', () => {
     // An empty events record is no event.
     doc.nodes.ko = { ...doc.nodes.ko!, events: {} };
     expect(extractBlockReason(doc, ['box'], getParent, true)).toBeNull();
+  });
+
+  it('blocks a binding in a descendant’s state or breakpoint layer', () => {
+    const hover = makeDoc();
+    hover.nodes.ko = { ...hover.nodes.ko!, states: { hover: { color: { bind: 'user.color' } } } };
+    expect(extractBlockReason(hover, ['box'], getParent, true)).toBe(EVENT_OR_BINDING_ERROR);
+    const mobile = makeDoc();
+    mobile.nodes.ko = {
+      ...mobile.nodes.ko!,
+      responsive: { mobile: { background: { bind: 'user.bg' } } },
+    };
+    expect(extractBlockReason(mobile, ['box'], getParent, true)).toBe(EVENT_OR_BINDING_ERROR);
+    // Fixed values in the same layers do not block.
+    const fixed = makeDoc();
+    fixed.nodes.ko = {
+      ...fixed.nodes.ko!,
+      states: { hover: { color: '#222222' } },
+      responsive: { mobile: { background: '#eeeeee' } },
+    };
+    expect(extractBlockReason(fixed, ['box'], getParent, true)).toBeNull();
   });
 
   it('treats an empty or vanished selection as nothing selected', () => {

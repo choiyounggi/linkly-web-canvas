@@ -45,6 +45,9 @@ export function ExtractComponentDialog({
   useEffect(() => {
     if (!editingAllowed) store.getState().close();
   }, [editingAllowed, store, request]);
+  // The store outlives the editor: a request left open would come back on the
+  // next mount, and while it is open the keymap ignores every key.
+  useEffect(() => () => store.getState().close(), [store]);
   if (request === null) return null;
   // A fresh form per opening.
   return <DialogBody key={request.id} request={request} onClose={() => store.getState().close()} />;
@@ -70,7 +73,7 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
     () => collectExposeCandidates(doc, request.ids, palette),
     [doc, request.ids, palette],
   );
-  const [name, setName] = useState(() => defaultComponentName(doc, request.ids, palette));
+  const [name, setName] = useState(() => defaultComponentName(doc, request.ids));
   const [checked, setChecked] = useState<ReadonlySet<number>>(new Set());
   const [propNames, setPropNames] = useState(() => candidates.map((c) => c.defaultName));
   const [failure, setFailure] = useState<ErrorText | null>(null);
@@ -80,7 +83,7 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
     nameRef.current?.select();
   }, []);
 
-  const nameError = componentNameError(doc, name, palette);
+  const nameError = componentNameError(doc, name);
   const chosen = candidates.flatMap((candidate, index) =>
     checked.has(index) ? [{ index, candidate, name: propNames[index] ?? '' }] : [],
   );
@@ -126,6 +129,9 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // The editor's keymap listens on window: keys pressed in the dialog stay in the dialog.
     event.stopPropagation();
+    // Escape during 한글 composition ends the composition, not the dialog.
+    // keyCode 229: Safari reports composition this way without isComposing.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       cancel();
@@ -135,7 +141,11 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
       const first = items[0];
       const last = items.at(-1);
       if (first === undefined || last === undefined) return;
-      if (event.shiftKey && document.activeElement === first) {
+      if (document.activeElement === dialogRef.current) {
+        // Focus on the box itself (after a click on the title): into the controls, not out.
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {

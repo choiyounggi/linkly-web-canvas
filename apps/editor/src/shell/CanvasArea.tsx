@@ -98,16 +98,26 @@ export function CanvasArea({
   // Tab can land in the frame. Focus then sits in the runtime's (cross-origin)
   // document: the iframe matches no :focus / :focus-visible and gets no focus
   // event; this window blurs with the iframe as its active element instead.
+  // A text edit (double-click) also moves focus in: it takes the ring away,
+  // and only a later blur into the frame (Tab) brings it back.
   const [frameFocused, setFrameFocused] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
-    const onBlur = () => setFrameFocused(document.activeElement === iframeRef.current);
+    const onBlur = () =>
+      setFrameFocused(
+        document.activeElement === iframeRef.current &&
+          selectionStore.getState().editingText === null,
+      );
     const onFocus = () => setFrameFocused(false);
     window.addEventListener('blur', onBlur);
     window.addEventListener('focus', onFocus);
+    const unsubscribe = selectionStore.subscribe((state, previous) => {
+      if (state.editingText !== null && previous.editingText === null) setFrameFocused(false);
+    });
     return () => {
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('focus', onFocus);
+      unsubscribe();
     };
   }, []);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -244,8 +254,7 @@ export function CanvasArea({
                 src={src}
                 hidden={status === 'failed'}
                 style={{ pointerEvents: editingText ? 'auto' : 'none' }}
-                // A text edit (double-click) also moves focus in: no ring for that.
-                data-focused={(frameFocused && !editingText) || undefined}
+                data-focused={frameFocused || undefined}
                 data-testid="canvas-frame"
               />
               {status === 'ready' && rootId !== null && (

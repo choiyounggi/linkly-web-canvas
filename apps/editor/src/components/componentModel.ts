@@ -19,7 +19,7 @@ import {
 import { isBind, isToken } from '../inspector/fields';
 import { HANDLER_ERROR, parseHandler, REQUIRED_ERROR } from '../inspector/parse';
 import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
-import { packManifest } from './packManifests';
+import { packComponentNames, packManifest } from './packManifests';
 
 type GetParent = (id: NodeId) => NodeId | undefined;
 
@@ -92,34 +92,31 @@ export function uniqueName(base: string, taken: (name: string) => boolean): stri
 // and Windows fold case (the IR's componentNamedLike does the same).
 const fold = (name: string): string => name.toLowerCase();
 
-/** The component names generated code gives the pages (code generator's rule and page order), folded. */
-const pageComponentNames = (doc: CanvasDocument): Set<string> =>
+/**
+ * The names a page's file declares, folded: the page component and its
+ * `<Page>View` / `<Page>ViewProps` (the code generator's rule and page order).
+ */
+const pageFileNames = (doc: CanvasDocument): Set<string> =>
   new Set(
     Object.keys(doc.pages)
       .sort(byCodeUnit)
-      .map((key, index) => fold(pageComponentName((doc.pages[key] as Page).name, index + 1))),
+      .flatMap((key, index) => {
+        const name = pageComponentName((doc.pages[key] as Page).name, index + 1);
+        return [name, `${name}View`, `${name}ViewProps`].map(fold);
+      }),
   );
 
-/** The names pack components are imported under in generated code, folded. */
-const packComponentNames = (palette: readonly PaletteEntry[] | null): Set<string> =>
-  new Set(
-    (palette ?? []).map((entry) =>
-      fold(packManifest(entry.pack, entry.name)?.exportName ?? entry.name),
-    ),
-  );
+/** The pack component names generated code imports, folded; from the manifests, so known before the runtime is. */
+const FOLDED_PACK_NAMES: ReadonlySet<string> = new Set(packComponentNames.map(fold));
 
 /**
  * The name the dialog starts with: one node's label in PascalCase (else
  * "Component"), with 2, 3, … added while componentNameError refuses it.
  */
-export function defaultComponentName(
-  doc: CanvasDocument,
-  ids: readonly NodeId[],
-  palette: readonly PaletteEntry[] | null,
-): string {
+export function defaultComponentName(doc: CanvasDocument, ids: readonly NodeId[]): string {
   const only = ids.length === 1 ? doc.nodes[ids[0] as NodeId] : undefined;
   const base = (only && toPascalCase(nodeLabel(only, doc.components))) || 'Component';
-  return uniqueName(base, (name) => componentNameError(doc, name, palette) !== null);
+  return uniqueName(base, (name) => componentNameError(doc, name) !== null);
 }
 
 export const COMPONENT_NAME_ERROR = '영문 대문자로 시작하고 영문·숫자만 쓰세요';
@@ -132,18 +129,14 @@ export const RESERVED_PROP_ERROR = '예약된 이름이라 쓸 수 없습니다'
 /**
  * Why `name` cannot name a new component, or null when it can: not
  * PascalCase, another component's name, or a name generated code already
- * gives a page or a pack component in `palette` (COMPONENT_NAME_COLLISION),
+ * declares in a page file or imports from a pack (COMPONENT_NAME_COLLISION),
  * each compared without case.
  */
-export function componentNameError(
-  doc: CanvasDocument,
-  name: string,
-  palette: readonly PaletteEntry[] | null,
-): string | null {
+export function componentNameError(doc: CanvasDocument, name: string): string | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return COMPONENT_NAME_ERROR;
   if (componentNamedLike(doc, name) !== undefined) return DUPLICATE_COMPONENT_ERROR;
-  if (pageComponentNames(doc).has(fold(name))) return PAGE_NAME_CLASH_ERROR;
-  return packComponentNames(palette).has(fold(name)) ? PACK_NAME_CLASH_ERROR : null;
+  if (pageFileNames(doc).has(fold(name))) return PAGE_NAME_CLASH_ERROR;
+  return FOLDED_PACK_NAMES.has(fold(name)) ? PACK_NAME_CLASH_ERROR : null;
 }
 
 /**

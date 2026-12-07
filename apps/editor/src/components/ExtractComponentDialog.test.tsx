@@ -7,7 +7,8 @@ import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { frame, text } from '../store/testDocument';
-import { createExtractDialogStore } from './componentActions';
+import { installKeymap } from '../shell/keymap';
+import { createExtractDialogStore, extractDialogStore } from './componentActions';
 import { ExtractComponentDialog } from './ExtractComponentDialog';
 
 vi.mock('@linkly/ir', async (importOriginal) => {
@@ -53,7 +54,7 @@ function setup({ ids = ['a', 'b', 'c'], allowed = true, doc = makeDoc() } = {}) 
       </EditorStoreProvider>
     </EditingAllowedContext>
   );
-  const { rerender } = render(tree(allowed));
+  const { rerender, unmount } = render(tree(allowed));
   act(() => dialog.getState().open(ids));
   return {
     editor,
@@ -61,6 +62,7 @@ function setup({ ids = ['a', 'b', 'c'], allowed = true, doc = makeDoc() } = {}) 
     dialog,
     opener,
     setAllowed: (editingAllowed: boolean) => rerender(tree(editingAllowed)),
+    unmount,
     before: structuredClone(doc),
     user: userEvent.setup(),
   };
@@ -256,7 +258,10 @@ describe('ExtractComponentDialog', () => {
     expect(fireEvent.mouseDown(screen.getByRole('heading'))).toBe(false);
     expect(fireEvent.mouseDown(screen.getByTestId('extract-dialog-backdrop'))).toBe(false);
     expect(fireEvent.mouseDown(nameField())).toBe(true);
+    expect(document.activeElement).toBe(nameField());
     await user.click(screen.getByText('밖에서 바꿀 수 있는 값'));
+    // The control that had focus keeps it (not the page, not the box).
+    expect(document.activeElement).toBe(nameField());
     expect(dialog.contains(document.activeElement)).toBe(true);
     await user.click(screen.getByText('Title · 글자'));
     expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Title · 글자' }).checked).toBe(
@@ -264,19 +269,73 @@ describe('ExtractComponentDialog', () => {
     );
   });
 
-  it('keeps its keys from the window keymap and cycles Tab inside', async () => {
+  it('cycles Tab inside', async () => {
     const { user } = setup({ ids: ['a'] });
-    const onWindowKey = vi.fn();
-    window.addEventListener('keydown', onWindowKey);
-    await user.keyboard('{Control>}z{/Control}');
-    expect(onWindowKey).not.toHaveBeenCalled();
-    window.removeEventListener('keydown', onWindowKey);
-
     // Focus order: name, checkbox, 취소, 만들기 (the unchecked name field is disabled).
     createButton().focus();
     await user.tab();
     expect(document.activeElement).toBe(nameField());
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(createButton());
+  });
+
+  it('sends Tab from the box itself to the first control and Shift+Tab to the last', async () => {
+    const { user } = setup({ ids: ['a'] });
+    const dialog = screen.getByRole('dialog');
+    await user.click(screen.getByRole('heading', { name: '컴포넌트로 만들기' }));
+    // Focus taken off a control lands on the box (the dialog's blur guard).
+    act(() => nameField().blur());
+    expect(document.activeElement).toBe(dialog);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(createButton());
+    act(() => dialog.focus());
+    await user.tab();
+    expect(document.activeElement).toBe(nameField());
+  });
+
+  it('leaves Escape to 한글 composition, then closes on a plain Escape', async () => {
+    const { user, dialog } = setup({ ids: ['a'] });
+    await user.clear(nameField());
+    await user.type(nameField(), 'Card');
+    fireEvent.keyDown(nameField(), { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(nameField(), { key: 'Escape', keyCode: 229 });
+    expect(dialog.getState().request).not.toBeNull();
+    expect(nameField().value).toBe('Card');
+    fireEvent.keyDown(nameField(), { key: 'Escape' });
+    expect(dialog.getState().request).toBeNull();
+  });
+
+  it('clears its store when unmounted while open', () => {
+    const { dialog, unmount } = setup({ ids: ['a'] });
+    expect(dialog.getState().request).not.toBeNull();
+    unmount();
+    expect(dialog.getState().request).toBeNull();
+  });
+});
+
+describe('the window keymap while the dialog is open', () => {
+  it('ignores ⌘Z sent with focus on the page, by the open request alone', () => {
+    const undo = vi.fn();
+    const uninstall = installKeymap(window, () => ({ undo }));
+    render(
+      <EditorStoreProvider store={createEditorStore({ doc: makeDoc() })}>
+        <ExtractComponentDialog />
+      </EditorStoreProvider>,
+    );
+    try {
+      act(() => extractDialogStore.getState().open(['a']));
+      expect(screen.getByRole('dialog')).toBeTruthy();
+      // Not through the dialog's own key handler: straight from the page body to window.
+      expect(fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true })).toBe(
+        true,
+      );
+      expect(undo).not.toHaveBeenCalled();
+      act(() => extractDialogStore.getState().close());
+      fireEvent.keyDown(document.body, { key: 'z', code: 'KeyZ', ctrlKey: true });
+      expect(undo).toHaveBeenCalledTimes(1);
+    } finally {
+      uninstall();
+      act(() => extractDialogStore.getState().close());
+    }
   });
 });

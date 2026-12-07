@@ -205,7 +205,11 @@ describe('EditorShell', () => {
     const before = store.getState().doc;
 
     // A click on the title keeps focus in the dialog instead of handing it to the page.
+    const nameInput = screen.getByRole('textbox', { name: '이름' });
+    expect(document.activeElement).toBe(nameInput);
     await user.click(screen.getByRole('heading', { name: '컴포넌트로 만들기' }));
+    // The name field keeps focus: not the page, not the dialog box.
+    expect(document.activeElement).toBe(nameInput);
     expect(dialog.contains(document.activeElement)).toBe(true);
     await user.keyboard('{Delete}{Meta>}z{/Meta}{ArrowRight}{ArrowDown}');
     // Keys sent to the page itself, as if focus had left the dialog.
@@ -260,6 +264,43 @@ describe('EditorShell', () => {
     expect(detachErrorStore.getState().errors).toEqual({});
     act(() => selectionStore.getState().select(['inst']));
     expect(screen.queryByRole('alert')).toBeNull();
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('closes the dialog and forgets 분리 failures when unmounted, so a new editor gets its keys', () => {
+    const first = render(
+      <EditorStoreProvider store={createEditorStore({ doc: componentDoc() })}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(extractDialogStore.getState().request).not.toBeNull();
+    act(() => detachErrorStore.getState().report('inst', { message: '분리하지 못했습니다' }));
+    first.unmount();
+    expect(extractDialogStore.getState().request).toBeNull();
+    expect(detachErrorStore.getState().errors).toEqual({});
+
+    // A new editor (another route): no dialog, and Delete works.
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    fireEvent.keyDown(document.body, { key: 'Delete', code: 'Delete' });
+    expect(store.getState().doc.nodes.t1).toBeUndefined();
     act(() => {
       selectionStore.getState().clear();
       canvasStore.setState(initialCanvasState());
