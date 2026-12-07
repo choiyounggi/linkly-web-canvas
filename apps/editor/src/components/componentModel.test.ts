@@ -18,6 +18,7 @@ import {
   PAGE_NAME_CLASH_ERROR,
   propNameError,
   RESERVED_PROP_ERROR,
+  targetLabel,
   toCamelCase,
   toPascalCase,
   uniqueName,
@@ -228,6 +229,32 @@ describe('collectExposeCandidates', () => {
   });
 });
 
+describe('targetLabel', () => {
+  it('names an exposed value the way the dialog labels its candidate', () => {
+    const doc = makeDoc();
+    const labels = collectExposeCandidates(doc, ['s'], [WIDGET]).map((c) => c.label);
+    expect(targetLabel(doc, { node: 'title', field: 'text' }, [WIDGET])).toBe(labels[0]);
+    expect(targetLabel(doc, { node: 'w', field: 'props.label' }, [WIDGET])).toBe('Widget · 글자');
+    expect(targetLabel(doc, { node: 'box', field: 'style.background' }, null)).toBe(
+      'Stack · 배경색',
+    );
+  });
+
+  it('falls back to the prop or field name when nothing names it', () => {
+    const doc = makeDoc();
+    expect(targetLabel(doc, { node: 'w', field: 'props.variant' }, null)).toBe('Widget · variant');
+    expect(targetLabel(doc, { node: 'box', field: 'style.paddingTop' }, null)).toBe(
+      'Stack · style.paddingTop',
+    );
+  });
+
+  it('says the node is gone when its target is missing', () => {
+    expect(targetLabel(makeDoc(), { node: 'nope', field: 'text' }, null)).toBe(
+      '(없는 노드) · text',
+    );
+  });
+});
+
 describe('component and prop names', () => {
   it('starts from one node’s label in PascalCase, else Component, numbered past taken names', () => {
     const doc = makeDoc();
@@ -245,6 +272,16 @@ describe('component and prop names', () => {
     expect(componentNameError(doc, 'User Row')).toBe(COMPONENT_NAME_ERROR);
     expect(componentNameError(doc, '')).toBe(COMPONENT_NAME_ERROR);
     expect(componentNameError(doc, 'UserRow')).toBe(DUPLICATE_COMPONENT_ERROR);
+  });
+
+  it('lets a component keep its own name or change only its case when renamed', () => {
+    const doc = makeDoc();
+    expect(componentNameError(doc, 'UserRow', 'c_row')).toBeNull();
+    expect(componentNameError(doc, 'Userrow', 'c_row')).toBeNull();
+    // Another component, or the page and pack rules, still refuse it.
+    expect(componentNameError(doc, 'UserRow', 'c_other')).toBe(DUPLICATE_COMPONENT_ERROR);
+    expect(componentNameError(doc, 'Home', 'c_row')).toBe(PAGE_NAME_CLASH_ERROR);
+    expect(componentNameError(doc, 'userRow', 'c_row')).toBe(COMPONENT_NAME_ERROR);
   });
 
   it('refuses the names a page file declares: the page, <Page>View and <Page>ViewProps', () => {
