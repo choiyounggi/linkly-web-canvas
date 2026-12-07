@@ -2,11 +2,17 @@ import type { CanvasDocument, CanvasNode } from '@linkly/ir';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { componentDocument } from '../canvas/componentTestDocument';
 import { selectionStore } from '../selection/selectionStore';
 import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
 import type { CodegenClient, GenerateOutcome } from './codegenClient';
-import { CodePanel, type CodePanelBlock } from './CodePanel';
+import {
+  CodePanel,
+  COMPONENT_NOT_GENERATED,
+  componentFilePath,
+  type CodePanelBlock,
+} from './CodePanel';
 import type { CodeFile, CodegenFailure } from './protocol';
 
 const file = (path: string, content = `// ${path}`, kind: CodeFile['kind'] = 'generated') => ({
@@ -349,5 +355,43 @@ describe('CodePanel cause node label', () => {
     renderPanel(client, { doc: { ...doc, nodes: { ...doc.nodes, b: named } } });
     await screen.findByRole('alert');
     expect(screen.getByTestId('codeview-error-node').textContent).toBe('원인 노드: 로그인 상자');
+  });
+});
+
+describe('CodePanel on a component original', () => {
+  const ROW_FILE = 'src/components/UserRow/UserRow.tsx';
+  const VIEWS = { page_home: 'src/pages/Home/Home.view.tsx' };
+
+  it('opens the component file by default, and the page view again back on the page', async () => {
+    const { client } = fakeClient(success([...PAGE_FILES, file(ROW_FILE)], VIEWS));
+    const { store } = renderPanel(client, { doc: componentDocument() });
+    await waitFor(() => expect(shownPath()).toBe('src/pages/Home/Home.view.tsx'));
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(shownPath()).toBe(ROW_FILE);
+    expect(screen.getByTestId('codeview-status').textContent).toBe('');
+    act(() => void store.getState().setSurface({ kind: 'page' }));
+    expect(shownPath()).toBe('src/pages/Home/Home.view.tsx');
+  });
+
+  it('says no code was made for a component the page does not use, showing the page view', async () => {
+    const { client } = fakeClient(success(PAGE_FILES, VIEWS));
+    const { store } = renderPanel(client, { doc: componentDocument() });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    await waitFor(() => expect(shownPath()).toBe('src/pages/Home/Home.view.tsx'));
+    expect(screen.getByTestId('codeview-status').textContent).toBe(COMPONENT_NOT_GENERATED);
+    expect(COMPONENT_NOT_GENERATED).toBe(
+      '이 컴포넌트는 페이지에서 쓰이지 않아 코드가 만들어지지 않았습니다',
+    );
+  });
+
+  it('keeps a file the user chose when the surface changes', async () => {
+    const user = userEvent.setup();
+    const { client } = fakeClient(success([...PAGE_FILES, file(ROW_FILE)], VIEWS));
+    const { store } = renderPanel(client, { doc: componentDocument() });
+    await waitFor(() => expect(shownPath()).toBe('src/pages/Home/Home.view.tsx'));
+    await user.click(screen.getByRole('button', { name: 'src/App.tsx' }));
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(shownPath()).toBe('src/App.tsx');
+    expect(componentFilePath('UserRow')).toBe(ROW_FILE);
   });
 });

@@ -6,7 +6,8 @@ import {
   type CanvasStore,
   type RuntimeFailure,
 } from '../canvas/canvasStore';
-import { createRuntimeBridge, firstRootId } from '../canvas/runtimeBridge';
+import { isContainer } from '../canvas/geometry';
+import { createRuntimeBridge } from '../canvas/runtimeBridge';
 import { canvasRuntimeUrl, newNonce } from '../canvas/runtimeUrl';
 import { useCanvasController, type CanvasController } from '../canvas/useCanvasController';
 import {
@@ -16,9 +17,10 @@ import {
   type ViewStore,
 } from '../canvas/viewStore';
 import { selectionStore } from '../selection/selectionStore';
-import { useEditorStore, useEditorStoreApi } from '../store';
+import { surfaceRootId, useEditorStore, useEditorStoreApi } from '../store';
 import { BREAKPOINTS, type BreakpointId } from './breakpoints';
 import { useEditingAllowed } from './editingAllowed';
+import { SurfaceBanner } from './SurfaceBanner';
 import styles from './CanvasArea.module.css';
 
 /** The iframe is never shorter than this, so an empty page still has room to drop into. */
@@ -83,10 +85,14 @@ export function CanvasArea({
     editingAllowed,
   });
   const { commands, gesture, bridge: bridgeRef } = controller ?? ownController;
-  const rootId = useEditorStore((state) => firstRootId(state.doc));
+  const rootId = useEditorStore((state) => surfaceRootId(state.doc, state.surface));
   const isEmpty = useEditorStore((state) => {
-    const root = firstRootId(state.doc);
-    return root === null || (state.doc.nodes[root]?.children.length ?? 0) === 0;
+    const root = surfaceRootId(state.doc, state.surface);
+    const node = root === null ? undefined : state.doc.nodes[root];
+    if (node === undefined) return true;
+    // A component whose root is a leaf (one Text made into a component) is not empty.
+    if (state.surface.kind === 'component' && !isContainer(node)) return false;
+    return node.children.length === 0;
   });
   const status = useStore(canvasStore, (state) => state.status);
   const failure = useStore(canvasStore, (state) => state.failure);
@@ -229,6 +235,7 @@ export function CanvasArea({
           {Math.round(zoom * 100)}%
         </p>
       </div>
+      <SurfaceBanner onExit={() => commands.exitComponent()} />
       <div className={styles.viewport} ref={viewportRef} data-testid="canvas-viewport">
         <div className={styles.stage}>
           <div

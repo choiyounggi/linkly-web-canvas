@@ -9,7 +9,7 @@ import {
   type RuntimeMessage,
 } from '@linkly/canvas-runtime/protocol';
 import type { CanvasDocument, NodeId } from '@linkly/ir';
-import type { EditorStore } from '../store';
+import { surfaceRootId, type EditorStore } from '../store';
 import { initialCanvasState, type CanvasStore, type RuntimeFailure } from './canvasStore';
 
 export const READY_TIMEOUT_MS = 5000;
@@ -45,10 +45,6 @@ export interface RuntimeBridge {
   cancelTextEdit(): void;
   dispose(): void;
 }
-
-/** The page the canvas shows: the first one. Null when the document has no page. */
-export const firstRootId = (doc: CanvasDocument): NodeId | null =>
-  Object.values(doc.pages)[0]?.root ?? null;
 
 /**
  * A sandboxed iframe without allow-same-origin has an opaque origin, which
@@ -89,9 +85,9 @@ export function createRuntimeBridge({
   };
 
   const load = (): void => {
-    const { doc, docVersion } = store.getState();
+    const { doc, docVersion, surface } = store.getState();
     sentDoc = doc;
-    sentRoot = firstRootId(doc);
+    sentRoot = surfaceRootId(doc, surface);
     loadId += 1;
     // The old rects describe a document the runtime is about to replace.
     canvasStore.setState({ rects: {}, rectsVersion: 0 });
@@ -190,22 +186,35 @@ export function createRuntimeBridge({
   };
   win.addEventListener('message', onMessage);
 
+  /** Tells the runtime the root to draw, once per change: the page's or the edited component's. */
+  const syncRoot = (): void => {
+    const { doc, surface } = store.getState();
+    const root = surfaceRootId(doc, surface);
+    if (root === sentRoot) return;
+    sentRoot = root;
+    post({ type: 'setRoot', rootId: root });
+  };
+
   const stopOps = store.getState().subscribeOps((event) => {
     // 'commit' repeats ops that already went out one by one as 'dispatch'.
     if (!ready || event.source === 'commit') return;
     post({ type: 'applyOps', ops: event.ops, docVersion: event.docVersion });
     sentDoc = store.getState().doc;
-    const root = firstRootId(sentDoc);
-    if (root !== sentRoot) {
-      sentRoot = root;
-      post({ type: 'setRoot', rootId: root });
-    }
+    syncRoot();
   });
 
-  // loadDocument (open, reload after a conflict) replaces the doc without an op
-  // event and resets docVersion to 0: send the new one whole.
-  const stopStore = store.subscribe((state) => {
-    if (ready && state.docVersion === 0 && state.doc !== sentDoc) load();
+  const stopStore = store.subscribe((state, previous) => {
+    if (!ready) return;
+    // loadDocument (open, reload after a conflict) replaces the doc without an op
+    // event and resets docVersion to 0: send the new one whole.
+    if (state.docVersion === 0 && state.doc !== sentDoc) {
+      load();
+      return;
+    }
+    // Another surface over the doc the runtime has (setSurface, an undo that
+    // changes nothing). When ops changed the doc too, their event comes right
+    // after this and sends the root after them, so the runtime has the nodes first.
+    if (state.surface !== previous.surface && state.doc === sentDoc) syncRoot();
   });
 
   return {

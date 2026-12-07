@@ -1,11 +1,33 @@
 import { useLayoutEffect, useRef } from 'react';
-import { firstRootId } from '../canvas/runtimeBridge';
 import { EmptyState } from '../shell/EmptyState';
-import { useEditorStore } from '../store';
+import { surfaceIn, surfaceRootId, useEditorStore } from '../store';
 import { LayerTree } from './LayerTree';
+import styles from './LayersPanel.module.css';
 
-/** The 레이어 tab of the left panel: the node tree of the page the canvas shows. */
+/**
+ * The 레이어 tab of the left panel: the node tree the canvas shows, the page's
+ * or, while a component's original is edited, the component's under its name.
+ */
 export function LayersPanel() {
+  const doc = useEditorStore((state) => state.doc);
+  const surface = useEditorStore((state) => surfaceIn(state.doc, state.surface));
+  const component = surface.kind === 'component' ? doc.components[surface.id] : undefined;
+  const heading = component !== undefined && (
+    <p className={styles.surface} data-testid="layers-surface">
+      {component.name} 원본
+    </p>
+  );
+  return (
+    <div className={styles.panel}>
+      {heading}
+      <div className={styles.body}>
+        <SurfaceLayers rootId={surfaceRootId(doc, surface)} />
+      </div>
+    </div>
+  );
+}
+
+function SurfaceLayers({ rootId }: { rootId: string | null }) {
   const doc = useEditorStore((state) => state.doc);
   /** True while DOM focus is in the tree; kept by LayerTree, read here when the tree goes away. */
   const focusInTree = useRef(false);
@@ -18,7 +40,6 @@ export function LayersPanel() {
     emptyRef.current.focus();
   });
 
-  const rootId = firstRootId(doc);
   const root = rootId === null ? undefined : doc.nodes[rootId];
   if (rootId === null || root === undefined) {
     return (

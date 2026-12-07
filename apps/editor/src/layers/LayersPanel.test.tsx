@@ -2,6 +2,7 @@ import type { CanvasDocument, NodeId } from '@linkly/ir';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { componentDocument } from '../canvas/componentTestDocument';
 import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
@@ -564,5 +565,39 @@ describe('local instance rows', () => {
     await user.dblClick(within(row('i1')).getByText('UserRow'));
     await user.keyboard('{Enter}');
     expect(dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('LayersPanel on a component original', () => {
+  it('shows the component tree under "<name> 원본", without its root', () => {
+    const { store } = setup({ doc: componentDocument() });
+    expect(screen.queryByTestId('layers-surface')).toBeNull();
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
+    expect(rowIds()).toEqual(['name', 'box', 'inner']);
+  });
+
+  it('goes back to the page tree when the original is left or its component removed', () => {
+    const { store } = setup({ doc: componentDocument() });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    act(() => void store.getState().setSurface({ kind: 'page' }));
+    expect(screen.queryByTestId('layers-surface')).toBeNull();
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+    // A component that does not exist is refused: the page stays.
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'ghost' }));
+    expect(rowIds()).toEqual(['inst1', 'inst2', 'btn', 'label']);
+  });
+
+  it('shows the empty state under the name for an original whose root has no children', () => {
+    const doc = componentDocument();
+    doc.nodes['row'] = frame('row');
+    doc.components['cmp_row'] = { ...doc.components['cmp_row']!, props: [] };
+    for (const id of ['name', 'box', 'inner']) delete doc.nodes[id];
+    const { store } = setup({ doc });
+    act(() => void store.getState().setSurface({ kind: 'component', id: 'cmp_row' }));
+    expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
+    expect(screen.getByTestId('layers-empty')).toBeDefined();
+    expect(rowIds()).toEqual([]);
   });
 });

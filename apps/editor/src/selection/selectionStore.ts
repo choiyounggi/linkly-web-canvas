@@ -5,7 +5,7 @@
 import type { CanvasDocument, NodeId } from '@linkly/ir';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { EditorStore } from '../store';
+import { surfaceRootId, type EditorStore } from '../store';
 
 /** replace: only these ids. add: these ids too. toggle: flip each id. */
 export type SelectMode = 'replace' | 'add' | 'toggle';
@@ -22,6 +22,8 @@ export interface SelectionState {
   setEditingText(id: NodeId | null): void;
   /** Drops every id that is no longer a node of `doc`. */
   prune(doc: CanvasDocument): void;
+  /** Drops every selected, hovered or edited id `keep` says no to. */
+  keepOnly(keep: (id: NodeId) => boolean): void;
 }
 
 export type SelectionStore = StoreApi<SelectionState>;
@@ -76,22 +78,37 @@ export function createSelectionStore(): SelectionStore {
     },
 
     prune(doc) {
+      get().keepOnly((id) => Object.hasOwn(doc.nodes, id));
+    },
+
+    keepOnly(keep) {
       const { selected, hovered, editingText } = get();
-      const exists = (id: NodeId) => Object.hasOwn(doc.nodes, id);
-      const kept = selected.filter(exists);
+      const kept = selected.filter(keep);
       const changes: Partial<SelectionState> = {};
       if (kept.length !== selected.length) changes.selected = kept;
-      if (hovered !== null && !exists(hovered)) changes.hovered = null;
-      if (editingText !== null && !exists(editingText)) changes.editingText = null;
+      if (hovered !== null && !keep(hovered)) changes.hovered = null;
+      if (editingText !== null && !keep(editingText)) changes.editingText = null;
       if (Object.keys(changes).length > 0) set(changes);
     },
   }));
 }
 
+/** True when `id` is `root` or lies under it. */
+function isUnder(id: NodeId, root: NodeId, getParent: (id: NodeId) => NodeId | undefined) {
+  let current: NodeId | undefined = id;
+  for (let steps = 0; current !== undefined && steps < 10_000; steps++) {
+    if (current === root) return true;
+    current = getParent(current);
+  }
+  return false;
+}
+
 /**
  * Keeps `selection` free of deleted nodes: after every document change in
  * `editor` (an op, undo, redo, a loaded document) ids that no longer exist are
- * dropped. Returns the function that stops it.
+ * dropped. When the surface changes (into or out of a component's original,
+ * an undo that goes back to the other one, its component removed) ids outside
+ * the new surface's tree are dropped too. Returns the function that stops it.
  */
 export function bindSelectionToDocument(
   selection: SelectionStore,
@@ -100,6 +117,10 @@ export function bindSelectionToDocument(
   selection.getState().prune(editor.getState().doc);
   return editor.subscribe((state, previous) => {
     if (state.doc !== previous.doc) selection.getState().prune(state.doc);
+    if (state.surface !== previous.surface) {
+      const root = surfaceRootId(state.doc, state.surface);
+      selection.getState().keepOnly((id) => root !== null && isUnder(id, root, state.getParent));
+    }
   });
 }
 

@@ -188,6 +188,35 @@ describe('EditorShell', () => {
     });
   });
 
+  it('opens a selected local instance with Enter and leaves with Escape, selecting it again', () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => selectionStore.getState().select(['inst']));
+    fireEvent.keyDown(window, { key: 'Enter', code: 'Enter' });
+    expect(store.getState().surface).toEqual({ kind: 'component', id: 'c_row' });
+    expect(screen.getByTestId('surface-banner-text').textContent).toBe(
+      '컴포넌트 원본 편집 중 · UserRow · 인스턴스 1곳에 반영',
+    );
+    expect(screen.getByTestId('layers-surface').textContent).toBe('UserRow 원본');
+    // The selection was the page's instance: gone in the original.
+    expect(selectionStore.getState().selected).toEqual([]);
+
+    // Inside: Escape goes up from cr_t (cleared at the root), then out.
+    act(() => selectionStore.getState().select(['cr_t']));
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(selectionStore.getState().selected).toEqual([]);
+    expect(store.getState().surface.kind).toBe('component');
+    fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+    expect(store.getState().surface).toEqual({ kind: 'page' });
+    expect(selectionStore.getState().selected).toEqual(['inst']);
+    expect(screen.queryByTestId('surface-banner')).toBeNull();
+    act(() => selectionStore.getState().clear());
+  });
+
   it('keeps every key from the canvas while the dialog is open, wherever focus went', async () => {
     const store = createEditorStore({ doc: componentDoc() });
     render(

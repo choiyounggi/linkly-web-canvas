@@ -664,7 +664,8 @@ export function CanvasOverlay({
           toDoc(event.clientX, event.clientY),
           getParent,
         );
-        if (hit !== null) commands.startTextEdit(hit);
+        // A local instance opens its original; text and pack labels are edited in place.
+        if (hit !== null) commands.activate(hit);
       }}
     >
       {hoverRect && (

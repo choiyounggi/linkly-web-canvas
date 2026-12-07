@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { CanvasDndProvider } from '../canvas/CanvasDndProvider';
 import { canvasStore } from '../canvas/canvasStore';
 import { resolveCreatableEntry } from '../canvas/createNode';
+import { bindSurfaceSession, surfaceSessionStore } from '../canvas/surfaceSession';
 import { useCanvasController } from '../canvas/useCanvasController';
 import { viewStore } from '../canvas/viewStore';
 import { defaultCodegenClient, type CodegenClient } from '../codeview/codegenClient';
@@ -59,8 +60,17 @@ export function EditorShell({
     editingAllowed,
   });
   const leftPanel = useRef<LeftPanelHandle>(null);
-  // Deleted or reloaded nodes leave the selection.
+  // Deleted or reloaded nodes, and nodes outside a new surface, leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
+  // The banner's delete message lasts until the next change.
+  useEffect(() => {
+    const unbind = bindSurfaceSession(surfaceSessionStore, editorStore);
+    return () => {
+      unbind();
+      surfaceSessionStore.getState().setMessage(null);
+      surfaceSessionStore.getState().setEnteredFrom(null);
+    };
+  }, [editorStore]);
   // A 분리 failure belongs to the selection it was made in, and to this editor.
   useEffect(() => {
     const unsubscribe = selectionStore.subscribe((state, previous) => {
@@ -86,7 +96,7 @@ export function EditorShell({
       delete: () => commands.deleteSelection(),
       nudge: ({ key, large }) => commands.nudge(key, large),
       duplicate: () => commands.duplicate(),
-      editText: () => commands.startTextEdit(),
+      editText: () => commands.activate(),
       escape: () => commands.escape(),
       // Same rules as the property panel's buttons; canEdit() also covers editing being off.
       extractComponent: () => {
