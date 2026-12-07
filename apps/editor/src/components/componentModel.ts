@@ -37,8 +37,17 @@ export interface ExposeCandidate {
 
 const PREVIEW_MAX = 24;
 
-function preview(value: unknown): string {
-  const chars = [...(value === undefined ? '' : String(value)).replace(/\s+/g, ' ').trim()];
+/** A value as the user reads it: "토큰 <name>" for a token, "데이터 <path>" for a binding. */
+function shownValue(value: unknown): string {
+  if (value === undefined) return '';
+  if (isToken(value)) return `토큰 ${value.token}`;
+  if (isBind(value)) return `데이터 ${value.bind}`;
+  return String(value);
+}
+
+/** `value` as one line of at most 24 characters (an ellipsis when cut); "" for undefined. */
+export function preview(value: unknown): string {
+  const chars = [...shownValue(value).replace(/\s+/g, ' ').trim()];
   return chars.length > PREVIEW_MAX ? `${chars.slice(0, PREVIEW_MAX).join('')}…` : chars.join('');
 }
 
@@ -127,14 +136,18 @@ export const DUPLICATE_PROP_ERROR = '같은 이름이 이미 있습니다';
 export const RESERVED_PROP_ERROR = '예약된 이름이라 쓸 수 없습니다';
 
 /**
- * Why `name` cannot name a new component, or null when it can: not
- * PascalCase, another component's name, or a name generated code already
- * declares in a page file or imports from a pack (COMPONENT_NAME_COLLISION),
- * each compared without case.
+ * Why `name` cannot name a new component (or component `exceptId`, when
+ * renaming it), or null when it can: not PascalCase, another component's
+ * name, or a name generated code already declares in a page file or imports
+ * from a pack (COMPONENT_NAME_COLLISION), each compared without case.
  */
-export function componentNameError(doc: CanvasDocument, name: string): string | null {
+export function componentNameError(
+  doc: CanvasDocument,
+  name: string,
+  exceptId?: string,
+): string | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return COMPONENT_NAME_ERROR;
-  if (componentNamedLike(doc, name) !== undefined) return DUPLICATE_COMPONENT_ERROR;
+  if (componentNamedLike(doc, name, exceptId) !== undefined) return DUPLICATE_COMPONENT_ERROR;
   if (pageFileNames(doc).has(fold(name))) return PAGE_NAME_CLASH_ERROR;
   return FOLDED_PACK_NAMES.has(fold(name)) ? PACK_NAME_CLASH_ERROR : null;
 }
@@ -163,6 +176,37 @@ const findPackEntry = (
   if (node.kind !== 'instance' || component?.source !== 'pack') return undefined;
   return palette?.find((entry) => entry.pack === component.pack && entry.name === component.name);
 };
+
+/**
+ * What value `field` of `node` is called: 글자 for a text node's text, the
+ * pack prop's label (else its name), 배경색 / 글자색, else the field itself.
+ */
+function fieldLabel(
+  node: CanvasNode,
+  field: PropField,
+  palette: readonly PaletteEntry[] | null,
+): string {
+  if (field === 'text') return '글자';
+  if (field.startsWith('props.')) {
+    const prop = field.slice(6);
+    return findPackEntry(node, palette)?.props[prop]?.label ?? prop;
+  }
+  return STYLE_CANDIDATES.find(({ key }) => `style.${key}` === field)?.label ?? field;
+}
+
+/**
+ * "노드 이름 · 값 종류" for an exposed value, the rule the dialog's
+ * candidate rows use; "(없는 노드) · …" when the target node is gone.
+ */
+export function targetLabel(
+  doc: CanvasDocument,
+  target: { node: NodeId; field: PropField },
+  palette: readonly PaletteEntry[] | null,
+): string {
+  const node = doc.nodes[target.node];
+  if (node === undefined) return `(없는 노드) · ${target.field}`;
+  return `${nodeLabel(node, doc.components)} · ${fieldLabel(node, target.field, palette)}`;
+}
 
 /** Every node under the page roots, in document (pre-)order → its position. */
 function documentOrder(doc: CanvasDocument): Map<NodeId, number> {
@@ -228,29 +272,29 @@ export function collectExposeCandidates(
       pack !== undefined && packManifest(pack.pack, pack.name)?.style.target === 'className';
     const label = nodeLabel(node, doc.components);
     const stem = toCamelCase(label) || toCamelCase(node.kind) || 'value';
-    const add = (field: PropField, valueLabel: string, value: unknown, suffix: string) => {
+    const add = (field: PropField, value: unknown, suffix: string) => {
       const defaultName = uniqueName(`${stem}${suffix}`, (name) => names.has(name));
       names.add(defaultName);
       out.push({
         node: node.id,
         field,
-        label: `${label} · ${valueLabel}`,
+        label: `${label} · ${fieldLabel(node, field, palette)}`,
         preview: preview(value),
         defaultName,
       });
     };
-    if (node.kind === 'text') add('text', '글자', node.text, 'Text');
+    if (node.kind === 'text') add('text', node.text, 'Text');
     const entry = findPackEntry(node, palette);
     for (const [prop, spec] of Object.entries(entry?.props ?? {})) {
       const value = node.props[prop];
       if (!EXPOSABLE_PACK_TYPES.has(spec.type) || !isFixed(value)) continue;
       const shown = value ?? ('default' in spec ? spec.default : undefined);
-      add(`props.${prop}`, spec.label ?? prop, shown, toPascalCase(prop) || 'Prop');
+      add(`props.${prop}`, shown, toPascalCase(prop) || 'Prop');
     }
-    for (const { key, label: valueLabel, suffix } of STYLE_CANDIDATES) {
+    for (const { key, suffix } of STYLE_CANDIDATES) {
       const value = node.style[key];
       if (value === undefined || !isFixed(value) || styledByClassName || inLayer(key)) continue;
-      add(`style.${key}`, valueLabel, value, suffix);
+      add(`style.${key}`, value, suffix);
     }
   }
   return out;

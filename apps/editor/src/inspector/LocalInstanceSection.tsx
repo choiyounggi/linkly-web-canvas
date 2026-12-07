@@ -43,6 +43,7 @@ export function LocalInstanceSection({
   component: ComponentDef;
   dispatch: (op: Op) => void;
 }) {
+  const editor = useEditorStoreApi();
   const count = useEditorStore((state) => findInstances(state.doc, component.id).length);
   return (
     <section className={styles.section} aria-labelledby="inspector-props-title">
@@ -56,6 +57,15 @@ export function LocalInstanceSection({
         <p className={styles.hint} data-testid="inspector-instance-count">
           인스턴스 {count}곳
         </p>
+        {/* Not blocked by a lock: the lock is on this instance, not on the component. */}
+        <button
+          type="button"
+          className={styles.smallButton}
+          title="이 컴포넌트의 원본을 편집합니다"
+          onClick={() => editor.getState().setSurface({ kind: 'component', id: component.id })}
+        >
+          원본 편집
+        </button>
       </div>
       {component.props.length === 0 ? (
         <p className={styles.hint}>밖에서 바꿀 수 있는 값이 없습니다</p>

@@ -1,13 +1,16 @@
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useState, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
+import { EditorStoreProvider } from '../store';
 import { Palette, PALETTE_QUERY_MAX_LENGTH } from './Palette';
 import { staticPaletteSource, type PaletteSource } from './paletteSource';
 
 const ALL = staticPaletteSource.list().length;
 const itemNames = () => screen.queryAllByTestId('palette-item').map((item) => item.textContent);
 const search = () => screen.getByLabelText('컴포넌트 검색');
+/** The palette reads the document's components, so it needs a store (an empty document here). */
+const render = (ui: ReactElement) => rtlRender(ui, { wrapper: EditorStoreProvider });
 
 /** Palette keeps no query of its own; this plays the parent that owns it. */
 function renderPalette(source: PaletteSource) {

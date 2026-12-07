@@ -79,3 +79,55 @@
   cursor: grab;
   touch-action: none;
 }
+
+.localItems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.localRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.localRow > .item {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  text-align: left;
+}
+
+.itemName {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.itemDetail {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.editButton {
+  flex: none;
+  min-width: 44px;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.editButton:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-hover);
+}

@@ -1,10 +1,17 @@
 import { useDraggable } from '@dnd-kit/core';
+import { findInstances } from '@linkly/ir';
 import { useId, useMemo } from 'react';
+import { localEntryId } from '../canvas/createNode';
+import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { EmptyState } from '../shell/EmptyState';
+import { useEditorStore, useEditorStoreApi } from '../store';
 import { filterPalette, type PaletteEntry, type PaletteSource } from './paletteSource';
 import styles from './Palette.module.css';
 
 export const PALETTE_QUERY_MAX_LENGTH = 64;
+
+/** The heading of the document's own components, shown above every other group. */
+export const LOCAL_GROUP_TITLE = '이 프로젝트의 컴포넌트';
 
 /** What a palette item can do; without it items are shown but do nothing. */
 export interface PaletteActions {
@@ -20,8 +27,20 @@ export interface PaletteDragData {
   name: string;
 }
 
-function PaletteItem({ entry, actions }: { entry: PaletteEntry; actions?: PaletteActions }) {
-  const enabled = actions?.canCreate(entry.id) ?? false;
+function PaletteItem({
+  entry,
+  actions,
+  blockedReason,
+  detail,
+}: {
+  entry: PaletteEntry;
+  actions?: PaletteActions;
+  /** Why the item cannot be put here although `actions` could make it: disables it, shown as its title. */
+  blockedReason?: string | undefined;
+  /** A second line under the name. */
+  detail?: string;
+}) {
+  const enabled = (actions?.canCreate(entry.id) ?? false) && blockedReason === undefined;
   const data: PaletteDragData = { entryId: entry.id, name: entry.name };
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: `palette:${entry.id}`,
@@ -38,7 +57,10 @@ function PaletteItem({ entry, actions }: { entry: PaletteEntry; actions?: Palett
       data-entry-category={entry.category}
       {...attributes}
       {...listeners}
-      aria-disabled={actions !== undefined && !enabled ? true : undefined}
+      aria-disabled={
+        (actions !== undefined && !enabled) || blockedReason !== undefined || undefined
+      }
+      title={blockedReason}
       onKeyDown={(event) => {
         if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
         // Enter would also click the button; the click does nothing, but keep it to one action.
@@ -46,8 +68,67 @@ function PaletteItem({ entry, actions }: { entry: PaletteEntry; actions?: Palett
         if (enabled) actions?.insert(entry.id);
       }}
     >
-      {entry.name}
+      {detail === undefined ? (
+        entry.name
+      ) : (
+        <>
+          <span className={styles.itemName}>{entry.name}</span>
+          <span className={styles.itemDetail}>{detail}</span>
+        </>
+      )}
     </button>
+  );
+}
+
+/**
+ * The document's components, by name, each with its instance count and 편집
+ * (open its original). While a component's original is shown, the ones whose
+ * instance would make it contain itself are disabled.
+ */
+function LocalGroup({
+  entries,
+  headingId,
+  actions,
+}: {
+  entries: readonly PaletteEntry[];
+  headingId: string;
+  actions?: PaletteActions | undefined;
+}) {
+  const editor = useEditorStoreApi();
+  const doc = useEditorStore((state) => state.doc);
+  const surface = useEditorStore((state) => state.surface);
+  return (
+    <section className={styles.group} aria-labelledby={headingId} data-testid="palette-local">
+      <h2 id={headingId} className={styles.groupTitle}>
+        {LOCAL_GROUP_TITLE}
+      </h2>
+      <ul className={styles.localItems}>
+        {entries.map((entry) => {
+          const componentId = entry.id.slice('local:'.length);
+          const blocked =
+            surface.kind === 'component' && wouldContainItself(doc, surface.id, componentId);
+          return (
+            <li key={entry.id} className={styles.localRow}>
+              <PaletteItem
+                entry={entry}
+                {...(actions !== undefined && { actions })}
+                blockedReason={blocked ? CYCLE_ENTRY_TITLE : undefined}
+                detail={`인스턴스 ${findInstances(doc, componentId).length}`}
+              />
+              <button
+                type="button"
+                className={styles.editButton}
+                aria-label={`${entry.name} 편집`}
+                title="원본을 편집합니다"
+                onClick={() => editor.getState().setSurface({ kind: 'component', id: componentId })}
+              >
+                편집
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -68,6 +149,22 @@ export function Palette({
 }) {
   const entries = useMemo(() => source.list(), [source]);
   const groups = useMemo(() => filterPalette(entries, query), [entries, query]);
+  const components = useEditorStore((state) => state.doc.components);
+  const localEntries = useMemo(
+    () =>
+      Object.values(components)
+        .map((component) => ({
+          id: localEntryId(component.id),
+          name: component.name,
+          category: LOCAL_GROUP_TITLE,
+        }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+    [components],
+  );
+  const localShown = useMemo(
+    () => filterPalette(localEntries, query)[0]?.entries ?? [],
+    [localEntries, query],
+  );
   const inputId = useId();
   const groupIdPrefix = useId();
 
@@ -89,8 +186,11 @@ export function Palette({
           onChange={(event) => onQueryChange(event.target.value)}
         />
       </div>
-      {groups.length === 0 ? (
-        entries.length === 0 ? (
+      {localShown.length > 0 && (
+        <LocalGroup entries={localShown} headingId={`${groupIdPrefix}-local`} actions={actions} />
+      )}
+      {groups.length === 0 && localShown.length === 0 ? (
+        entries.length === 0 && localEntries.length === 0 ? (
           <EmptyState
             testId="palette-empty"
             title="사용할 수 있는 컴포넌트가 없습니다"

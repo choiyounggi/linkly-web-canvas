@@ -2,16 +2,7 @@
 // 만들기. It opens through extractDialogStore (⌘⌥K or the property panel's
 // button) and sends the plan as one dispatch, so one ⌘Z undoes it.
 import type { NodeId } from '@linkly/ir';
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent,
-  type KeyboardEvent,
-  type MouseEvent,
-} from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { selectionStore } from '../selection/selectionStore';
@@ -32,6 +23,7 @@ import {
   type ErrorText,
 } from './componentModel';
 import styles from './ExtractComponentDialog.module.css';
+import { useModal } from './useModal';
 
 /** Renders the dialog while `store` has a request. */
 export function ExtractComponentDialog({
@@ -53,18 +45,13 @@ export function ExtractComponentDialog({
   return <DialogBody key={request.id} request={request} onClose={() => store.getState().close()} />;
 }
 
-/** Clicks that do their own thing with focus; any other click in the dialog keeps focus where it is. */
-const FOCUS_TAKING = 'input, textarea, button, label, select';
-
-const FOCUSABLE = 'input:not(:disabled), button:not(:disabled), [tabindex="0"]';
-
 function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: () => void }) {
   const editor = useEditorStoreApi();
   const editingAllowed = useEditingAllowed();
   const titleId = useId();
   const nameId = useId();
   const nameErrorId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const { markClosing, backdropProps, dialogProps } = useModal();
   const nameRef = useRef<HTMLInputElement>(null);
   // Read once: the dialog is modal, so the document and the palette do not change under it.
   const [doc] = useState(() => editor.getState().doc);
@@ -94,11 +81,10 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
     if (error !== null) propErrors.set(entry.index, error);
   }
   const canCreate = editingAllowed && nameError === null && propErrors.size === 0;
-  // Set before closing moves focus out on purpose, so onBlur does not pull it back.
-  const closing = useRef(false);
 
   const cancel = () => {
-    closing.current = true;
+    // Before focus moves out on purpose, so the dialog does not pull it back.
+    markClosing();
     onClose();
     const back = request.returnFocus;
     if (back?.isConnected) back.focus();
@@ -119,74 +105,20 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
       setFailure(errorText(result.error, '컴포넌트를 만들지 못했습니다'));
       return;
     }
-    closing.current = true;
+    markClosing();
     onClose();
     // The canvas takes no focus itself: the page does, so the canvas keys (⌘Z, Delete) apply.
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // The editor's keymap listens on window: keys pressed in the dialog stay in the dialog.
-    event.stopPropagation();
-    // Escape during 한글 composition ends the composition, not the dialog.
-    // keyCode 229: Safari reports composition this way without isComposing.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      cancel();
-    } else if (event.key === 'Tab') {
-      // aria-modal: Tab cycles inside the dialog.
-      const items = [...(dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])];
-      const first = items[0];
-      const last = items.at(-1);
-      if (first === undefined || last === undefined) return;
-      if (document.activeElement === dialogRef.current) {
-        // Focus on the box itself (after a click on the title): into the controls, not out.
-        event.preventDefault();
-        (event.shiftKey ? last : first).focus();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-  };
-
-  // A click on the title, the padding or the backdrop would move focus to the
-  // page, where the editor's keys act on the canvas behind the dialog.
-  const onMouseDown = (event: MouseEvent<HTMLDivElement>) => {
-    if (!(event.target instanceof Element) || event.target.closest(FOCUS_TAKING) === null) {
-      event.preventDefault();
-    }
-  };
-
-  // Focus leaving the dialog any other way (a focused button disabled, a blur) comes back to it.
-  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (closing.current) return;
-    const next = event.relatedTarget;
-    if (next instanceof Node && dialogRef.current?.contains(next)) return;
-    dialogRef.current?.focus();
-  };
-
   return (
-    <div
-      className={styles.backdrop}
-      data-testid="extract-dialog-backdrop"
-      onMouseDown={onMouseDown}
-    >
+    <div className={styles.backdrop} data-testid="extract-dialog-backdrop" {...backdropProps}>
       <div
-        ref={dialogRef}
+        {...dialogProps(cancel)}
         className={styles.dialog}
-        role="dialog"
-        aria-modal="true"
         aria-labelledby={titleId}
-        tabIndex={-1}
         data-testid="extract-dialog"
-        onKeyDown={onKeyDown}
-        onBlur={onBlur}
       >
         <form
           className={styles.form}
@@ -274,7 +206,8 @@ function DialogBody({ request, onClose }: { request: ExtractRequest; onClose: ()
   );
 }
 
-function CandidateRow({
+/** One value that can be exposed: a check box, its label and value, and the prop name. Also used by the component panel. */
+export function CandidateRow({
   label,
   preview,
   checked,
