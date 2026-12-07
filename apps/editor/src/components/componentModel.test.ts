@@ -368,6 +368,26 @@ describe('block reasons', () => {
     expect(detachBlockReason(doc, 'inst', getParent, true)).toBe('잠긴 노드입니다');
   });
 
+  it('names a component original’s top node apart from the page root', () => {
+    const doc = makeDoc();
+    expect(extractBlockReason(doc, ['root'], getParent, true)).toBe(
+      '페이지 맨 바깥 요소는 컴포넌트로 만들 수 없습니다',
+    );
+    // cr is c_row's root: no parent, but not the page's.
+    expect(extractBlockReason(doc, ['cr'], getParent, true)).toBe(
+      '원본의 맨 위 요소는 컴포넌트로 만들 수 없습니다',
+    );
+    const inOriginal = (id: string) => (id === 'cr_t' ? 'cr' : getParent(id));
+    expect(extractBlockReason(doc, ['cr_t', 'cr'], inOriginal, true)).toBe(
+      '원본의 맨 위 요소는 컴포넌트로 만들 수 없습니다',
+    );
+    // An original whose top node is itself an instance of another component.
+    doc.components.c_wrap = { id: 'c_wrap', name: 'Wrap', root: 'inst', props: [] };
+    expect(detachBlockReason(doc, 'inst', () => undefined, true)).toBe(
+      '원본의 맨 위 요소는 분리할 수 없습니다',
+    );
+  });
+
   it('blocks a selection with an event or a data binding anywhere inside it', () => {
     const doc = makeDoc();
     // w (inside s) binds variant to data.

@@ -300,6 +300,12 @@ export function collectExposeCandidates(
   return out;
 }
 
+/** Why a node with no parent cannot be `verb`: a component original's top node, or the page's outermost one. */
+const rootReason = (doc: CanvasDocument, id: NodeId, verb: string): string =>
+  Object.values(doc.components).some((component) => component.root === id)
+    ? `원본의 맨 위 요소는 ${verb} 수 없습니다`
+    : `페이지 맨 바깥 요소는 ${verb} 수 없습니다`;
+
 /**
  * Why the selection cannot become a component, or null when the dialog may
  * open. Nodes that are not siblings are not refused here: the dialog says why.
@@ -313,9 +319,8 @@ export function extractBlockReason(
   if (!editingAllowed) return '프로젝트를 불러오는 동안에는 만들 수 없습니다';
   const ids = selected.filter((id) => doc.nodes[id] !== undefined);
   if (ids.length === 0) return '선택한 요소가 없습니다';
-  if (ids.some((id) => getParent(id) === undefined)) {
-    return '페이지 맨 바깥 요소는 컴포넌트로 만들 수 없습니다';
-  }
+  const root = ids.find((id) => getParent(id) === undefined);
+  if (root !== undefined) return rootReason(doc, root, '컴포넌트로 만들');
   if (ids.some((id) => isEffectivelyLocked(doc.nodes, getParent, id))) {
     return '잠긴 노드가 있습니다';
   }
@@ -359,7 +364,7 @@ export function detachBlockReason(
   if (!editingAllowed) return '프로젝트를 불러오는 동안에는 분리할 수 없습니다';
   if (localComponent(doc, doc.nodes[id]) === undefined)
     return '로컬 컴포넌트의 인스턴스가 아닙니다';
-  if (getParent(id) === undefined) return '페이지 맨 바깥 요소는 분리할 수 없습니다';
+  if (getParent(id) === undefined) return rootReason(doc, id, '분리할');
   if (isEffectivelyLocked(doc.nodes, getParent, id)) return '잠긴 노드입니다';
   return null;
 }

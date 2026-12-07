@@ -97,9 +97,15 @@ textarea.input {
 }
 
 .input:disabled,
-.checkbox:disabled,
-.smallButton:disabled {
+.checkbox:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Fading the whole button drops its text below 4.5:1; the muted color and a dashed border stay readable. */
+.smallButton:disabled {
+  border-style: dashed;
+  color: var(--color-text-muted);
   cursor: not-allowed;
 }
 
@@ -277,13 +283,6 @@ textarea.input {
   color: var(--color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* Fading the whole button drops its text below 4.5:1; the muted color and a dashed border stay readable. */
-.componentPanel .smallButton:disabled {
-  border-style: dashed;
-  color: var(--color-text-muted);
-  opacity: 1;
 }
 
 .exposeMore {
