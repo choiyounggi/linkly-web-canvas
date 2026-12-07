@@ -3,6 +3,12 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [react()],
+  // The code generator Worker (src/codeview/codegen.worker.ts) is a module worker.
+  worker: { format: 'es' },
+  // The dev dependency scan starts at index.html and does not follow `new Worker(...)`;
+  // without the worker as an entry, its first load finds typescript and prettier,
+  // re-optimizes and reloads the page (losing unsaved state).
+  optimizeDeps: { entries: ['index.html', 'src/codeview/codegen.worker.ts'] },
   server: {
     port: 5173,
     strictPort: true,

@@ -1,0 +1,166 @@
+// @vitest-environment node
+// Node, not jsdom: codegen hashes with Web Crypto, and fflate's Uint8Arrays must
+// share one realm with the test's.
+import type { CanvasDocument, CanvasNode } from '@linkly/ir';
+import { strFromU8, unzipSync } from 'fflate';
+import { afterEach, describe, expect, it } from 'vitest';
+import { smallDocument } from '../store/testDocument';
+import { handleRequest, toFailure, ZIP_ROOT } from './handleRequest';
+import type { CodegenResponse, GenerateSuccess, ZipSuccess } from './protocol';
+
+const button = (id: string, label: string, name = 'Button'): CanvasNode => ({
+  id,
+  kind: 'instance',
+  component: { source: 'pack', pack: '@linkly/ui-kit', name },
+  props: { label },
+  layout: { mode: 'none' },
+  style: {},
+  children: [],
+});
+
+/** smallDocument with a ui-kit Button (or `name`) as the root's last child. */
+function withButton(label: string, name?: string): CanvasDocument {
+  const doc = smallDocument();
+  const root = doc.nodes['root'] as CanvasNode;
+  return {
+    ...doc,
+    nodes: {
+      ...doc.nodes,
+      root: { ...root, children: [...root.children, 'btn'] },
+      btn: button('btn', label, name),
+    },
+  };
+}
+
+function generated(response: CodegenResponse): GenerateSuccess {
+  if (!response.ok || !('files' in response)) throw new Error(JSON.stringify(response));
+  return response;
+}
+
+function zipped(response: CodegenResponse): ZipSuccess {
+  if (!response.ok || !('zip' in response)) throw new Error(JSON.stringify(response));
+  return response;
+}
+
+const originalTz = process.env['TZ'];
+afterEach(() => {
+  if (originalTz === undefined) delete process.env['TZ'];
+  else process.env['TZ'] = originalTz;
+});
+
+describe('handleRequest generate', () => {
+  it('returns the project files sorted by path, and the page view file', async () => {
+    const response = generated(
+      await handleRequest({ id: 7, kind: 'generate', doc: withButton('Sign in') }),
+    );
+    expect(response.id).toBe(7);
+    const paths = response.files.map((file) => file.path);
+    expect(paths).toEqual([...paths].sort());
+    expect(paths).toContain('src/App.tsx');
+    expect(paths).toContain('src/design/components/Button.tsx');
+    expect(response.views).toEqual({ page_home: 'src/pages/Home/Home.view.tsx' });
+    const view = response.files.find((file) => file.path === 'src/pages/Home/Home.view.tsx');
+    expect(view?.content).toContain('Sign in');
+    expect(response.files.find((file) => file.path === 'index.html')?.kind).toBe('developer');
+  });
+
+  it('fails with the node for a component the registry does not have', async () => {
+    const response = await handleRequest({
+      id: 1,
+      kind: 'generate',
+      doc: withButton('x', 'Missing'),
+    });
+    expect(response).toEqual({
+      id: 1,
+      ok: false,
+      error: {
+        code: 'COMPONENT_NOT_FOUND',
+        message: expect.stringContaining('@linkly/ui-kit/Missing') as unknown as string,
+        nodeId: 'btn',
+      },
+    });
+  });
+
+  it('gives a document with no page the app files and no views', async () => {
+    const doc: CanvasDocument = { ...smallDocument(), pages: {}, nodes: {} };
+    const response = generated(await handleRequest({ id: 2, kind: 'generate', doc }));
+    expect(response.views).toEqual({});
+    expect(response.files.map((file) => file.path)).toContain('src/App.tsx');
+    expect(response.files.some((file) => file.path.endsWith('.view.tsx'))).toBe(false);
+  });
+
+  it('turns an unexpected throw into INTERNAL', async () => {
+    const response = await handleRequest({
+      id: 3,
+      kind: 'generate',
+      doc: null as unknown as CanvasDocument,
+    });
+    expect(response.ok).toBe(false);
+    expect(!response.ok && response.error.code).toBe('INTERNAL');
+    expect(toFailure('plain string')).toEqual({ code: 'INTERNAL', message: 'plain string' });
+  });
+
+  it('refuses a request kind it does not know', async () => {
+    const response = await handleRequest({
+      id: 4,
+      kind: 'other' as 'zip',
+      doc: smallDocument(),
+    });
+    expect(response).toEqual({
+      id: 4,
+      ok: false,
+      error: { code: 'INTERNAL', message: 'unknown request kind other' },
+    });
+  });
+});
+
+describe('handleRequest zip', () => {
+  it('zips every file under linkly-app/ with the generated package.json', async () => {
+    const doc = withButton('Sign in');
+    const files = generated(await handleRequest({ id: 1, kind: 'generate', doc })).files;
+    const { zip } = zipped(await handleRequest({ id: 2, kind: 'zip', doc }));
+    const entries = unzipSync(zip);
+    expect(Object.keys(entries).sort()).toEqual(files.map((f) => `${ZIP_ROOT}/${f.path}`).sort());
+    const pkg = JSON.parse(strFromU8(entries[`${ZIP_ROOT}/package.json`] as Uint8Array)) as {
+      dependencies: Record<string, string>;
+    };
+    expect(pkg.dependencies['react']).toBeDefined();
+    expect(pkg.dependencies['react-router']).toBeDefined();
+    expect(strFromU8(entries[`${ZIP_ROOT}/src/pages/Home/Home.view.tsx`] as Uint8Array)).toContain(
+      'Sign in',
+    );
+  });
+
+  it('gives the same bytes for the same document, in any time zone', async () => {
+    const doc = withButton('Same');
+    process.env['TZ'] = 'Asia/Seoul';
+    const first = zipped(await handleRequest({ id: 1, kind: 'zip', doc })).zip;
+    const second = zipped(await handleRequest({ id: 2, kind: 'zip', doc })).zip;
+    // West of Greenwich, 1980-01-01T00:00Z is still 1979: the local date must be used.
+    process.env['TZ'] = 'America/Los_Angeles';
+    const west = zipped(await handleRequest({ id: 3, kind: 'zip', doc })).zip;
+    expect(first.length).toBeGreaterThan(0);
+    expect(second).toEqual(first);
+    expect(west).toEqual(first);
+    // The first local header's DOS time and date: 00:00:00, 1980-01-01.
+    const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x04034b50);
+    expect(view.getUint16(10, true)).toBe(0);
+    expect(view.getUint16(12, true)).toBe((0 << 9) | (1 << 5) | 1);
+  });
+
+  it('fails the zip with the node for a component the registry does not have', async () => {
+    const response = await handleRequest({ id: 5, kind: 'zip', doc: withButton('x', 'Nope') });
+    expect(!response.ok && response.error).toMatchObject({
+      code: 'COMPONENT_NOT_FOUND',
+      nodeId: 'btn',
+    });
+  });
+
+  it('zips a document with no page', async () => {
+    const doc: CanvasDocument = { ...smallDocument(), pages: {}, nodes: {} };
+    const entries = unzipSync(zipped(await handleRequest({ id: 6, kind: 'zip', doc })).zip);
+    expect(Object.keys(entries)).toContain(`${ZIP_ROOT}/src/App.tsx`);
+    expect(Object.keys(entries).some((path) => path.includes('/pages/'))).toBe(false);
+  });
+});

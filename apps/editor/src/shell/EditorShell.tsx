@@ -4,6 +4,8 @@ import { canvasStore } from '../canvas/canvasStore';
 import { resolveCreatableEntry } from '../canvas/createNode';
 import { useCanvasController } from '../canvas/useCanvasController';
 import { viewStore } from '../canvas/viewStore';
+import { defaultCodegenClient, type CodegenClient } from '../codeview/codegenClient';
+import { ZipExportButton } from '../codeview/ZipExportButton';
 import type { PaletteActions } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
 import { useRuntimePaletteSource } from '../palette/runtimePaletteSource';
@@ -18,9 +20,9 @@ import { bindSelectionToDocument, selectionStore } from '../selection/selectionS
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { EditingAllowedContext, isEditingAllowed } from './editingAllowed';
-import { Inspector } from './Inspector';
 import { installKeymap } from './keymap';
 import { LeftPanel, type LeftPanelHandle } from './LeftPanel';
+import { RightPanel } from './RightPanel';
 import { TopBar } from './TopBar';
 import styles from './EditorShell.module.css';
 
@@ -28,11 +30,14 @@ import styles from './EditorShell.module.css';
 export function EditorShell({
   paletteSource,
   persistence,
+  codegenClient = defaultCodegenClient,
 }: {
   /** Defaults to the palette the canvas runtime announces (the static list until then). */
   paletteSource?: PaletteSource;
   /** Shows the save status and holds the canvas until the project is loaded. */
   persistence?: Persistence | undefined;
+  /** Makes the code tab's files and the zip. Defaults to the editor's code generator Worker. */
+  codegenClient?: CodegenClient;
 }) {
   const breakpoint = useEditorStore((state) => state.breakpoint);
   const setBreakpoint = useEditorStore((state) => state.setBreakpoint);
@@ -96,6 +101,7 @@ export function EditorShell({
               )
             }
             message={save !== null && <SaveMessages state={save} />}
+            actions={<ZipExportButton client={codegenClient} />}
           />
           <div className={styles.body}>
             <LeftPanel
@@ -108,7 +114,10 @@ export function EditorShell({
             ) : (
               <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
             )}
-            <Inspector />
+            <RightPanel
+              codegenClient={codegenClient}
+              codeBlocked={save === null || save.phase === 'ready' ? null : save.phase}
+            />
           </div>
         </div>
       </CanvasDndProvider>

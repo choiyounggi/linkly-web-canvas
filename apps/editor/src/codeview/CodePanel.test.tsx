@@ -1,0 +1,233 @@
+import type { CanvasDocument, CanvasNode } from '@linkly/ir';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { selectionStore } from '../selection/selectionStore';
+import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
+import { smallDocument } from '../store/testDocument';
+import type { CodegenClient, GenerateOutcome } from './codegenClient';
+import { CodePanel, type CodePanelBlock } from './CodePanel';
+import type { CodeFile, CodegenFailure } from './protocol';
+
+const file = (path: string, content = `// ${path}`, kind: CodeFile['kind'] = 'generated') => ({
+  path,
+  content,
+  kind,
+});
+
+const success = (files: CodeFile[], views: Record<string, string> = {}): GenerateOutcome => ({
+  id: 1,
+  ok: true,
+  files,
+  views,
+});
+const failure = (error: CodegenFailure): GenerateOutcome => ({ id: 1, ok: false, error });
+
+/** A client that answers each generate with the next queued outcome (the last one repeats). */
+function fakeClient(...outcomes: GenerateOutcome[]) {
+  const generate = vi.fn<(doc: CanvasDocument) => Promise<GenerateOutcome | null>>(async () =>
+    outcomes.length > 1 ? (outcomes.shift() as GenerateOutcome) : (outcomes[0] ?? null),
+  );
+  const client: CodegenClient = { generate, zip: vi.fn() };
+  return { client, generate };
+}
+
+function renderPanel(
+  client: CodegenClient,
+  { doc = smallDocument(), active = true, blocked = null as CodePanelBlock } = {},
+) {
+  const store = createEditorStore();
+  store.getState().loadDocument(doc);
+  const view = render(
+    <EditorStoreProvider store={store}>
+      <CodePanel client={client} active={active} blocked={blocked} />
+    </EditorStoreProvider>,
+  );
+  const rerender = (props: { active?: boolean; blocked?: CodePanelBlock }) =>
+    view.rerender(
+      <EditorStoreProvider store={store}>
+        <CodePanel
+          client={client}
+          active={props.active ?? active}
+          blocked={props.blocked === undefined ? blocked : props.blocked}
+        />
+      </EditorStoreProvider>,
+    );
+  return { store, rerender };
+}
+
+const shownPath = () => screen.getByTestId('codeview-content').getAttribute('data-path');
+const filePaths = () => screen.getAllByTestId('codeview-file').map((b) => b.textContent);
+/** Renames the label node so the document changes. */
+const edit = (store: EditorStore, value: string) =>
+  act(() => {
+    store.getState().dispatch({ t: 'setText', id: 'label', text: value });
+  });
+
+const PAGE_FILES = [
+  file('index.html', '<html>', 'developer'),
+  file('src/App.tsx'),
+  file('src/pages/Home/Home.view.tsx', 'export function HomeView() {}'),
+];
+
+afterEach(() => {
+  act(() => selectionStore.getState().clear());
+});
+
+describe('CodePanel', () => {
+  it('shows "생성 중…", then the files in path order with the page view file open', async () => {
+    const { client, generate } = fakeClient(
+      success(PAGE_FILES, { page_home: 'src/pages/Home/Home.view.tsx' }),
+    );
+    renderPanel(client);
+    expect(screen.getByTestId('codeview-status').textContent).toBe('생성 중…');
+    expect(screen.getByTestId('codeview-status').getAttribute('aria-live')).toBe('polite');
+    await waitFor(() => expect(shownPath()).toBe('src/pages/Home/Home.view.tsx'));
+    expect(screen.getByTestId('codeview-status').textContent).toBe('');
+    expect(filePaths()).toEqual([
+      'index.html개발자 파일',
+      'src/App.tsx',
+      'src/pages/Home/Home.view.tsx',
+    ]);
+    expect(screen.getByTestId('codeview-content').textContent).toBe(
+      'export function HomeView() {}',
+    );
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the file clicked, and the first file once that file is gone', async () => {
+    const user = userEvent.setup();
+    const { client } = fakeClient(
+      success(PAGE_FILES, { page_home: 'src/pages/Home/Home.view.tsx' }),
+      success([file('index.html'), file('src/main.tsx')]),
+    );
+    const { store } = renderPanel(client);
+    await waitFor(() => expect(shownPath()).toBe('src/pages/Home/Home.view.tsx'));
+    await user.click(screen.getByRole('button', { name: 'src/App.tsx' }));
+    expect(shownPath()).toBe('src/App.tsx');
+    expect(screen.getByRole('button', { name: 'src/App.tsx' }).getAttribute('aria-current')).toBe(
+      'true',
+    );
+
+    edit(store, 'changed');
+    await waitFor(() => expect(filePaths()).toEqual(['index.html', 'src/main.tsx']));
+    expect(shownPath()).toBe('index.html');
+  });
+
+  it('regenerates 300 ms after the document changes, once for several quick edits', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, generate } = fakeClient(success(PAGE_FILES));
+      const { store } = renderPanel(client);
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(generate).toHaveBeenCalledTimes(1);
+      edit(store, 'a');
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      edit(store, 'ab');
+      await act(() => vi.advanceTimersByTimeAsync(299));
+      expect(generate).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(generate.mock.lastCall?.[0]).toBe(store.getState().doc);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows the failure with the node and selects it on 캔버스에서 선택, keeping the previous result', async () => {
+    const user = userEvent.setup();
+    const { client } = fakeClient(
+      success(PAGE_FILES),
+      failure({ code: 'COMPONENT_NOT_FOUND', message: 'node b is not registered', nodeId: 'b' }),
+      success([file('src/App.tsx')]),
+    );
+    const { store } = renderPanel(client);
+    await waitFor(() => expect(screen.queryAllByTestId('codeview-file')).toHaveLength(3));
+
+    edit(store, 'one');
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('node b is not registered')).toBeTruthy();
+    // nodeLabel: an unnamed column-stack frame is called Stack.
+    expect(screen.getByTestId('codeview-error-node').textContent).toBe('원인 노드: Stack');
+    expect(screen.getByTestId('codeview-previous').textContent).toBe('이전 결과');
+    expect(screen.getAllByTestId('codeview-file')).toHaveLength(3);
+    await user.click(within(alert).getByRole('button', { name: '캔버스에서 선택' }));
+    expect(selectionStore.getState().selected).toEqual(['b']);
+
+    edit(store, 'two');
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.queryByTestId('codeview-previous')).toBeNull();
+    expect(filePaths()).toEqual(['src/App.tsx']);
+  });
+
+  it('names a deleted cause node by id, with no select button and no previous result', async () => {
+    const { client } = fakeClient(
+      failure({ code: 'COMPONENT_NOT_FOUND', message: 'gone', nodeId: 'n_gone' }),
+    );
+    renderPanel(client);
+    const alert = await screen.findByRole('alert');
+    expect(screen.getByTestId('codeview-error-node').textContent).toBe(
+      '원인 노드: n_gone (지워짐)',
+    );
+    expect(within(alert).queryByRole('button')).toBeNull();
+    expect(screen.queryByTestId('codeview-previous')).toBeNull();
+    expect(screen.queryByTestId('codeview-file')).toBeNull();
+  });
+
+  it('shows a failure with no node as the message only', async () => {
+    const { client } = fakeClient(failure({ code: 'INTERNAL', message: 'Worker is not defined' }));
+    renderPanel(client);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('코드를 만들지 못했습니다Worker is not defined');
+    expect(screen.queryByTestId('codeview-error-node')).toBeNull();
+  });
+
+  it('shows a document with no page: the app files, the first one open', async () => {
+    const doc: CanvasDocument = { ...smallDocument(), pages: {}, nodes: {} };
+    const { client } = fakeClient(success([file('index.html'), file('src/App.tsx')]));
+    renderPanel(client, { doc });
+    await waitFor(() => expect(shownPath()).toBe('index.html'));
+    expect(filePaths()).toEqual(['index.html', 'src/App.tsx']);
+  });
+
+  it('shows an empty project (no files) without a file view', async () => {
+    const { client } = fakeClient(success([]));
+    renderPanel(client);
+    await waitFor(() => expect(screen.getByTestId('codeview-status').textContent).toBe(''));
+    expect(screen.queryByTestId('codeview-content')).toBeNull();
+  });
+
+  it('generates nothing while hidden, and starts when shown', async () => {
+    const { client, generate } = fakeClient(success(PAGE_FILES));
+    const { rerender } = renderPanel(client, { active: false });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(generate).not.toHaveBeenCalled();
+    rerender({ active: true });
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ['loading', '프로젝트를 불러오는 중입니다'],
+    ['failed', '문서를 불러오지 못했습니다.'],
+  ] as const)('generates nothing while the project is %s and says so', async (blocked, text) => {
+    const { client, generate } = fakeClient(success(PAGE_FILES));
+    renderPanel(client, { blocked });
+    expect(screen.getByTestId('codeview-blocked').textContent).toBe(text);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(generate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('codeview-file')).toBeNull();
+  });
+});
+
+describe('CodePanel cause node label', () => {
+  it('uses the node label (its name) for a node that still exists', async () => {
+    const doc = smallDocument();
+    const named: CanvasNode = { ...(doc.nodes['b'] as CanvasNode), meta: { name: '로그인 상자' } };
+    const { client } = fakeClient(
+      failure({ code: 'COMPONENT_NOT_FOUND', message: 'x', nodeId: 'b' }),
+    );
+    renderPanel(client, { doc: { ...doc, nodes: { ...doc.nodes, b: named } } });
+    await screen.findByRole('alert');
+    expect(screen.getByTestId('codeview-error-node').textContent).toBe('원인 노드: 로그인 상자');
+  });
+});

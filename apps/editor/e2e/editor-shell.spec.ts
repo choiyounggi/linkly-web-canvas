@@ -19,10 +19,12 @@ test.describe('editor shell', () => {
       'aria-expanded',
       'false',
     );
-    await expect(page.getByRole('tablist')).toHaveCount(0);
+    // The left panel's tabs; the right panel has its own (속성 | 코드).
+    const leftTabs = page.getByTestId('left-panel').getByRole('tablist');
+    await expect(leftTabs).toHaveCount(0);
 
     await page.keyboard.press('ControlOrMeta+Backslash');
-    await expect(page.getByRole('tablist')).toBeVisible();
+    await expect(leftTabs).toBeVisible();
     await expect(page.getByTestId('left-panel')).toHaveCSS('width', '260px');
   });
 

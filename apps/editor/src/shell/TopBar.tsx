@@ -10,9 +10,11 @@ interface TopBarProps {
   status?: ReactNode;
   /** Shown after the title; cut short with an ellipsis when space runs out. */
   message?: ReactNode;
+  /** Shown last on the right, e.g. the zip export button. */
+  actions?: ReactNode;
 }
 
-export function TopBar({ breakpoint, onBreakpointChange, status, message }: TopBarProps) {
+export function TopBar({ breakpoint, onBreakpointChange, status, message, actions }: TopBarProps) {
   const radioRefs = useRef(new Map<BreakpointId, HTMLButtonElement>());
 
   const onRadioKeyDown = (event: KeyboardEvent, index: number) => {
@@ -55,12 +57,7 @@ export function TopBar({ breakpoint, onBreakpointChange, status, message }: TopB
       </div>
       <div className={styles.actions}>
         {status}
-        <button type="button" className={styles.action} disabled title="준비 중">
-          코드 보기
-        </button>
-        <button type="button" className={styles.action} disabled title="준비 중">
-          내보내기
-        </button>
+        {actions}
       </div>
     </header>
   );
