@@ -17,6 +17,15 @@ const ALL_BREAKPOINTS: ReadonlySet<string> = new Set(['responsive']);
 /** pixelmatch's per-pixel colour threshold, and the most of the image that may differ. */
 export const PIXEL_THRESHOLD = 0.1;
 export const MAX_DIFF_RATIO = 0.005;
+/**
+ * Side of the square tiles also checked one by one, and the most of any one
+ * tile that may differ: a lost button is far under 0.5% of a large page but
+ * most of its tile.
+ */
+export const TILE_SIZE = 64;
+export const MAX_TILE_RATIO = 0.1;
+/** The colour pixelmatch paints a different pixel in its diff image (others are grey or yellow). */
+const DIFF_COLOR: [number, number, number] = [255, 0, 0];
 
 export const breakpointsOf = (fixture: string): BreakpointName[] =>
   ALL_BREAKPOINTS.has(fixture) ? ['desktop', 'tablet', 'mobile'] : ['desktop'];
@@ -77,8 +86,61 @@ export interface Diff {
   pixels: number;
   /** pixels / (width × height). */
   ratio: number;
+  /** The largest share of different pixels in one TILE_SIZE tile. */
+  maxTile: number;
   /** The diff image pixelmatch drew. */
   image: Image;
+}
+
+/**
+ * The largest share of different pixels (DIFF_COLOR) in any `tile` × `tile`
+ * square of a pixelmatch diff image; a tile cut off by the right or bottom
+ * edge counts over its own area.
+ */
+export function maxTileRatio(diff: Image, tile = TILE_SIZE): number {
+  if (!Number.isInteger(tile) || tile <= 0)
+    throw new Error(`tile size ${tile} is not a positive integer`);
+  let max = 0;
+  for (let top = 0; top < diff.height; top += tile) {
+    for (let left = 0; left < diff.width; left += tile) {
+      const right = Math.min(left + tile, diff.width);
+      const bottom = Math.min(top + tile, diff.height);
+      let count = 0;
+      for (let y = top; y < bottom; y++) {
+        for (let x = left; x < right; x++) {
+          const i = (y * diff.width + x) * 4;
+          if (
+            diff.data[i] === DIFF_COLOR[0] &&
+            diff.data[i + 1] === DIFF_COLOR[1] &&
+            diff.data[i + 2] === DIFF_COLOR[2]
+          ) {
+            count++;
+          }
+        }
+      }
+      max = Math.max(max, count / ((right - left) * (bottom - top)));
+    }
+  }
+  return max;
+}
+
+/**
+ * Whether `image` is blank: fewer than two different colours (an empty page,
+ * a page that never rendered). Comparing two blank images says nothing.
+ */
+export function isBlank(image: Image): boolean {
+  const data = image.data;
+  for (let i = 4; i + 3 < data.length; i += 4) {
+    if (
+      data[i] !== data[0] ||
+      data[i + 1] !== data[1] ||
+      data[i + 2] !== data[2] ||
+      data[i + 3] !== data[3]
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The top-left `width` × `height` of `image`. */
@@ -120,6 +182,8 @@ export function compareImages(a: Image, b: Image): Diff {
   const out = new Uint8Array(width * height * 4);
   const pixels = pixelmatch(crop(a, width, height), crop(b, width, height), out, width, height, {
     threshold: PIXEL_THRESHOLD,
+    diffColor: DIFF_COLOR,
+    aaColor: [255, 255, 0],
   });
   const image = { width, height, data: out };
   if (a.width !== b.width || a.height !== b.height) {
@@ -127,7 +191,7 @@ export function compareImages(a: Image, b: Image): Diff {
     const outside = total - width * height;
     throw new SizeMismatchError(a, b, (pixels + outside) / total, image);
   }
-  return { pixels, ratio: pixels / (width * height), image };
+  return { pixels, ratio: pixels / (width * height), maxTile: maxTileRatio(image), image };
 }
 
 export class SizeMismatchError extends Error {
@@ -146,13 +210,71 @@ export class SizeMismatchError extends Error {
   }
 }
 
-/** True when the ratio is within the limit (exactly MAX_DIFF_RATIO passes). */
-export const diffPasses = (ratio: number): boolean => ratio <= MAX_DIFF_RATIO;
+/**
+ * True when the whole image and every tile are within their limits (exactly
+ * MAX_DIFF_RATIO or MAX_TILE_RATIO passes).
+ */
+export const diffPasses = (ratio: number, maxTile: number): boolean =>
+  ratio <= MAX_DIFF_RATIO && maxTile <= MAX_TILE_RATIO;
 
 /** A ratio as a percentage with two decimals: 0.0012 → `0.12%`. */
 export const formatPercent = (ratio: number): string => `${(ratio * 100).toFixed(2)}%`;
 
 export type StepResult = 'ok' | 'fail' | 'skip';
+
+/** The project steps, in the order they run. */
+export const STEPS = ['install', 'tsc', 'build'] as const;
+export type StepName = (typeof STEPS)[number];
+export type Steps = Record<StepName, StepResult>;
+
+/**
+ * The log fields of the steps from the exit codes of those that ran, in
+ * STEPS order: exit 0 is `ok`, anything else (a signal or a spawn error gives
+ * null) is `fail`, and every step after a failure, or that did not run, is
+ * `skip`. Throws for more codes than steps or a code after a failure (the
+ * caller must stop at the first failure).
+ */
+export function stepFields(codes: readonly (number | null)[]): Steps {
+  if (codes.length > STEPS.length) {
+    throw new Error(`${codes.length} exit codes for ${STEPS.length} steps`);
+  }
+  const failedAt = codes.findIndex((code) => code !== 0);
+  if (failedAt !== -1 && failedAt < codes.length - 1) {
+    throw new Error(`a step ran after ${STEPS[failedAt]} failed`);
+  }
+  const steps: Steps = { install: 'skip', tsc: 'skip', build: 'skip' };
+  codes.forEach((code, index) => {
+    steps[STEPS[index] as StepName] = code === 0 ? 'ok' : 'fail';
+  });
+  return steps;
+}
+
+/** True when the next step may run: every step so far exited 0. */
+export const mayContinue = (codes: readonly (number | null)[]): boolean =>
+  codes.every((code) => code === 0);
+
+/**
+ * Whether a fixture passed: every step `ok`, at least one page compared, and
+ * every compared page within the limits.
+ */
+export function fixturePassed(steps: Steps, pages: readonly { ok: boolean }[]): boolean {
+  return (
+    STEPS.every((step) => steps[step] === 'ok') && pages.length > 0 && pages.every((p) => p.ok)
+  );
+}
+
+/**
+ * The summary line and the exit code of the run, from each fixture's result:
+ * exit 0 only when at least one fixture ran and all passed.
+ */
+export function summarize(results: readonly boolean[]): { line: string; exitCode: 0 | 1 } {
+  const passed = results.filter(Boolean).length;
+  const failed = results.length - passed;
+  return {
+    line: formatSummary(passed, failed),
+    exitCode: results.length > 0 && failed === 0 ? 0 : 1,
+  };
+}
 
 export interface LineFields {
   fixture: string;
@@ -161,21 +283,23 @@ export interface LineFields {
   install: StepResult;
   tsc: StepResult;
   build: StepResult;
-  /** A formatted percentage, or why there is none (`size`, `error`, `skip`). */
+  /** A formatted percentage, or why there is none (`blank`, `error`, `skip`). */
   diff: string;
+  /** The largest tile's formatted percentage, or why there is none. */
+  maxTile: string;
 }
 
 /**
  * One log line: `fixture=login page=Login bp=desktop install=ok tsc=ok
- * build=ok diff=0.12%`. A value with a space is quoted so the line stays
- * `key=value` pairs.
+ * build=ok diff=0.12% maxTile=1.20%`. A value with a space is quoted so the
+ * line stays `key=value` pairs.
  */
 export function formatLine(fields: LineFields): string {
   const value = (text: string): string => {
     if (text === '') throw new Error('a log field may not be empty');
     return /\s|"/.test(text) ? JSON.stringify(text) : text;
   };
-  return (['fixture', 'page', 'bp', 'install', 'tsc', 'build', 'diff'] as const)
+  return (['fixture', 'page', 'bp', 'install', 'tsc', 'build', 'diff', 'maxTile'] as const)
     .map((key) => `${key}=${value(fields[key])}`)
     .join(' ');
 }

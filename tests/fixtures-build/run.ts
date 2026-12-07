@@ -8,28 +8,28 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { PNG } from 'pngjs';
 import { loadMessageSchema, message } from '../../packages/canvas-runtime/src/protocol';
 import type { CanvasDocument } from '../../packages/ir/src/index';
+import { comparePage, type Captures, type PageResult } from './compare';
 import { loadFixture, pagesOf, writeFixtureProject, type PageInfo } from './generate';
 import {
   BREAKPOINT_WIDTHS,
   breakpointsOf,
-  compareImages,
-  diffPasses,
   FIXTURES,
+  fixturePassed,
   formatLine,
-  formatPercent,
-  formatSummary,
-  MAX_DIFF_RATIO,
+  mayContinue,
   screenshotName,
   selectFixtures,
-  SizeMismatchError,
+  stepFields,
+  STEPS,
+  summarize,
   tail,
   type BreakpointName,
-  type Image,
-  type StepResult,
+  type StepName,
+  type Steps,
 } from './lib';
+import { ensurePortFree } from './ports';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const HARNESS_FILE = fileURLToPath(new URL('./harness.html', import.meta.url));
@@ -51,7 +51,16 @@ const HARNESS_ORIGIN = `http://localhost:${HARNESS_PORT}`;
 const CANVAS_MIN_HEIGHT = 600;
 const STEP_TIMEOUT_MS = 300_000;
 const SERVER_START_TIMEOUT_MS = 60_000;
+/** How long a server must stay up after it first answers (a --strictPort clash exits at once). */
+const SERVER_ALIVE_CHECK_MS = 300;
+const APP_RENDER_TIMEOUT_MS = 10_000;
 const FAILED_OUTPUT_LINES = 40;
+
+const STEP_ARGS: Record<StepName, string[]> = {
+  install: ['install', '--ignore-workspace', '--no-frozen-lockfile'],
+  tsc: ['exec', 'tsc', '--noEmit'],
+  build: ['exec', 'vite', 'build'],
+};
 
 // Playwright is a dev dependency of the e2e suites, not of the root: load the
 // editor's copy. Its types do not resolve from here (TypeScript follows the
@@ -63,10 +72,17 @@ interface Screenshot {
 }
 interface Frame {
   evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
+  url(): string;
 }
 interface Page extends Frame {
   goto(url: string, options?: { waitUntil: 'load' | 'networkidle' }): Promise<unknown>;
   on(event: 'pageerror', listener: (error: Error) => void): void;
+  frames(): Frame[];
+  waitForFunction<A>(
+    fn: (arg: A) => boolean,
+    arg: A,
+    options: { timeout: number },
+  ): Promise<unknown>;
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   locator(selector: string): { screenshot(options: Screenshot): Promise<Buffer> };
   screenshot(options: Screenshot): Promise<Buffer>;
@@ -84,7 +100,7 @@ const { chromium } = requireFromEditor('@playwright/test') as {
   chromium: { launch(): Promise<Browser> };
 };
 
-/** The browser page's globals the evaluate callbacks use (this file has no DOM lib). */
+// The browser globals the evaluate callbacks use (this file has no DOM lib).
 type HarnessWindow = {
   loadCanvas(
     url: string,
@@ -93,8 +109,48 @@ type HarnessWindow = {
     min: number,
     load: unknown,
   ): Promise<number>;
+  settleCanvas(): Promise<number>;
 };
-type PageDocument = { document: { fonts: { ready: Promise<unknown> } } };
+type AssetImage = {
+  complete: boolean;
+  addEventListener(type: 'load' | 'error', listener: () => void, options: { once: true }): void;
+  decode(): Promise<void>;
+};
+type BrowserDocument = {
+  document: {
+    fonts: { ready: Promise<unknown> };
+    images: ArrayLike<AssetImage>;
+    getElementById(id: string): { childElementCount: number } | null;
+  };
+};
+
+/** In the page: resolves once its fonts are ready and every <img> has loaded (or failed) and decoded. */
+const waitForAssets = async (): Promise<void> => {
+  const { document } = globalThis as unknown as BrowserDocument;
+  await document.fonts.ready;
+  await Promise.all(
+    Array.from(document.images, async (image) => {
+      if (!image.complete) {
+        await new Promise<void>((resolve) => {
+          image.addEventListener('load', () => resolve(), { once: true });
+          image.addEventListener('error', () => resolve(), { once: true });
+        });
+      }
+      // A broken image cannot decode; it is drawn broken on both sides.
+      await image.decode().catch(() => undefined);
+    }),
+  );
+};
+
+/** Ends a process group (the child and everything it started); a gone group is fine. */
+function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
 
 interface StepRun {
   code: number | null;
@@ -102,7 +158,11 @@ interface StepRun {
   output: string;
 }
 
-/** Runs `command args` in `cwd` to completion, stdout and stderr together. */
+/**
+ * Runs `command args` in `cwd` to completion, stdout and stderr together, in
+ * its own process group: a timeout kills the group, so nothing pnpm started
+ * stays behind.
+ */
 function runStep(command: string, args: string[], cwd: string): Promise<StepRun> {
   const start = Date.now();
   return new Promise((resolve) => {
@@ -111,10 +171,11 @@ function runStep(command: string, args: string[], cwd: string): Promise<StepRun>
       cwd,
       env: process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
     });
     const timer = setTimeout(() => {
       output += `\n(killed after ${STEP_TIMEOUT_MS / 1000} s)\n`;
-      child.kill('SIGKILL');
+      killGroup(child, 'SIGKILL');
     }, STEP_TIMEOUT_MS);
     child.stdout.on('data', (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on('data', (chunk: Buffer) => (output += chunk.toString()));
@@ -137,17 +198,25 @@ interface Server {
 /** Every server this run started, so an interrupt can stop them too. */
 const servers = new Set<Server>();
 
+const alive = (child: ChildProcess): boolean =>
+  child.exitCode === null && child.signalCode === null;
+
 /**
  * Starts a long-running server in its own process group and waits until
- * `url` answers. Throws (after stopping it) when it exits or times out first.
+ * `url` answers. Throws when `port` is taken before it starts (an old server
+ * there would answer for it), and (after stopping it) when it exits, times
+ * out, or dies right after answering.
  */
 async function startServer(
+  purpose: string,
+  port: number,
   command: string,
   args: string[],
   cwd: string,
   url: string,
   env: NodeJS.ProcessEnv = {},
 ): Promise<Server> {
+  await ensurePortFree(port, purpose);
   let output = '';
   const child = spawn(command, args, {
     cwd,
@@ -160,34 +229,35 @@ async function startServer(
   const server: Server = { child, output: () => output };
   servers.add(server);
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null || child.signalCode !== null) break;
+  while (Date.now() < deadline && alive(child)) {
+    let answered = false;
     try {
-      const response = await fetch(url);
-      if (response.ok) return server;
+      answered = (await fetch(url)).ok;
     } catch {
       // Not listening yet.
+    }
+    if (answered) {
+      await new Promise((resolve) => setTimeout(resolve, SERVER_ALIVE_CHECK_MS));
+      if (alive(child)) return server;
+      break;
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   stopServer(server);
-  throw new Error(`${command} ${args.join(' ')} did not answer ${url}:\n${tail(output, 20)}`);
+  throw new Error(
+    `${purpose}: ${command} ${args.join(' ')} did not stay up answering ${url}:\n${tail(output, 20)}`,
+  );
 }
 
 /** Stops the server's whole process group (pnpm and the vite it started), nothing else. */
 function stopServer(server: Server): void {
   servers.delete(server);
-  const pid = server.child.pid;
-  if (pid === undefined || server.child.exitCode !== null) return;
-  try {
-    process.kill(-pid, 'SIGTERM');
-  } catch {
-    // Already gone.
-  }
+  killGroup(server.child, 'SIGTERM');
 }
 
 /** Serves harness.html at HARNESS_ORIGIN/harness.html (404 for anything else) until closed. */
 async function startHarness(): Promise<HttpServer> {
+  await ensurePortFree(HARNESS_PORT, 'canvas harness');
   const html = await readFile(HARNESS_FILE, 'utf8');
   const server = createHttpServer((request, response) => {
     if (request.method === 'GET' && request.url === '/harness.html') {
@@ -203,20 +273,16 @@ async function startHarness(): Promise<HttpServer> {
   return server;
 }
 
-const decode = (png: Buffer): Image => {
-  const { width, height, data } = PNG.sync.read(png);
-  return { width, height, data };
-};
-
-const encode = (image: Image): Buffer =>
-  PNG.sync.write(Object.assign(new PNG({ width: image.width, height: image.height }), image));
-
 /** The `load` message the editor's bridge sends, built and checked with the protocol module. */
 function loadMessage(doc: CanvasDocument, rootId: string) {
   return loadMessageSchema.parse(message({ type: 'load', doc, rootId, docVersion: 0, loadId: 1 }));
 }
 
-/** Screenshot of the page as the canvas runtime draws it, and the frame height used. */
+/**
+ * The page as the canvas runtime draws it: loaded through the harness, then,
+ * once the runtime frame's fonts and images are in, settled again (they may
+ * change its height) before the screenshot.
+ */
 async function captureCanvas(
   browser: Browser,
   doc: CanvasDocument,
@@ -225,13 +291,20 @@ async function captureCanvas(
 ): Promise<{ png: Buffer; height: number }> {
   const context = await browser.newContext({ viewport: { width, height: CANVAS_MIN_HEIGHT } });
   try {
-    const tab: Page = await context.newPage();
+    const tab = await context.newPage();
     await tab.goto(`${HARNESS_ORIGIN}/harness.html`);
     const load = loadMessage(doc, page.root);
-    const height = await tab.evaluate(
+    await tab.evaluate(
       ([url, nonce, w, min, msg]) =>
         (globalThis as unknown as HarnessWindow).loadCanvas(url, nonce, w, min, msg),
       [RUNTIME_URL, `fixtures-${Date.now()}`, width, CANVAS_MIN_HEIGHT, load] as const,
+    );
+    const frame = tab.frames().find((f) => f.url().startsWith(RUNTIME_URL));
+    if (frame === undefined) throw new Error('the harness has no canvas runtime frame');
+    await frame.evaluate(waitForAssets, undefined);
+    const height = await tab.evaluate(
+      () => (globalThis as unknown as HarnessWindow).settleCanvas(),
+      undefined,
     );
     await tab.setViewportSize({ width, height });
     const png = await tab.locator('#canvas').screenshot({ animations: 'disabled' });
@@ -241,11 +314,14 @@ async function captureCanvas(
   }
 }
 
-/** Full-page screenshot of the built app at `route`, `width` wide and at least `height` tall. */
+/**
+ * Full-page screenshot of the built app at `url`, `width` wide and at least
+ * `height` tall, once React has put something in #root and the page's fonts
+ * and images are in.
+ */
 async function captureApp(
   browser: Browser,
-  origin: string,
-  route: string,
+  url: string,
   width: number,
   height: number,
 ): Promise<Buffer> {
@@ -254,11 +330,15 @@ async function captureApp(
     const tab = await context.newPage();
     const errors: string[] = [];
     tab.on('pageerror', (error) => errors.push(error.message));
-    await tab.goto(`${origin}${route}`, { waitUntil: 'networkidle' });
-    await tab.evaluate(
-      () => (globalThis as unknown as PageDocument).document.fonts.ready.then(() => undefined),
+    await tab.goto(url, { waitUntil: 'networkidle' });
+    await tab.waitForFunction(
+      () =>
+        ((globalThis as unknown as BrowserDocument).document.getElementById('root')
+          ?.childElementCount ?? 0) > 0,
       undefined,
+      { timeout: APP_RENDER_TIMEOUT_MS },
     );
+    await tab.evaluate(waitForAssets, undefined);
     if (errors.length > 0) throw new Error(`the app threw: ${errors.join('; ')}`);
     return await tab.screenshot({ fullPage: true, animations: 'disabled' });
   } finally {
@@ -266,23 +346,14 @@ async function captureApp(
   }
 }
 
-interface Steps {
-  install: StepResult;
-  tsc: StepResult;
-  build: StepResult;
-}
-
-/** Install, type-check and build in `dir`; stops at the first failure (the rest are `skip`). */
+/** Install, type-check and build in `dir`; stops at the first step that does not exit 0. */
 async function buildProject(name: string, dir: string): Promise<Steps> {
-  const steps: Steps = { install: 'skip', tsc: 'skip', build: 'skip' };
-  const plan: [keyof Steps, string[]][] = [
-    ['install', ['install', '--ignore-workspace', '--no-frozen-lockfile']],
-    ['tsc', ['exec', 'tsc', '--noEmit']],
-    ['build', ['exec', 'vite', 'build']],
-  ];
-  for (const [step, args] of plan) {
+  const codes: (number | null)[] = [];
+  for (const step of STEPS) {
+    if (!mayContinue(codes)) break;
+    const args = STEP_ARGS[step];
     const run = await runStep('pnpm', args, dir);
-    steps[step] = run.code === 0 ? 'ok' : 'fail';
+    codes.push(run.code);
     console.log(
       `fixture=${name} step=${step} exit=${run.code ?? 'none'} time=${(run.ms / 1000).toFixed(1)}s`,
     );
@@ -290,47 +361,22 @@ async function buildProject(name: string, dir: string): Promise<Steps> {
       console.log(`--- last ${FAILED_OUTPUT_LINES} lines of pnpm ${args.join(' ')} ---`);
       console.log(tail(run.output, FAILED_OUTPUT_LINES));
       console.log('---');
-      return steps;
     }
   }
-  return steps;
+  return stepFields(codes);
 }
 
-/** Compares one page at one breakpoint; saves the three images when it fails. */
-async function comparePage(
-  browser: Browser,
+/** Saves a failed page's images next to its project. */
+async function saveImages(
   dir: string,
-  origin: string,
-  doc: CanvasDocument,
   page: PageInfo,
   bp: BreakpointName,
-): Promise<{ diff: string; ok: boolean; detail?: string }> {
-  const width = BREAKPOINT_WIDTHS[bp];
-  const canvas = await captureCanvas(browser, doc, page, width);
-  const app = await captureApp(browser, origin, page.route, width, canvas.height);
-  const save = async (diffImage: Image) => {
-    await writeFile(`${dir}/${screenshotName(page.name, bp, 'canvas')}`, canvas.png);
-    await writeFile(`${dir}/${screenshotName(page.name, bp, 'app')}`, app);
-    await writeFile(`${dir}/${screenshotName(page.name, bp, 'diff')}`, encode(diffImage));
-  };
-  try {
-    const result = compareImages(decode(canvas.png), decode(app));
-    const ok = diffPasses(result.ratio);
-    if (ok) return { diff: formatPercent(result.ratio), ok };
-    await save(result.image);
-    return {
-      diff: formatPercent(result.ratio),
-      ok,
-      detail: `over ${formatPercent(MAX_DIFF_RATIO)}: canvas, app and diff images saved in ${dir}`,
-    };
-  } catch (error) {
-    if (!(error instanceof SizeMismatchError)) throw error;
-    await save(error.image);
-    return {
-      diff: formatPercent(error.ratio),
-      ok: false,
-      detail: `size differs: canvas ${error.a.width}x${error.a.height}, app ${error.b.width}x${error.b.height}; images saved in ${dir}`,
-    };
+  images: NonNullable<PageResult['images']>,
+): Promise<void> {
+  await writeFile(`${dir}/${screenshotName(page.name, bp, 'canvas')}`, images.canvas);
+  await writeFile(`${dir}/${screenshotName(page.name, bp, 'app')}`, images.app);
+  if (images.diff !== undefined) {
+    await writeFile(`${dir}/${screenshotName(page.name, bp, 'diff')}`, images.diff);
   }
 }
 
@@ -342,17 +388,16 @@ async function verifyFixture(browser: Browser, name: string): Promise<boolean> {
   const steps = await buildProject(name, dir);
   const built = steps.build === 'ok';
   const rows = pages.flatMap((page) => breakpointsOf(name).map((bp) => ({ page, bp })));
-  if (rows.length === 0) {
-    console.log(`fixture=${name} has no pages: nothing to compare`);
-    return false;
-  }
-  let passed = built;
+  if (rows.length === 0) console.log(`fixture=${name} has no pages: nothing to compare`);
+  const results: { ok: boolean }[] = [];
   let preview: Server | undefined;
   try {
     const port = PREVIEW_BASE_PORT + FIXTURES.indexOf(name as (typeof FIXTURES)[number]);
     const origin = `http://localhost:${port}`;
     if (built) {
       preview = await startServer(
+        `preview of ${name}`,
+        port,
         'pnpm',
         ['exec', 'vite', 'preview', '--port', String(port), '--strictPort'],
         dir,
@@ -360,27 +405,36 @@ async function verifyFixture(browser: Browser, name: string): Promise<boolean> {
       );
     }
     for (const { page, bp } of rows) {
-      let diff = 'skip';
-      let detail: string | undefined;
+      let result: PageResult = { ok: false, diff: 'skip', maxTile: 'skip' };
       if (built) {
+        const captures: Captures = {
+          canvas: (width) => captureCanvas(browser, doc, page, width),
+          app: (url, width, height) => captureApp(browser, url, width, height),
+        };
         try {
-          const result = await comparePage(browser, dir, origin, doc, page, bp);
-          diff = result.diff;
-          detail = result.detail;
-          if (!result.ok) passed = false;
+          result = await comparePage(captures, {
+            origin,
+            route: page.route,
+            width: BREAKPOINT_WIDTHS[bp],
+          });
+          if (result.images !== undefined) await saveImages(dir, page, bp, result.images);
         } catch (error) {
-          diff = 'error';
-          detail = error instanceof Error ? error.message : String(error);
-          passed = false;
+          const detail = error instanceof Error ? error.message : String(error);
+          result = { ok: false, diff: 'error', maxTile: 'error', detail };
         }
       }
-      console.log(formatLine({ fixture: name, page: page.name, bp, ...steps, diff }));
-      if (detail !== undefined) console.log(`  ${detail}`);
+      results.push(result);
+      const { diff, maxTile } = result;
+      console.log(formatLine({ fixture: name, page: page.name, bp, ...steps, diff, maxTile }));
+      if (result.detail !== undefined) {
+        const saved = result.images === undefined ? '' : `; images saved in ${dir}`;
+        console.log(`  ${result.detail}${saved}`);
+      }
     }
   } finally {
     if (preview !== undefined) stopServer(preview);
   }
-  return passed;
+  return fixturePassed(steps, results);
 }
 
 export async function main(args: string[]): Promise<number> {
@@ -395,17 +449,24 @@ export async function main(args: string[]): Promise<number> {
   const stopAll = () => {
     for (const server of [...servers]) stopServer(server);
   };
-  process.once('SIGINT', () => {
-    stopAll();
-    process.exit(130);
-  });
-  let passed = 0;
-  let failed = 0;
+  // Ctrl-C and a CI cancel (SIGTERM) stop every server this run started.
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    process.once(signal, () => {
+      stopAll();
+      process.exit(code);
+    });
+  }
+  const results: boolean[] = [];
   let browser: Browser | undefined;
   let harness: HttpServer | undefined;
   try {
     harness = await startHarness();
     await startServer(
+      'canvas runtime',
+      RUNTIME_PORT,
       'pnpm',
       [
         '--filter',
@@ -428,18 +489,19 @@ export async function main(args: string[]): Promise<number> {
       } catch (error) {
         console.log(`fixture=${name} error: ${error instanceof Error ? error.message : error}`);
       }
-      if (ok) passed++;
-      else failed++;
+      results.push(ok);
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    failed = names.length - passed;
+    // Fixtures that never ran count as failed.
+    while (results.length < names.length) results.push(false);
   } finally {
     await browser?.close();
     harness?.close();
     stopAll();
   }
-  console.log(formatSummary(passed, failed));
+  const summary = summarize(results);
+  console.log(summary.line);
   console.log(`total time ${((Date.now() - started) / 1000).toFixed(1)}s`);
-  return failed === 0 ? 0 : 1;
+  return summary.exitCode;
 }

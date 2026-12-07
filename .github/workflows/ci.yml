@@ -107,5 +107,5 @@ jobs:
         if: failure()
         with:
           name: fixtures-screenshots
-          path: fixtures/out/**/*.png
+          path: fixtures/out/*/*.png
           retention-days: 7
