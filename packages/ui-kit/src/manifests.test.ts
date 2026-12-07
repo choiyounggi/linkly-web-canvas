@@ -49,6 +49,14 @@ const defaultProps = (manifest: ComponentManifest): Record<string, unknown> =>
     ),
   );
 
+/** `Component.prop` for every prop without a non-blank label. */
+const unlabelledProps = (list: ComponentManifest[]): string[] =>
+  list.flatMap((manifest) =>
+    Object.entries(manifest.props)
+      .filter(([, spec]) => (spec.label ?? '').trim() === '')
+      .map(([name]) => `${manifest.name}.${name}`),
+  );
+
 describe('ui-kit manifests', () => {
   it.each(Object.values(manifests))('$name passes componentManifestSchema', (manifest) => {
     expect(componentManifestSchema.safeParse(manifest).success).toBe(true);
@@ -63,6 +71,53 @@ describe('ui-kit manifests', () => {
       expect(manifest.description).toMatch(/^[^\n]+$/);
       expect(manifest.canHaveChildren).toBe(manifest.name === 'Card');
     }
+  });
+
+  it('gives every prop of the 12 manifests a Korean label for the property panel', () => {
+    const all = Object.values(manifests) as ComponentManifest[];
+    expect(all).toHaveLength(12);
+    expect(unlabelledProps(all)).toEqual([]);
+    for (const manifest of all) {
+      for (const spec of Object.values(manifest.props)) expect(spec.label).toMatch(/[가-힣]/);
+    }
+  });
+
+  it('reports a prop whose label is missing or blank (error and boundary)', () => {
+    const button = manifests.Button as ComponentManifest;
+    const unlabelled = { ...button.props['label']! };
+    delete unlabelled.label;
+    const broken: ComponentManifest = {
+      ...button,
+      props: { ...button.props, label: unlabelled, size: { ...button.props['size']!, label: ' ' } },
+    };
+    expect(unlabelledProps([broken])).toEqual(['Button.label', 'Button.size']);
+    expect(unlabelledProps([{ ...button, props: {} }])).toEqual([]);
+  });
+
+  // The property panel lists one component's props together: one name must not show twice.
+  it('never gives two props of one component the same label', () => {
+    const repeated = (Object.values(manifests) as ComponentManifest[]).flatMap((manifest) => {
+      const labels = Object.values(manifest.props).map((spec) => spec.label);
+      return labels
+        .filter((label, index) => labels.indexOf(label) !== index)
+        .map((label) => `${manifest.name}: ${label}`);
+    });
+    expect(repeated).toEqual([]);
+  });
+
+  // Same name, different meaning: Button/Input `type`, Textarea `rows` (줄 수) / Table `rows` (행).
+  it('uses one label for one prop name across components (type and rows differ by meaning)', () => {
+    const seen = new Map<string, Set<string>>();
+    for (const manifest of Object.values(manifests) as ComponentManifest[]) {
+      for (const [name, spec] of Object.entries(manifest.props)) {
+        if (name === 'type' || name === 'rows') continue;
+        seen.set(name, (seen.get(name) ?? new Set()).add(spec.label ?? ''));
+      }
+    }
+    const mixed = [...seen].filter(([, labels]) => labels.size > 1).map(([name]) => name);
+    expect(mixed).toEqual([]);
+    expect(seen.get('label')).toEqual(new Set(['라벨']));
+    expect(seen.get('disabled')).toEqual(new Set(['사용 안 함']));
   });
 
   it('manifest names == component exports == the 12 planned names, in pack order', () => {
