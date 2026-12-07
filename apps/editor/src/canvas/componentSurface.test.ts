@@ -157,6 +157,17 @@ describe('leaving a component original', () => {
     expect(selection.getState().selected).toEqual([]);
   });
 
+  it('ignores a top entry for another component: back to the page, the stack emptied', () => {
+    const { editor, selection, session, commands, entered } = setup({ doc: nestedDocument() });
+    expect(editor.getState().setSurface(ROW)).toBe(true);
+    // An entry into Leaf from Badge's original does not lead back from UserRow.
+    session.getState().setEntered([{ from: BADGE, component: 'cmp_leaf', instance: 'inst1' }]);
+    commands.exitComponent();
+    expect(editor.getState().surface).toEqual(PAGE);
+    expect(entered()).toEqual([]);
+    expect(selection.getState().selected).toEqual([]);
+  });
+
   it('Escape with nothing selected on the page changes nothing', () => {
     const { editor, selection, commands } = setup();
     commands.escape();
@@ -301,6 +312,36 @@ describe('an original whose root is a leaf', () => {
     ).toBeNull();
     expect(editor.getState().doc).toBe(before);
     expect(session.getState().message).toBe(ROOT_NOT_CONTAINER_MESSAGE);
+  });
+
+  it('double-click and Enter edit its text in place, kept as one undo step', () => {
+    const { editor, selection, commands, bridge } = setup({ doc: nestedDocument() });
+    commands.activate('inst_leaf');
+    expect(commands.activate('leaf')).toBe(true);
+    expect(bridge.startTextEdit).toHaveBeenLastCalledWith('leaf');
+    expect(selection.getState()).toMatchObject({ selected: ['leaf'], editingText: 'leaf' });
+    commands.finishTextEdit({ id: 'leaf', text: 'Changed', committed: true });
+    expect(editor.getState().doc.nodes['leaf']?.text).toBe('Changed');
+    expect(editor.getState().undoStack).toHaveLength(1);
+    expect(editor.getState().undo().ok).toBe(true);
+    expect(editor.getState().doc.nodes['leaf']?.text).toBe('Leaf');
+    expect(editor.getState().surface).toEqual(LEAF);
+
+    // Enter: activate with the root selected.
+    selection.getState().select(['leaf']);
+    expect(commands.activate()).toBe(true);
+    expect(bridge.startTextEdit).toHaveBeenCalledTimes(2);
+  });
+
+  it('a page root stays out of an in-place text edit, even a text one', () => {
+    const doc = componentDocument();
+    doc.nodes = { root: { ...doc.nodes['label']!, id: 'root' } };
+    doc.components = {};
+    const { selection, commands, bridge } = setup({ doc });
+    expect(commands.startTextEdit('root')).toBe(false);
+    expect(commands.activate('root')).toBe(false);
+    expect(bridge.startTextEdit).not.toHaveBeenCalled();
+    expect(selection.getState().editingText).toBeNull();
   });
 
   it('a refused drop says why only there, not on a container original or the page', () => {

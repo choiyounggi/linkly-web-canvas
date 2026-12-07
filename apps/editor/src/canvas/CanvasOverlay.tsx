@@ -173,7 +173,7 @@ export function dropTargetAt(
   const containerRect = rects[parent];
   // findDropContainer falls back to the root, which in a component original can be a leaf.
   if (node === undefined || containerRect === undefined || !isContainer(node)) return null;
-  if (node.layout.mode === 'free' || node.layout.mode === 'none') {
+  if (node.layout.mode === 'free') {
     return {
       target: {
         parent,

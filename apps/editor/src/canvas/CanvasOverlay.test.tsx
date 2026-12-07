@@ -1,17 +1,25 @@
 import type { Rect } from '@linkly/canvas-runtime/protocol';
 import type { CanvasDocument } from '@linkly/ir';
+import { useDraggable } from '@dnd-kit/core';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PaletteDragData } from '../palette/Palette';
 import { selectionStore } from '../selection/selectionStore';
 import { CanvasArea } from '../shell/CanvasArea';
 import { EditingAllowedContext } from '../shell/editingAllowed';
-import { createEditorStore, EditorStoreProvider } from '../store';
+import { createEditorStore, EditorStoreProvider, type Surface } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
-import { createCanvasCommands, createGestureSlot } from './canvasCommands';
+import {
+  createCanvasCommands,
+  createGestureSlot,
+  ROOT_NOT_CONTAINER_MESSAGE,
+} from './canvasCommands';
 import { CanvasDndProvider } from './CanvasDndProvider';
 import { dropTargetAt } from './CanvasOverlay';
 import { createCanvasStore } from './canvasStore';
+import { componentDocument, nestedDocument } from './componentTestDocument';
+import { createSurfaceSessionStore } from './surfaceSession';
 import type { CanvasController } from './useCanvasController';
 import { createViewStore } from './viewStore';
 
@@ -51,10 +59,32 @@ const RECTS: Record<string, Rect> = {
   lk: r(0, 420, 400, 50),
 };
 
-function setup({ allowed = true } = {}) {
-  const store = createEditorStore({ doc: document_() });
+/** Stands in for a palette item: a dnd-kit draggable carrying PaletteDragData. */
+function PaletteItemDouble() {
+  const data: PaletteDragData = { entryId: 'frame', name: 'Frame' };
+  const { attributes, listeners, setNodeRef } = useDraggable({ id: 'palette:frame', data });
+  return (
+    <button
+      type="button"
+      ref={setNodeRef}
+      data-testid="drag-source"
+      {...attributes}
+      {...listeners}
+    />
+  );
+}
+
+function setup({
+  allowed = true,
+  doc = document_(),
+  surface = { kind: 'page' } as Surface,
+  rects = RECTS,
+} = {}) {
+  const store = createEditorStore({ doc });
+  expect(store.getState().setSurface(surface)).toBe(true);
   const canvas = createCanvasStore();
   const view = createViewStore();
+  const session = createSurfaceSessionStore();
   // The keymap's commands, shared with the overlay as EditorShell does.
   const gesture = createGestureSlot();
   const bridge: CanvasController['bridge'] = { current: null };
@@ -66,6 +96,7 @@ function setup({ allowed = true } = {}) {
     gesture,
     getBridge: () => bridge.current,
     isEditingAllowed: () => allowed,
+    session,
   });
   const controller: CanvasController = { commands, gesture, bridge, setEditingAllowed() {} };
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -76,19 +107,22 @@ function setup({ allowed = true } = {}) {
     </EditorStoreProvider>
   );
   render(
-    <CanvasArea
-      breakpoint="desktop"
-      canvasStore={canvas}
-      viewStore={view}
-      controller={controller}
-    />,
+    <>
+      <CanvasArea
+        breakpoint="desktop"
+        canvasStore={canvas}
+        viewStore={view}
+        controller={controller}
+      />
+      <PaletteItemDouble />
+    </>,
     { wrapper },
   );
   // The bridge resets the canvas store when it starts: the runtime "answers" after that.
-  act(() => canvas.setState({ status: 'ready', rects: RECTS, palette: [] }));
+  act(() => canvas.setState({ status: 'ready', rects, palette: [] }));
   const overlay = screen.getByTestId('canvas-overlay');
   const dispatch = vi.spyOn(store.getState(), 'dispatch');
-  return { store, canvas, view, overlay, dispatch, commands, gesture };
+  return { store, canvas, view, overlay, dispatch, commands, gesture, session };
 }
 
 const at = (x: number, y: number, extra: Record<string, unknown> = {}) => ({
@@ -374,6 +408,75 @@ describe('canvas overlay at 50% zoom', () => {
     expect(screen.getAllByTestId('canvas-snap-guide')).toHaveLength(1);
     fireEvent.pointerUp(overlay, at(117, 65));
     expect(store.getState().doc.nodes['p']?.style.x).toBe(10 + 184 + 6);
+  });
+});
+
+describe('canvas overlay on a component original', () => {
+  const ROW: Surface = { kind: 'component', id: 'cmp_row' };
+  const LEAF: Surface = { kind: 'component', id: 'cmp_leaf' };
+
+  it('draws a marquee from a drag on the root and leaves the root where it was', () => {
+    // row (0,0 400×200): name (0,0 400×30), box (0,30 400×60) ── inner (0,30 400×30)
+    const { store, overlay, dispatch } = setup({
+      doc: componentDocument(),
+      surface: ROW,
+      rects: {
+        row: r(0, 0, 400, 200),
+        name: r(0, 0, 400, 30),
+        box: r(0, 30, 400, 60),
+        inner: r(0, 30, 400, 30),
+      },
+    });
+    const before = store.getState().doc;
+    // (200, 150) is on the root below its children: a click there selects it.
+    click(overlay, 200, 150);
+    expect(selectionStore.getState().selected).toEqual(['row']);
+
+    fireEvent.pointerDown(overlay, at(200, 150));
+    // The first move past the threshold starts the drag, the next one draws it.
+    fireEvent.pointerMove(overlay, at(230, 160));
+    fireEvent.pointerMove(overlay, at(250, 170));
+    expect(screen.getByTestId('canvas-marquee')).toBeDefined();
+    expect(store.getState().transaction).toBeNull();
+    fireEvent.pointerUp(overlay, at(250, 170));
+    expect(screen.queryByTestId('canvas-marquee')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(store.getState().doc).toBe(before);
+    expect(store.getState().doc.nodes['row']?.style).toEqual(before.nodes['row']?.style);
+  });
+
+  it('says a leaf root takes nothing only for a palette drop on the canvas, not one outside it', () => {
+    const { store, session, dispatch } = setup({
+      doc: nestedDocument(),
+      surface: LEAF,
+      rects: { leaf: r(0, 0, 400, 30) },
+    });
+    const viewport = screen.getByTestId('canvas-viewport');
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return this === viewport
+        ? DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 800 })
+        : DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+    });
+    const source = screen.getByTestId('drag-source');
+    const paletteDrag = (to: [number, number]) => {
+      // The palette sits below the canvas here: the press starts outside it.
+      fireEvent.pointerDown(source, at(500, 900, { isPrimary: true }));
+      fireEvent.pointerMove(document, at(500, 880, { isPrimary: true }));
+      fireEvent.pointerMove(document, at(...to, { isPrimary: true }));
+      fireEvent.pointerUp(document, at(...to, { isPrimary: true }));
+    };
+    const before = store.getState().doc;
+
+    paletteDrag([500, 950]);
+    expect(session.getState().message).toBeNull();
+    expect(store.getState().doc).toBe(before);
+
+    paletteDrag([100, 10]);
+    expect(session.getState().message).toBe(ROOT_NOT_CONTAINER_MESSAGE);
+    expect(store.getState().doc).toBe(before);
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });
 

@@ -269,9 +269,12 @@ export function createCanvasCommands({
       if (target === undefined || bridge === null) return false;
       const { doc, getParent } = editor.getState();
       const node = doc.nodes[target];
-      if (node === undefined || editableSelection(doc, [target], getParent).length === 0) {
-        return false;
-      }
+      // An original's root has no parent (editableSelection drops it) but its text can change.
+      const editable =
+        target === selectableRoot()
+          ? !isEffectivelyLocked(doc.nodes, getParent, target)
+          : editableSelection(doc, [target], getParent).length > 0;
+      if (node === undefined || !editable) return false;
       if (textEditTarget(node, canvas.getState().palette) === null) return false;
       if (!bridge.startTextEdit(target)) return false;
       if (!selected().includes(target)) selection.getState().select([target], 'replace');
