@@ -100,7 +100,10 @@ describe('local instance overrides', () => {
     expect(css).toContain('.lc-b .lc-c-root {\n  display: flex;');
     expect(css).toContain('background: rgb(255, 0, 0);');
     expect(css).not.toContain('.lc-a .lc-c-root');
-    expect(css.indexOf('.lc-b .lc-c-root')).toBeGreaterThan(css.indexOf('.lc-c-title'));
+    // c-root's own rule (a line that starts with it), which the override must follow.
+    const own = css.search(/^\.lc-c-root \{/m);
+    expect(own).toBeGreaterThanOrEqual(0);
+    expect(css.indexOf('.lc-b .lc-c-root {')).toBeGreaterThan(own);
   });
 
   it('keeps states and breakpoints over an override, scoped the same way', () => {

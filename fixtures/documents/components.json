@@ -22,7 +22,7 @@
         "wrap": false
       },
       "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
-      "children": ["n_title", "n_cards", "n_team"]
+      "children": ["n_title", "n_cards", "n_team", "n_team_plain"]
     },
     "n_title": {
       "id": "n_title",
@@ -64,7 +64,7 @@
       "id": "n_card_text",
       "kind": "instance",
       "component": { "source": "local", "id": "comp_user_card" },
-      "props": { "name": "이영희", "role": "디자이너" },
+      "props": { "name": "이영희", "role": "{팀} \"디자인\" <A> 'B'" },
       "layout": { "mode": "none" },
       "style": { "width": 240 },
       "children": []
@@ -99,6 +99,15 @@
       "kind": "instance",
       "component": { "source": "local", "id": "comp_team_block" },
       "props": { "title": "팀 리더" },
+      "layout": { "mode": "none" },
+      "style": { "width": 320 },
+      "children": []
+    },
+    "n_team_plain": {
+      "id": "n_team_plain",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_team_block" },
+      "props": {},
       "layout": { "mode": "none" },
       "style": { "width": 320 },
       "children": []
@@ -140,7 +149,7 @@
     "uc_role": {
       "id": "uc_role",
       "kind": "text",
-      "text": "기획자",
+      "text": "기획자 {'팀'}",
       "props": {},
       "layout": { "mode": "none" },
       "style": { "fontSize": 14, "color": "#57606a" },

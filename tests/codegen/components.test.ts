@@ -52,7 +52,7 @@ function uiKitRegistry(): Registry {
 
 const generate = (doc: CanvasDocument) => generateProject(doc, { registry: uiKitRegistry() });
 
-const contentOf = (project: GeneratedProject, path: string): string => {
+const contentOf = (project: Pick<GeneratedProject, 'files'>, path: string): string => {
   const file = project.files.find((f) => f.path === path);
   if (file === undefined) throw new Error(`no ${path}`);
   return file.content;
@@ -116,11 +116,32 @@ describe('local components in code (components fixture)', () => {
     const view = contentOf(await generate(loadFixture()), VIEW);
     expect(view).toContain("import { UserCard } from '@/components/UserCard/UserCard';");
     expect(view).toContain('<UserCard />');
-    expect(view).toContain('<UserCard name="이영희" role="디자이너" />');
+    // { } " ' < in an override: an attribute string, " as &quot; (JSX decodes it).
+    expect(view).toContain(`<UserCard name="이영희" role="{팀} &quot;디자인&quot; <A> 'B'" />`);
     expect(view).toMatch(
       /<UserCard\s+name="박지민"\s+role="개발자"\s+background="#ffe066"\s+borderWidth=\{4\}\s+opacity=\{0\.6\}\s+nameSize=\{24\}\s+\/>/,
     );
     expect(view).toContain('<TeamBlock title="팀 리더" />');
+    // n_team_plain sets nothing, so its props.text target gets no attribute either.
+    expect(view).toContain('<div className={styles.teamBlock2}>\n        <TeamBlock />\n');
+  });
+
+  it('lists component files in name order where nothing sorts them again (generatePage)', async () => {
+    const page = await generatePage(loadFixture(), 'page_team', { registry: uiKitRegistry() });
+    const view = contentOf(page, VIEW);
+    // Found in tree order: UserCard first, TeamBlock after it.
+    expect(view.indexOf('<UserCard')).toBeLessThan(view.indexOf('<TeamBlock'));
+    const folders = page.files
+      .filter((f) => f.path.startsWith('src/components/'))
+      .map((f) => f.path.split('/')[2]);
+    expect(folders).toEqual([
+      'TeamBlock',
+      'TeamBlock',
+      'TeamBlock',
+      'UserCard',
+      'UserCard',
+      'UserCard',
+    ]);
   });
 
   it('turns a token override of a text-valued style into the canvas variable', async () => {

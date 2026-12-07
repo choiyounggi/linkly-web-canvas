@@ -1,5 +1,5 @@
 /* 자동 생성 파일. 캔버스에서 수정하세요. */
-/* lc-hash: 8f3167c77722566b */
+/* lc-hash: 3d2dc65c2c5a5eab */
 .root {
   padding-top: 32px;
   padding-right: 32px;
@@ -44,5 +44,9 @@
 }
 
 .teamBlock1 {
+  width: 320px;
+}
+
+.teamBlock2 {
   width: 320px;
 }

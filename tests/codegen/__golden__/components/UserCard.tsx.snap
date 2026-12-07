@@ -1,5 +1,5 @@
 // 자동 생성 파일. 캔버스에서 수정하세요.
-// lc-hash: 7c5fba11cfe2bff2
+// lc-hash: da133b7e7a52a937
 import styles from './UserCard.module.css';
 
 export interface UserCardProps {
@@ -29,7 +29,7 @@ export function UserCard(props: UserCardProps) {
       >
         {props.name ?? '김철수'}
       </p>
-      <p className={styles.role}>{props.role ?? '기획자'}</p>
+      <p className={styles.role}>{props.role ?? "기획자 {'팀'}"}</p>
     </div>
   );
 }
