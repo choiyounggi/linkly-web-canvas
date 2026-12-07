@@ -1,12 +1,12 @@
 // The property panel body: what the right panel shows for the current
 // selection. Every confirmed edit is one dispatch, so one undo step.
 import type { CanvasNode, NodeId, NodeKind, Op } from '@linkly/ir';
-import { useId } from 'react';
+import { useEffect, useId } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { extractDialogStore } from '../components/componentActions';
 import { extractBlockReason } from '../components/componentModel';
-import { nodeLabel } from '../model/nodeModel';
+import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
@@ -18,6 +18,7 @@ import { LayoutSection } from './LayoutSection';
 import { LocalInstanceSection } from './LocalInstanceSection';
 import { parseText } from './parse';
 import { findManifest, PropsSection } from './PropsSection';
+import { StateTabs } from './StateTabs';
 import { StyleSection } from './StyleSection';
 import styles from './Inspector.module.css';
 
@@ -105,6 +106,16 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
   const textId = useId();
   const dispatchOps = useEditorStore((state) => state.dispatch);
   const breakpoint = useEditorStore((state) => state.breakpoint);
+  const interactionState = useEditorStore((state) => state.interactionState);
+  const setInteractionState = useEditorStore((state) => state.setInteractionState);
+  const locked = useEditorStore((state) =>
+    isEffectivelyLocked(state.doc.nodes, state.getParent, node.id),
+  );
+  // A locked node shows no state tabs, so it edits and previews its base style.
+  const styleState = locked ? null : interactionState;
+  useEffect(() => {
+    if (locked && interactionState !== null) setInteractionState(null);
+  }, [locked, interactionState, setInteractionState]);
   const tokens = useEditorStore((state) => state.doc.tokens);
   const inFreeParent = useEditorStore((state) => {
     const parent = state.getParent(node.id);
@@ -120,6 +131,16 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
 
   const component =
     node.component?.source === 'pack' ? `${node.component.pack}/${node.component.name}` : undefined;
+  const styleSection = (
+    <StyleSection
+      node={node}
+      breakpoint={breakpoint}
+      state={styleState}
+      inFreeParent={inFreeParent}
+      tokens={tokens}
+      dispatch={dispatch}
+    />
+  );
 
   return (
     <div className={styles.panel}>
@@ -133,6 +154,11 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
           {component !== undefined && ` · ${component}`}
         </p>
       </header>
+      {styleState !== null && (
+        <p className={styles.stateNote} data-testid="state-tab-note">
+          상태 탭은 스타일에만 적용됩니다
+        </p>
+      )}
       {node.kind === 'instance' &&
         (local !== undefined ? (
           <LocalInstanceSection node={node} component={local} dispatch={dispatch} />
@@ -160,13 +186,17 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
       {(node.layout.mode !== 'none' || node.kind === 'frame') && (
         <LayoutSection node={node} breakpoint={breakpoint} tokens={tokens} dispatch={dispatch} />
       )}
-      <StyleSection
-        node={node}
-        breakpoint={breakpoint}
-        inFreeParent={inFreeParent}
-        tokens={tokens}
-        dispatch={dispatch}
-      />
+      {locked ? (
+        styleSection
+      ) : (
+        <StateTabs
+          value={styleState}
+          onChange={setInteractionState}
+          blocked={breakpoint === 'desktop' ? null : '상태 스타일은 Desktop에서 고칩니다'}
+        >
+          {styleSection}
+        </StateTabs>
+      )}
     </div>
   );
 }

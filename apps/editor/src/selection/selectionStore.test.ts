@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { createEditorStore } from '../store';
 import { componentDocument } from '../canvas/componentTestDocument';
 import { smallDocument } from '../store/testDocument';
-import { bindSelectionToDocument, createSelectionStore } from './selectionStore';
+import {
+  bindInteractionStateToSelection,
+  bindSelectionToDocument,
+  createSelectionStore,
+} from './selectionStore';
 
 describe('selection store', () => {
   it('replaces, adds and toggles ids without duplicates, keeping order', () => {
@@ -113,5 +117,54 @@ describe('selection store', () => {
     expect(editor.getState().setSurface({ kind: 'page' })).toBe(true);
     expect(selection.getState().selected).toEqual([]);
     stop();
+  });
+});
+
+describe('bindInteractionStateToSelection', () => {
+  const setup = () => {
+    const editor = createEditorStore({ doc: smallDocument() });
+    const selection = createSelectionStore();
+    const stops = [
+      bindSelectionToDocument(selection, editor),
+      bindInteractionStateToSelection(selection, editor),
+    ];
+    selection.getState().select(['a']);
+    editor.getState().setInteractionState('hover');
+    return { editor, selection, stop: () => stops.forEach((stop) => stop()) };
+  };
+
+  it('goes back to the base style when another node becomes the primary selection', () => {
+    const { editor, selection, stop } = setup();
+    selection.getState().select(['b']);
+    expect(editor.getState().interactionState).toBeNull();
+    stop();
+  });
+
+  it('keeps the state while the primary selection stays, also on hover changes', () => {
+    const { editor, selection, stop } = setup();
+    selection.getState().setHovered('b');
+    selection.getState().select(['a']);
+    selection.getState().select(['b', 'a']);
+    expect(editor.getState().interactionState).toBe('hover');
+    stop();
+  });
+
+  it('resets on clearing the selection and when the selected node is removed', () => {
+    const { editor, selection, stop } = setup();
+    selection.getState().clear();
+    expect(editor.getState().interactionState).toBeNull();
+    selection.getState().select(['a']);
+    editor.getState().setInteractionState('focus');
+    editor.getState().dispatch({ t: 'remove', id: 'a' });
+    expect(selection.getState().selected).toEqual([]);
+    expect(editor.getState().interactionState).toBeNull();
+    stop();
+  });
+
+  it('stops after its unsubscribe', () => {
+    const { editor, selection, stop } = setup();
+    stop();
+    selection.getState().select(['b']);
+    expect(editor.getState().interactionState).toBe('hover');
   });
 });

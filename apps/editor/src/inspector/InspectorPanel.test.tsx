@@ -663,6 +663,161 @@ describe('layout', () => {
   });
 });
 
+describe('state tabs', () => {
+  const tabs = () =>
+    within(screen.getByRole('tablist', { name: '스타일 상태' })).getAllByRole('tab');
+  const tab = (name: string) => screen.getByRole('tab', { name });
+  const hoverDoc = () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({
+      style: { width: 120, background: '#ffffff', color: '#111111' },
+      states: { hover: { background: '#eeeeee' } },
+    });
+    return doc;
+  };
+
+  it('shows five tabs with 기본 selected for one unlocked node, and no note', () => {
+    setup();
+    expect(tabs().map((el) => el.textContent)).toEqual([
+      '기본',
+      '마우스 올림',
+      '누름',
+      '포커스',
+      '비활성',
+    ]);
+    expect(tab('기본').getAttribute('aria-selected')).toBe('true');
+    expect(tab('기본').tabIndex).toBe(0);
+    expect(tab('누름').tabIndex).toBe(-1);
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tab('기본').id);
+    expect(screen.queryByTestId('state-tab-note')).toBeNull();
+    expect(screen.queryByTestId('state-tabs-blocked')).toBeNull();
+  });
+
+  it('has no tabs for several selected nodes', () => {
+    setup({ select: ['w', 'f'] });
+    expect(screen.getByTestId('inspector-multi')).toBeTruthy();
+    expect(screen.queryByRole('tablist', { name: '스타일 상태' })).toBeNull();
+  });
+
+  it('has no tabs for a locked node, which goes back to its base style', () => {
+    const doc = makeDoc();
+    doc.nodes['root'] = { ...doc.nodes['root']!, meta: { locked: true } };
+    const { store } = setup({ doc });
+    expect(screen.queryAllByRole('tablist', { name: '스타일 상태' })).toEqual([]);
+    expect(screen.getByRole('heading', { name: '스타일' })).toBeTruthy();
+    act(() => {
+      store.getState().setInteractionState('hover');
+    });
+    expect(store.getState().interactionState).toBeNull();
+  });
+
+  it('a click or the arrow keys pick a state; the tab follows the store', async () => {
+    const { store, user } = setup();
+    await user.click(tab('마우스 올림'));
+    expect(store.getState().interactionState).toBe('hover');
+    expect(tab('마우스 올림').getAttribute('aria-selected')).toBe('true');
+    await user.keyboard('{ArrowRight}');
+    expect(store.getState().interactionState).toBe('active');
+    expect(document.activeElement).toBe(tab('누름'));
+    await user.keyboard('{End}');
+    expect(store.getState().interactionState).toBe('disabled');
+    await user.keyboard('{ArrowRight}');
+    expect(store.getState().interactionState).toBeNull();
+    expect(document.activeElement).toBe(tab('기본'));
+    act(() => {
+      store.getState().setInteractionState('focus');
+    });
+    expect(tab('포커스').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tab('포커스').id);
+  });
+
+  it('on tablet every tab is aria-disabled with the reason, and nothing changes the state', async () => {
+    const { store, user } = setup({ breakpoint: 'tablet' });
+    const reason = screen.getByTestId('state-tabs-blocked');
+    expect(reason.textContent).toBe('상태 스타일은 Desktop에서 고칩니다');
+    for (const el of tabs()) {
+      expect(el.getAttribute('aria-disabled')).toBe('true');
+      expect(el.getAttribute('aria-describedby')).toBe(reason.id);
+    }
+    await user.click(tab('마우스 올림'));
+    tab('기본').focus();
+    await user.keyboard('{ArrowRight}');
+    expect(store.getState().interactionState).toBeNull();
+    expect(tab('기본').getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('a state tab shows the base style with the state layer on top, marking what the state sets', () => {
+    const { store } = setup({ doc: hoverDoc() });
+    act(() => {
+      store.getState().setInteractionState('hover');
+    });
+    expect(textbox('style.background').value).toBe('#eeeeee');
+    expect(textbox('style.color').value).toBe('#111111');
+    expect(fieldEl('style.background').dataset['overridden']).toBe('true');
+    expect(within(fieldEl('style.background')).getByTestId('override-note').textContent).toBe(
+      '덮어씀',
+    );
+    expect(fieldEl('style.color').dataset['overridden']).toBeUndefined();
+    expect(within(fieldEl('style.color')).queryByTestId('override-note')).toBeNull();
+    expect(screen.getByTestId('state-tab-note').textContent).toBe(
+      '상태 탭은 스타일에만 적용됩니다',
+    );
+  });
+
+  it('edits the state layer with setStyle { state }, and undo takes it back', async () => {
+    const { store, dispatch, user } = setup({ doc: hoverDoc() });
+    act(() => {
+      store.getState().setInteractionState('active');
+    });
+    await typeInto(user, 'style.background', '#ff0000{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', state: 'active', patch: { background: '#ff0000' } },
+    ]);
+    expect(store.getState().doc.nodes['w']?.states?.active).toEqual({ background: '#ff0000' });
+    expect(store.getState().doc.nodes['w']?.style.background).toBe('#ffffff');
+    expect(within(fieldEl('style.background')).getByTestId('override-note')).toBeTruthy();
+
+    act(() => {
+      store.getState().undo();
+    });
+    expect(store.getState().doc.nodes['w']?.states?.active).toBeUndefined();
+    expect(textbox('style.background').value).toBe('#ffffff');
+    expect(fieldEl('style.background').dataset['overridden']).toBeUndefined();
+  });
+
+  it('기본값으로 removes the key from the state layer only', async () => {
+    const { store, dispatch, user } = setup({ doc: hoverDoc() });
+    act(() => {
+      store.getState().setInteractionState('hover');
+    });
+    await user.click(
+      within(fieldEl('style.background')).getByRole('button', { name: /기본값으로/ }),
+    );
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', state: 'hover', patch: { background: null } },
+    ]);
+    expect(textbox('style.background').value).toBe('#ffffff');
+    expect(store.getState().doc.nodes['w']?.style.background).toBe('#ffffff');
+  });
+
+  it('keeps editing the base for layout and props, and for style on the 기본 tab', async () => {
+    const { store, dispatch, user } = setup({ doc: hoverDoc() });
+    act(() => {
+      store.getState().setInteractionState('hover');
+    });
+    await typeInto(user, 'props.label', 'Go{Enter}');
+    act(() => {
+      store.getState().setInteractionState(null);
+    });
+    await typeInto(user, 'style.background', '#000000{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setProps', id: 'w', patch: { label: 'Go' } },
+      { t: 'setStyle', id: 'w', patch: { background: '#000000' } },
+    ]);
+    expect(screen.queryByTestId('state-tab-note')).toBeNull();
+  });
+});
+
 describe('text node', () => {
   it('⌘Enter in the text field makes setText', async () => {
     const { dispatch, user } = setup({ select: ['t'] });

@@ -124,6 +124,22 @@ export function bindSelectionToDocument(
   });
 }
 
+/**
+ * Puts `editor` back on the base style whenever the primary selection (the
+ * last selected id) changes, so a state tab never carries over to another
+ * node. Returns the function that stops it.
+ */
+export function bindInteractionStateToSelection(
+  selection: SelectionStore,
+  editor: EditorStore,
+): () => void {
+  return selection.subscribe((state, previous) => {
+    if (state.selected.at(-1) !== previous.selected.at(-1)) {
+      editor.getState().setInteractionState(null);
+    }
+  });
+}
+
 /** The editor's one selection store (one canvas per editor tab, like `canvasStore`). */
 export const selectionStore: SelectionStore = createSelectionStore();
 

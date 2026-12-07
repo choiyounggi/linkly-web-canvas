@@ -3,6 +3,7 @@ import type { Registry } from '@linkly/registry';
 import {
   CanvasRenderer,
   createDocumentSource,
+  type ForcedState,
   type WritableDocumentSource,
 } from '@linkly/renderer';
 import { flushSync } from 'react-dom';
@@ -97,6 +98,8 @@ export function startRuntime({
 }: RuntimeOptions): Runtime {
   let source: WritableDocumentSource | null = null;
   let rootId: NodeId | null = null;
+  /** The state preview the editor asked for; the renderer marks that node while it draws it. */
+  let forcedState: ForcedState | null = null;
   let docVersion = 0;
   /** The loadId of the last load (0 before any). */
   let loadId = 0;
@@ -153,6 +156,7 @@ export function startRuntime({
             registry={registry}
             rootId={rootId}
             extraCss={extraCss}
+            forcedState={forcedState}
             onNodeError={({ nodeId, error }) => {
               post({
                 type: 'error',
@@ -238,6 +242,11 @@ export function startRuntime({
       }
       case 'cancelTextEdit':
         textEditor.cancel();
+        return;
+      case 'forceState':
+        forcedState =
+          msg.id === null || msg.state === null ? null : { id: msg.id, state: msg.state };
+        render();
         return;
     }
   };

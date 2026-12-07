@@ -1,4 +1,4 @@
-import type { CanvasDocument, NodeId } from '@linkly/ir';
+import type { CanvasDocument, InteractionState, NodeId } from '@linkly/ir';
 import type { Registry } from '@linkly/registry';
 import { createContext, useContext } from 'react';
 import type { ResolveBinding } from './values';
@@ -33,6 +33,40 @@ export interface InstanceScope {
  * rect inside lands on the instance itself.
  */
 export const InstanceScopeContext = createContext<InstanceScope | null>(null);
+
+/** A state the canvas shows on one node although the pointer cannot trigger it there. */
+export interface ForcedState {
+  id: NodeId;
+  state: InteractionState;
+}
+
+/** The current forced state; a change re-renders only the nodes it leaves or reaches. */
+export interface ForcedStateStore {
+  subscribe(listener: () => void): () => void;
+  get(): ForcedState | null;
+  set(next: ForcedState | null): void;
+}
+
+export function createForcedStateStore(initial: ForcedState | null = null): ForcedStateStore {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => value,
+    set(next) {
+      if (next?.id === value?.id && next?.state === value?.state) return;
+      value = next;
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+export const ForcedStateContext = createContext<ForcedStateStore>(createForcedStateStore());
 
 export function useRenderer(): RendererContextValue {
   const value = useContext(RendererContext);

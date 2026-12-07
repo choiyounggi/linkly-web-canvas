@@ -251,7 +251,7 @@ function checkClassName(className: string): string {
   return className;
 }
 
-function stateSelector(state: InteractionState, cls: string): string {
+function pseudoSelector(state: InteractionState, cls: string): string {
   switch (state) {
     case 'hover':
       return `.${cls}:hover`;
@@ -264,17 +264,36 @@ function stateSelector(state: InteractionState, cls: string): string {
   }
 }
 
-function nodeCss(ctx: Context, className: string): string {
+/**
+ * The selector of a state rule. With `force`, an element carrying
+ * `data-lc-force="<state>"` matches too, so the canvas can show a state the
+ * pointer cannot trigger there.
+ */
+const stateSelector = (state: InteractionState, cls: string, force: boolean): string =>
+  force
+    ? `${pseudoSelector(state, cls)}, .${cls}[data-lc-force="${state}"]`
+    : pseudoSelector(state, cls);
+
+function nodeCss(ctx: Context, className: string, force = false): string {
   const cls = checkClassName(className);
   const { node } = ctx;
-  const blocks = [rule(`.${cls}`, declarations(node.style, ctx))];
+  const baseDecls = declarations(node.style, ctx);
+  const blocks = [rule(`.${cls}`, baseDecls)];
   const states: [InteractionState, Style, Decls][] = [];
+  // Properties a state rule before this one sets.
+  const setBefore = new Set<Property>();
   for (const state of STATE_ORDER) {
     const layer = node.states?.[state];
     if (layer === undefined) continue;
     const decls = layerDeclarations(node.style, layer, ctx);
+    // A value the base rule already gives changes nothing, unless an earlier
+    // state rule set the property: then it must win back over that rule.
+    for (const [prop, value] of decls) {
+      if (baseDecls.get(prop) === value && !setBefore.has(prop)) decls.delete(prop);
+    }
+    for (const prop of decls.keys()) setBefore.add(prop);
     states.push([state, layer, decls]);
-    blocks.push(rule(stateSelector(state, cls), decls));
+    blocks.push(rule(stateSelector(state, cls, force), decls));
   }
   // Properties a state rule inside an earlier @media rule set. A later state
   // rule must restate them: they would otherwise win over its base state rule.
@@ -293,7 +312,7 @@ function nodeCss(ctx: Context, className: string): string {
         if (base.get(prop) !== value || restated.has(prop)) decls.set(prop, value);
       }
       for (const prop of decls.keys()) restated.add(prop);
-      rules.push(rule(stateSelector(state, cls), decls, '  '));
+      rules.push(rule(stateSelector(state, cls, force), decls, '  '));
     }
     const inner = rules.filter((r) => r !== '').join('\n\n');
     if (inner !== '') blocks.push(`@media (max-width: ${BREAKPOINTS[bp]}px) {\n${inner}\n}`);
@@ -310,19 +329,24 @@ function getNode(doc: CanvasDocument, id: NodeId): CanvasNode {
 
 export interface CompileNodeOptions {
   className: string;
+  /**
+   * Also match each state rule on `.<className>[data-lc-force="<state>"]`
+   * (the canvas state preview). Default false; generated code never sets it.
+   */
+  forceStateAttribute?: boolean;
 }
 
 /** CSS for one node: base rule, then states, then tablet and mobile. '' when nothing applies. */
 export function compileNodeCss(
   doc: CanvasDocument,
   nodeId: NodeId,
-  { className }: CompileNodeOptions,
+  { className, forceStateAttribute = false }: CompileNodeOptions,
 ): string {
   checkTokenNames(doc.tokens);
   const node = getNode(doc, nodeId);
   const parentId = findParent(doc, nodeId);
   const parent = parentId === undefined ? undefined : getNode(doc, parentId).layout;
-  return nodeCss({ doc, node, parent }, className);
+  return nodeCss({ doc, node, parent }, className, forceStateAttribute);
 }
 
 export interface CompileDocumentOptions {

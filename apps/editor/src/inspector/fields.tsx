@@ -16,6 +16,8 @@ interface FieldProps {
   /** The value comes from the current breakpoint's layer. */
   overridden?: boolean;
   onReset?: () => void;
+  /** Shown beside the label of an overridden field, e.g. 덮어씀. */
+  overrideNote?: string;
   children: ReactNode;
 }
 
@@ -25,6 +27,7 @@ export function Field({
   htmlFor,
   overridden = false,
   onReset,
+  overrideNote,
   children,
 }: FieldProps) {
   const disabled = !useEditingAllowed();
@@ -42,6 +45,11 @@ export function Field({
           <label className={styles.label} htmlFor={htmlFor}>
             {label}
           </label>
+        )}
+        {overridden && overrideNote !== undefined && (
+          <span className={styles.overrideNote} data-testid="override-note">
+            {overrideNote}
+          </span>
         )}
         {overridden && onReset !== undefined && (
           <button
@@ -73,6 +81,7 @@ interface SelectFieldProps {
   onChange: (value: string) => void;
   overridden?: boolean;
   onReset?: () => void;
+  overrideNote?: string;
 }
 
 /** A select that edits on change. A value outside `options` shows as an empty choice. */
@@ -285,6 +294,7 @@ interface ValueFieldProps<T> {
   tokens: CanvasDocument['tokens'];
   overridden?: boolean;
   onReset?: () => void;
+  overrideNote?: string;
   /** Where `onChange` writes beyond the node; see CommitInput. */
   target?: string;
 }
@@ -304,12 +314,14 @@ export function ValueField<T>({
   tokens,
   overridden,
   onReset,
+  overrideNote,
   target,
 }: ValueFieldProps<T>) {
   const id = useId();
   const resetProps = {
     ...(overridden !== undefined && { overridden }),
     ...(onReset && { onReset }),
+    ...(overrideNote !== undefined && { overrideNote }),
   };
 
   if (isBind(value)) {

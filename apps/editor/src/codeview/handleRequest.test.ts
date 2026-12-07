@@ -92,6 +92,29 @@ describe('handleRequest generate', () => {
     expect(new Set(Object.values(response.views)).size).toBe(3);
   });
 
+  it('writes state rules without the canvas-only data-lc-force selector', async () => {
+    const doc = withButton('Go');
+    doc.nodes['btn'] = {
+      ...(doc.nodes['btn'] as CanvasNode),
+      style: { background: '#ffffff', color: '#000000' },
+      states: {
+        hover: { background: '#eeeeee' },
+        disabled: { opacity: 0.5 },
+        // Equal to the base, and no earlier state sets color: no rule.
+        active: { color: '#000000' },
+      },
+    };
+    const { files } = generated(await handleRequest({ id: 1, kind: 'generate', doc }));
+    const css = files
+      .filter((file) => file.path.endsWith('.css'))
+      .map((file) => file.content)
+      .join('\n');
+    expect(css).toMatch(/:hover \{\n {2}background: #eeeeee;\n\}/);
+    expect(css).toContain(':disabled, .');
+    expect(css).not.toContain(':active');
+    expect(files.some((file) => file.content.includes('data-lc-force'))).toBe(false);
+  });
+
   it('fails with the node for a component the registry does not have', async () => {
     const response = await handleRequest({
       id: 1,

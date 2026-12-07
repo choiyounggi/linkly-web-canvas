@@ -114,7 +114,9 @@ describe('local instance overrides', () => {
       responsive: { mobile: { paddingTop: 8 } },
     };
     const css = renderCanvas(doc).styleText();
-    expect(css).toContain('.lc-b .lc-c-root:hover {\n  background: rgb(0, 128, 0);\n}');
+    expect(css).toContain(
+      '.lc-b .lc-c-root:hover, .lc-b .lc-c-root[data-lc-force="hover"] {\n  background: rgb(0, 128, 0);\n}',
+    );
     expect(css).toMatch(/@media \(max-width: 767px\) \{\n {2}\.lc-b \.lc-c-root \{/);
   });
 

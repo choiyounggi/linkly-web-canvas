@@ -400,6 +400,78 @@ describe('surface', () => {
     const doc = { ...smallDocument(), pages: {} };
     expect(surfaceRootId(doc, PAGE_SURFACE)).toBeNull();
   });
+
+  it('goes back to the base style when the surface changes, by any route', () => {
+    const { state, id } = withLabelComponent();
+    state().setInteractionState('hover');
+    state().setSurface({ kind: 'component', id });
+    expect(state().interactionState).toBeNull();
+
+    // Same surface again (a new but equal object): the state stays.
+    state().setInteractionState('focus');
+    state().setSurface({ kind: 'component', id });
+    expect(state().interactionState).toBe('focus');
+
+    // An undo that goes back to the page (removing the component) resets it too.
+    state().undo();
+    expect(state().surface).toEqual({ kind: 'page' });
+    expect(state().interactionState).toBeNull();
+  });
+
+  it('resets the state on a loadDocument that leaves the shown component, not on one that keeps it', () => {
+    const { state, id } = withLabelComponent();
+    state().setSurface({ kind: 'component', id });
+    state().setInteractionState('active');
+    state().loadDocument(structuredClone(state().doc));
+    expect(state().interactionState).toBe('active');
+    state().loadDocument(smallDocument());
+    expect(state().interactionState).toBeNull();
+  });
+});
+
+describe('interactionState', () => {
+  it('starts at the base style and changes without touching the document or history', () => {
+    const { state, events } = setup();
+    expect(state().interactionState).toBeNull();
+    expect(state().setInteractionState('hover')).toBe(true);
+    expect(state().interactionState).toBe('hover');
+    expect(state().setInteractionState(null)).toBe(true);
+    expect(state().interactionState).toBeNull();
+    expect(state().docVersion).toBe(0);
+    expect(state().undoStack).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('refuses a state while the breakpoint is not desktop', () => {
+    const { state } = setup();
+    state().setBreakpoint('tablet');
+    expect(state().setInteractionState('hover')).toBe(false);
+    expect(state().interactionState).toBeNull();
+    // Going back to the base style is always allowed.
+    expect(state().setInteractionState(null)).toBe(true);
+  });
+
+  it('goes back to the base style when the breakpoint leaves desktop, and stays there', () => {
+    const { state } = setup();
+    state().setInteractionState('disabled');
+    state().setBreakpoint('desktop');
+    expect(state().interactionState).toBe('disabled');
+    state().setBreakpoint('mobile');
+    expect(state().interactionState).toBeNull();
+    state().setBreakpoint('desktop');
+    expect(state().interactionState).toBeNull();
+  });
+
+  it('keeps the state through an edit, its undo and redo on the same surface', () => {
+    const { state } = setup();
+    state().setInteractionState('hover');
+    state().dispatch({ t: 'setStyle', id: 'a', state: 'hover', patch: { background: 'red' } });
+    expect(state().doc.nodes['a']!.states).toEqual({ hover: { background: 'red' } });
+    state().undo();
+    expect(state().doc.nodes['a']!.states).toBeUndefined();
+    state().redo();
+    expect(state().interactionState).toBe('hover');
+  });
 });
 
 describe('setBreakpoint', () => {

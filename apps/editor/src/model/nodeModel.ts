@@ -5,6 +5,7 @@ import type {
   Breakpoint,
   CanvasDocument,
   CanvasNode,
+  InteractionState,
   NodeId,
   Patch,
   SetStyleOp,
@@ -57,6 +58,27 @@ export function styleOpAt(id: NodeId, breakpoint: Breakpoint, patch: Patch<Style
     ? { t: 'setStyle', id, patch }
     : { t: 'setStyle', id, bp: breakpoint, patch };
 }
+
+/**
+ * The style the node shows in `state` (states are desktop-only): the base
+ * style with that state's layer on top, the same cascade the style compiler emits.
+ */
+export const stateStyle = (node: CanvasNode, state: InteractionState): Style => ({
+  ...node.style,
+  ...node.states?.[state],
+});
+
+/** A style edit made on a state tab: it goes into that state's layer. */
+export const stateStyleOp = (
+  id: NodeId,
+  state: InteractionState,
+  patch: Patch<Style>,
+): SetStyleOp => ({
+  t: 'setStyle',
+  id,
+  state,
+  patch,
+});
 
 const TEXT_LABEL_MAX = 24;
 

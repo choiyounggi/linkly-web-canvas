@@ -3,6 +3,7 @@ import {
   type CanvasDocument,
   type CanvasNode,
   type ComponentDef,
+  type InteractionState,
   type NodeId,
 } from '@linkly/ir';
 import {
@@ -20,6 +21,7 @@ import {
 } from 'react';
 import {
   BindingContext,
+  ForcedStateContext,
   InstanceScopeContext,
   LocalStackContext,
   useRenderer,
@@ -39,19 +41,38 @@ const ERROR_TEXT_LIMIT = 120;
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
+interface RootAttrs {
+  className: string;
+  'data-lc-id'?: NodeId;
+  'data-lc-force'?: InteractionState;
+}
+
 /**
- * `data-lc-id` and `lc-<id>` on the outermost element of every node; inside a
- * local instance only `lc-<id>`, so hit tests and rects see the instance.
+ * `data-lc-id` and `lc-<id>` on the outermost element of every node, plus
+ * `data-lc-force` on the node whose state the canvas previews; inside a local
+ * instance only `lc-<id>`, so hit tests and rects see the instance.
  */
 const rootAttrs = (
   id: NodeId,
   insideInstance: boolean,
-): { className: string; 'data-lc-id'?: NodeId } =>
-  insideInstance
-    ? { className: nodeClassName(id) }
-    : { 'data-lc-id': id, className: nodeClassName(id) };
+  force: InteractionState | null,
+): RootAttrs => {
+  if (insideInstance) return { className: nodeClassName(id) };
+  const attrs: RootAttrs = { 'data-lc-id': id, className: nodeClassName(id) };
+  if (force !== null) attrs['data-lc-force'] = force;
+  return attrs;
+};
 
-const useRootAttrs = (id: NodeId) => rootAttrs(id, useContext(InstanceScopeContext) !== null);
+function useRootAttrs(id: NodeId): RootAttrs {
+  const insideInstance = useContext(InstanceScopeContext) !== null;
+  const forced = useContext(ForcedStateContext);
+  const getForce = (): InteractionState | null => {
+    const value = forced.get();
+    return value !== null && value.id === id ? value.state : null;
+  };
+  const force = useSyncExternalStore(forced.subscribe, getForce, getForce);
+  return rootAttrs(id, insideInstance, force);
+}
 
 const childViews = (node: CanvasNode): ReactNode[] =>
   node.children.map((id) => <NodeView key={id} id={id} />);

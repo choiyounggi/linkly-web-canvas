@@ -6,6 +6,8 @@ import {
   isEffectivelyHidden,
   isEffectivelyLocked,
   nodeLabel,
+  stateStyle,
+  stateStyleOp,
   styleOpAt,
 } from './nodeModel';
 
@@ -67,6 +69,28 @@ describe('effectiveStyle and styleOpAt', () => {
       bp: 'mobile',
       patch: { width: null },
     });
+  });
+});
+
+describe('stateStyle and stateStyleOp', () => {
+  const node = frame('n', {
+    style: { background: '#fff', color: 'black' },
+    states: { hover: { background: '#eee' } },
+  });
+
+  it('puts the state layer over the base style', () => {
+    expect(stateStyle(node, 'hover')).toEqual({ background: '#eee', color: 'black' });
+  });
+
+  it('shows the base style for a state without a layer, and {} for an empty node', () => {
+    expect(stateStyle(node, 'active')).toEqual(node.style);
+    expect(stateStyle(frame('e'), 'disabled')).toEqual({});
+  });
+
+  it('puts state edits in the state layer, with no breakpoint', () => {
+    const op = stateStyleOp('n', 'focus', { background: null });
+    expect(op).toEqual({ t: 'setStyle', id: 'n', state: 'focus', patch: { background: null } });
+    expect('bp' in op).toBe(false);
   });
 });
 

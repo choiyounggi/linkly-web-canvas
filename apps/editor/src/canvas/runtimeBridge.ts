@@ -8,7 +8,7 @@ import {
   type EditorMessageBody,
   type RuntimeMessage,
 } from '@linkly/canvas-runtime/protocol';
-import type { CanvasDocument, NodeId } from '@linkly/ir';
+import type { CanvasDocument, InteractionState, NodeId } from '@linkly/ir';
 import { surfaceRootId, type EditorStore } from '../store';
 import { initialCanvasState, type CanvasStore, type RuntimeFailure } from './canvasStore';
 
@@ -27,6 +27,12 @@ export interface RuntimeBridgeOptions {
   hitTestTimeoutMs?: number;
   /** The runtime ended an in-place text edit (see startTextEdit). */
   onTextEditEnd?: (end: TextEditEnd) => void;
+  /**
+   * The primary selection, read when the store's interactionState changes: the
+   * canvas previews that state on this node. The store resets the state when
+   * the primary selection changes, so reading it then is enough.
+   */
+  selectedId?: () => NodeId | undefined;
 }
 
 export interface TextEditEnd {
@@ -60,6 +66,7 @@ export function createRuntimeBridge({
   readyTimeoutMs = READY_TIMEOUT_MS,
   hitTestTimeoutMs = HIT_TEST_TIMEOUT_MS,
   onTextEditEnd,
+  selectedId,
 }: RuntimeBridgeOptions): RuntimeBridge {
   const win = iframe.ownerDocument.defaultView ?? window;
   let ready = false;
@@ -73,6 +80,8 @@ export function createRuntimeBridge({
   let sentRoot: NodeId | null = null;
   let nextRequestId = 0;
   const pendingHits = new Map<number, (nodeIds: NodeId[]) => void>();
+  /** The state preview the runtime has (none when it starts). */
+  let sentForce: { id: NodeId; state: InteractionState } | null = null;
 
   canvasStore.setState(initialCanvasState());
 
@@ -92,6 +101,16 @@ export function createRuntimeBridge({
     // The old rects describe a document the runtime is about to replace.
     canvasStore.setState({ rects: {}, rectsVersion: 0 });
     post({ type: 'load', doc, rootId: sentRoot, docVersion, loadId });
+  };
+
+  /** Tells the runtime which node to draw in which state, once per change. */
+  const syncForce = (): void => {
+    const state = store.getState().interactionState;
+    const id = state === null ? undefined : selectedId?.();
+    const next = state === null || id === undefined ? null : { id, state };
+    if (next?.id === sentForce?.id && next?.state === sentForce?.state) return;
+    sentForce = next;
+    post({ type: 'forceState', id: next?.id ?? null, state: next?.state ?? null });
   };
 
   const readyTimer = win.setTimeout(() => {
@@ -127,6 +146,7 @@ export function createRuntimeBridge({
         win.clearTimeout(readyTimer);
         canvasStore.setState({ status: 'ready', failure: null, palette: msg.palette });
         load();
+        syncForce();
         return;
       case 'needLoad':
         if (ready) load();
@@ -205,6 +225,7 @@ export function createRuntimeBridge({
 
   const stopStore = store.subscribe((state, previous) => {
     if (!ready) return;
+    if (state.interactionState !== previous.interactionState) syncForce();
     // loadDocument (open, reload after a conflict) replaces the doc without an op
     // event and resets docVersion to 0: send the new one whole.
     if (state.docVersion === 0 && state.doc !== sentDoc) {

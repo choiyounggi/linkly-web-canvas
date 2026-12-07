@@ -7,6 +7,7 @@ import {
   OpError,
   type Breakpoint,
   type CanvasDocument,
+  type InteractionState,
   type NodeId,
   type Op,
 } from '@linkly/ir';
@@ -23,6 +24,9 @@ export const UNDO_LIMIT = 500;
 export type Surface = { kind: 'page' } | { kind: 'component'; id: string };
 
 export const PAGE_SURFACE: Surface = { kind: 'page' };
+
+const sameSurface = (a: Surface, b: Surface): boolean =>
+  a.kind === 'page' ? b.kind === 'page' : b.kind === 'component' && a.id === b.id;
 
 /** `surface` when `doc` still has it; the page when its component is gone. */
 export const surfaceIn = (doc: CanvasDocument, surface: Surface): Surface =>
@@ -88,6 +92,13 @@ export interface EditorState {
   breakpoint: Breakpoint;
   /** Never a component the doc lacks: ops and loads that remove it go back to the page. */
   surface: Surface;
+  /**
+   * The state whose style the inspector edits and the canvas previews on the
+   * selected node; null: the base style. Not in the history. Back to null when
+   * the surface changes or the breakpoint leaves desktop (and, through
+   * bindInteractionStateToSelection, when the primary selection changes).
+   */
+  interactionState: InteractionState | null;
 
   dispatch: (opOrOps: Op | readonly Op[], options?: DispatchOptions) => StoreResult;
   beginTransaction: (label: string) => StoreResult;
@@ -98,6 +109,8 @@ export interface EditorState {
   /** Replaces the document, clears history and any transaction, resets docVersion to 0. */
   loadDocument: (doc: CanvasDocument) => void;
   setBreakpoint: (breakpoint: Breakpoint) => void;
+  /** False (and no change) for a state while the breakpoint is not desktop: states are desktop-only. */
+  setInteractionState: (state: InteractionState | null) => boolean;
   /** Shows `surface`; false (and no change) for a component the doc lacks or during a transaction. */
   setSurface: (surface: Surface) => boolean;
   /** O(1). Undefined for page and component roots and for unknown ids. */
@@ -150,6 +163,10 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       }
     };
 
+    /** `surface`, and the base style again when it is another surface. */
+    const surfaceChange = (surface: Surface): Partial<EditorState> =>
+      sameSurface(surface, get().surface) ? { surface } : { surface, interactionState: null };
+
     /**
      * Applies `ops` to the current doc. On success the doc, docVersion and
      * parent index are updated together with `extra`, and listeners hear
@@ -171,14 +188,15 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       }
       const changed = result.doc !== doc;
       if (!changed) {
-        set(extra(result.inverses, false));
+        const same = extra(result.inverses, false);
+        set(same.surface === undefined ? same : { ...same, ...surfaceChange(same.surface) });
         return ok;
       }
       updateParentIndexForOps(parentIndex, ops, result.inverses);
       const nextVersion = docVersion + 1;
       const next = { ...extra(result.inverses, true), doc: result.doc, docVersion: nextVersion };
       // The shown component may be gone (removeComponent, an undone extract).
-      set({ ...next, surface: surfaceIn(result.doc, next.surface ?? get().surface) });
+      set({ ...next, ...surfaceChange(surfaceIn(result.doc, next.surface ?? get().surface)) });
       // Copies, so a listener that mutates its event cannot corrupt the history.
       notify({ ops: [...ops], inverses: [...result.inverses], source, docVersion: nextVersion });
       return ok;
@@ -192,6 +210,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       transaction: null,
       breakpoint: 'desktop',
       surface: PAGE_SURFACE,
+      interactionState: null,
 
       dispatch: (opOrOps, dispatchOptions = {}) => {
         const ops: Op[] = Array.isArray(opOrOps) ? [...opOrOps] : [opOrOps as Op];
@@ -275,18 +294,24 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
           undoStack: [],
           redoStack: [],
           transaction: null,
-          surface: surfaceIn(doc, get().surface),
+          ...surfaceChange(surfaceIn(doc, get().surface)),
         });
       },
 
       setBreakpoint: (breakpoint) => {
-        set({ breakpoint });
+        set(breakpoint === 'desktop' ? { breakpoint } : { breakpoint, interactionState: null });
+      },
+
+      setInteractionState: (interactionState) => {
+        if (interactionState !== null && get().breakpoint !== 'desktop') return false;
+        if (get().interactionState !== interactionState) set({ interactionState });
+        return true;
       },
 
       setSurface: (surface) => {
         if (get().transaction !== null) return false;
         if (surfaceIn(get().doc, surface) !== surface) return false;
-        set({ surface });
+        set(surfaceChange(surface));
         return true;
       },
 
