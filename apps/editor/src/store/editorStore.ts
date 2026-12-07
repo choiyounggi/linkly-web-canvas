@@ -16,12 +16,35 @@ import { buildParentIndex, updateParentIndexForOps } from './parentIndex';
 /** Oldest entries are dropped once the undo stack would grow past this. */
 export const UNDO_LIMIT = 500;
 
+/**
+ * What the canvas, layers and code tab show and edit: the first page, or the
+ * tree of one local component (its original, edited in place of the page).
+ */
+export type Surface = { kind: 'page' } | { kind: 'component'; id: string };
+
+export const PAGE_SURFACE: Surface = { kind: 'page' };
+
+/** `surface` when `doc` still has it; the page when its component is gone. */
+export const surfaceIn = (doc: CanvasDocument, surface: Surface): Surface =>
+  surface.kind === 'component' && !Object.hasOwn(doc.components, surface.id)
+    ? PAGE_SURFACE
+    : surface;
+
+/** The root node `surface` shows: the component's root, else the first page's. Null with no page. */
+export function surfaceRootId(doc: CanvasDocument, surface: Surface): NodeId | null {
+  const shown = surfaceIn(doc, surface);
+  if (shown.kind === 'component') return doc.components[shown.id]!.root;
+  return Object.values(doc.pages)[0]?.root ?? null;
+}
+
 export interface HistoryEntry {
   label: string;
   /** Applied in order to redo. */
   ops: Op[];
   /** Already reversed: applied in order to undo. */
   inverses: Op[];
+  /** Where the edit was made: undo and redo show it again. */
+  surface: Surface;
 }
 
 /** A transaction in progress; same shape as the entry commit will make. */
@@ -63,6 +86,8 @@ export interface EditorState {
   redoStack: readonly HistoryEntry[];
   transaction: Transaction | null;
   breakpoint: Breakpoint;
+  /** Never a component the doc lacks: ops and loads that remove it go back to the page. */
+  surface: Surface;
 
   dispatch: (opOrOps: Op | readonly Op[], options?: DispatchOptions) => StoreResult;
   beginTransaction: (label: string) => StoreResult;
@@ -73,6 +98,8 @@ export interface EditorState {
   /** Replaces the document, clears history and any transaction, resets docVersion to 0. */
   loadDocument: (doc: CanvasDocument) => void;
   setBreakpoint: (breakpoint: Breakpoint) => void;
+  /** Shows `surface`; false (and no change) for a component the doc lacks or during a transaction. */
+  setSurface: (surface: Surface) => boolean;
   /** O(1). Undefined for page and component roots and for unknown ids. */
   getParent: (id: NodeId) => NodeId | undefined;
   /** Called after every change made by ops; returns the unsubscribe function. */
@@ -149,7 +176,9 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       }
       updateParentIndexForOps(parentIndex, ops, result.inverses);
       const nextVersion = docVersion + 1;
-      set({ ...extra(result.inverses, true), doc: result.doc, docVersion: nextVersion });
+      const next = { ...extra(result.inverses, true), doc: result.doc, docVersion: nextVersion };
+      // The shown component may be gone (removeComponent, an undone extract).
+      set({ ...next, surface: surfaceIn(result.doc, next.surface ?? get().surface) });
       // Copies, so a listener that mutates its event cannot corrupt the history.
       notify({ ops: [...ops], inverses: [...result.inverses], source, docVersion: nextVersion });
       return ok;
@@ -162,6 +191,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       redoStack: [],
       transaction: null,
       breakpoint: 'desktop',
+      surface: PAGE_SURFACE,
 
       dispatch: (opOrOps, dispatchOptions = {}) => {
         const ops: Op[] = Array.isArray(opOrOps) ? [...opOrOps] : [opOrOps as Op];
@@ -179,13 +209,14 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
             };
           }
           const label = dispatchOptions.label ?? ops.map((op) => op.t).join(', ');
-          return { undoStack: pushBounded(undoStack, { label, ops, inverses }), redoStack: [] };
+          const entry = { label, ops, inverses, surface: get().surface };
+          return { undoStack: pushBounded(undoStack, entry), redoStack: [] };
         });
       },
 
       beginTransaction: (label) => {
         if (get().transaction !== null) return fail('TRANSACTION_ACTIVE');
-        set({ transaction: { label, ops: [], inverses: [] } });
+        set({ transaction: { label, ops: [], inverses: [], surface: get().surface } });
         return ok;
       },
 
@@ -220,6 +251,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
         return apply(entry.inverses, 'undo', () => ({
           undoStack: undoStack.slice(0, -1),
           redoStack: [...get().redoStack, entry],
+          surface: entry.surface,
         }));
       },
 
@@ -231,16 +263,31 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
         return apply(entry.ops, 'redo', () => ({
           undoStack: pushBounded(get().undoStack, entry),
           redoStack: redoStack.slice(0, -1),
+          surface: entry.surface,
         }));
       },
 
       loadDocument: (doc) => {
         parentIndex = buildParentIndex(doc);
-        set({ doc, docVersion: 0, undoStack: [], redoStack: [], transaction: null });
+        set({
+          doc,
+          docVersion: 0,
+          undoStack: [],
+          redoStack: [],
+          transaction: null,
+          surface: surfaceIn(doc, get().surface),
+        });
       },
 
       setBreakpoint: (breakpoint) => {
         set({ breakpoint });
+      },
+
+      setSurface: (surface) => {
+        if (get().transaction !== null) return false;
+        if (surfaceIn(get().doc, surface) !== surface) return false;
+        set({ surface });
+        return true;
       },
 
       getParent: (id) => parentIndex.get(id),

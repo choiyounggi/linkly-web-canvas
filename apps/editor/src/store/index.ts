@@ -1,8 +1,12 @@
 export {
   createEditorStore,
+  PAGE_SURFACE,
   selectCanRedo,
   selectCanUndo,
+  surfaceIn,
+  surfaceRootId,
   UNDO_LIMIT,
+  type Surface,
   type CreateEditorStoreOptions,
   type DispatchOptions,
   type EditorState,

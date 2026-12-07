@@ -1,9 +1,19 @@
-import { OpError, type Op } from '@linkly/ir';
+import {
+  createId,
+  createSequentialIdGenerator,
+  OpError,
+  planDetachInstance,
+  planExtractComponent,
+  type Op,
+} from '@linkly/ir';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createEditorStore,
+  PAGE_SURFACE,
   selectCanRedo,
   selectCanUndo,
+  surfaceIn,
+  surfaceRootId,
   UNDO_LIMIT,
   type OpEvent,
 } from './editorStore';
@@ -43,6 +53,7 @@ describe('dispatch', () => {
         label: 'Edit label',
         ops: [setText('label', 'Bye')],
         inverses: [setText('label', 'Hello')],
+        surface: { kind: 'page' },
       },
     ]);
     expect(events).toEqual([
@@ -296,6 +307,98 @@ describe('getParent', () => {
     expect(state().getParent('root')).toBeUndefined();
     expect(state().getParent('missing')).toBeUndefined();
     expect(state().getParent('constructor')).toBeUndefined();
+  });
+});
+
+describe('surface', () => {
+  /** smallDocument with `label` made into component Label; returns the store and the component id. */
+  const withLabelComponent = () => {
+    const ctx = setup();
+    const ops = planExtractComponent(ctx.state().doc, {
+      ids: ['label'],
+      name: 'Label',
+      expose: [],
+      newId: createSequentialIdGenerator(),
+    });
+    expect(ctx.state().dispatch(ops)).toEqual({ ok: true });
+    const id = Object.keys(ctx.state().doc.components)[0]!;
+    return { ...ctx, id };
+  };
+
+  it('starts on the page and roots it at the first page', () => {
+    const { state } = setup();
+    expect(state().surface).toEqual({ kind: 'page' });
+    expect(surfaceRootId(state().doc, state().surface)).toBe('root');
+  });
+
+  it('shows a component and roots it at the component root', () => {
+    const { state, id } = withLabelComponent();
+    expect(state().setSurface({ kind: 'component', id })).toBe(true);
+    expect(state().surface).toEqual({ kind: 'component', id });
+    expect(surfaceRootId(state().doc, state().surface)).toBe(state().doc.components[id]!.root);
+  });
+
+  it('refuses a component the document lacks, and any change during a transaction', () => {
+    const { state, id } = withLabelComponent();
+    expect(state().setSurface({ kind: 'component', id: 'ghost' })).toBe(false);
+    expect(state().surface).toEqual({ kind: 'page' });
+    state().beginTransaction('drag');
+    expect(state().setSurface({ kind: 'component', id })).toBe(false);
+    expect(state().surface).toEqual({ kind: 'page' });
+  });
+
+  it('records the surface on each entry and goes back to it on undo and redo', () => {
+    const { state, id } = withLabelComponent();
+    const root = state().doc.components[id]!.root;
+    state().setSurface({ kind: 'component', id });
+    expect(state().dispatch({ t: 'setMeta', id: root, patch: { name: 'Edited' } })).toEqual({
+      ok: true,
+    });
+    expect(state().undoStack.at(-1)!.surface).toEqual({ kind: 'component', id });
+
+    state().setSurface(PAGE_SURFACE);
+    state().undo();
+    expect(state().surface).toEqual({ kind: 'component', id });
+    state().setSurface(PAGE_SURFACE);
+    state().redo();
+    expect(state().surface).toEqual({ kind: 'component', id });
+  });
+
+  it('goes back to the page when the shown component is removed by an undo', () => {
+    const { state, id } = withLabelComponent();
+    state().setSurface({ kind: 'component', id });
+    // Undoing the extract (made on the page) removes the component.
+    state().undo();
+    expect(state().doc.components).toEqual({});
+    expect(state().surface).toEqual({ kind: 'page' });
+    expect(surfaceIn(state().doc, { kind: 'component', id })).toEqual({ kind: 'page' });
+  });
+
+  it('goes back to the page when an op removes the shown component', () => {
+    const { state, id } = withLabelComponent();
+    state().setSurface({ kind: 'component', id });
+    const instance = state().doc.nodes['root']!.children[2]!;
+    const ops: Op[] = [
+      ...planDetachInstance(state().doc, { id: instance, newId: createId }),
+      { t: 'removeComponent', id },
+    ];
+    expect(state().dispatch(ops)).toEqual({ ok: true });
+    expect(state().doc.components).toEqual({});
+    expect(state().surface).toEqual({ kind: 'page' });
+  });
+
+  it('keeps the component across loadDocument when the new doc has it, else the page', () => {
+    const { state, id } = withLabelComponent();
+    state().setSurface({ kind: 'component', id });
+    state().loadDocument(structuredClone(state().doc));
+    expect(state().surface).toEqual({ kind: 'component', id });
+    state().loadDocument(smallDocument());
+    expect(state().surface).toEqual({ kind: 'page' });
+  });
+
+  it('has no root for a document without pages', () => {
+    const doc = { ...smallDocument(), pages: {} };
+    expect(surfaceRootId(doc, PAGE_SURFACE)).toBeNull();
   });
 });
 
