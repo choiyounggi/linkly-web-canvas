@@ -214,6 +214,38 @@ describe('generateProject (fixtures, ui-kit pack)', () => {
     expect(project.files.some((f) => f.path === 'src/design/components/Button.tsx')).toBe(true);
   });
 
+  it('aliases a lowercase provider export to an uppercase JSX name, and App.tsx type-checks', async () => {
+    const pack = uiKitPack();
+    pack.providers = [
+      { importPath: '@/vendor/theme', exportName: 'themeProvider', props: { mode: 'dark' } },
+    ];
+    const registry = createRegistry();
+    registry.registerPack(pack);
+    const project = await generate(loadFixture('login'), registry);
+    const app = contentOf(project, 'src/App.tsx');
+    expect(app).toContain("import { themeProvider as ThemeProvider } from '@/vendor/theme';");
+    expect(app).toContain("<ThemeProvider mode={'dark'}>");
+    expect(app).not.toContain('<themeProvider');
+    const vendor = [
+      "import type { ReactNode } from 'react';",
+      '',
+      "export function themeProvider(props: { mode: 'light' | 'dark'; children: ReactNode }) {",
+      '  return <div data-mode={props.mode}>{props.children}</div>;',
+      '}',
+      '',
+    ].join('\n');
+    const files = { ...sources(project), 'src/vendor/theme.tsx': vendor };
+    expect(formatDiagnostics(typecheck(files, { viteClient: true }))).toBe('');
+    // The same App with the lowercase tag does not type-check (the check is not blind).
+    const lowercase = app
+      .replace('themeProvider as ThemeProvider', 'themeProvider')
+      .replaceAll('ThemeProvider', 'themeProvider');
+    const bad = formatDiagnostics(
+      typecheck({ ...files, 'src/App.tsx': lowercase }, { viteClient: true }),
+    );
+    expect(bad).toContain('src/App.tsx(');
+  });
+
   it('names the node whose ui-kit component has no source in a pack without one', async () => {
     const registry = createRegistry();
     const withoutSource = uiKitPack();

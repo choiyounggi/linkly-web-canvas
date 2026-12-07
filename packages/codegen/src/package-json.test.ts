@@ -60,6 +60,24 @@ describe('mergePackageJson', () => {
     expect(Object.keys(deps)).toEqual(['mmm', 'zzz', 'aaa']);
   });
 
+  it('keeps CRLF line breaks and the byte order mark', () => {
+    const existing =
+      '\uFEFF{\r\n  "name": "x",\r\n  "dependencies": {\r\n    "axios": "1.0.0"\r\n  }\r\n}\r\n';
+    const result = mergePackageJson(existing, generated);
+    const content = result.kind === 'changed' ? result.content : '';
+    expect(content.startsWith('\uFEFF{\r\n  "name": "x",\r\n')).toBe(true);
+    expect(content.split('\r\n').length).toBeGreaterThan(5);
+    expect(content.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
+    expect(content.endsWith('}\r\n')).toBe(true);
+  });
+
+  it('writes LF and no byte order mark for an LF file without one', () => {
+    const result = mergePackageJson('{\n  "name": "x"\n}\n', generated);
+    const content = result.kind === 'changed' ? result.content : '\r';
+    expect(content).not.toContain('\r');
+    expect(content.startsWith('{')).toBe(true);
+  });
+
   it('reads a file with a byte order mark', () => {
     const result = mergePackageJson('\uFEFF{"name": "x"}', generated);
     expect(result.kind).toBe('changed');

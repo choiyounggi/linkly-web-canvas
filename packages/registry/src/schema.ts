@@ -204,6 +204,30 @@ const packSourceSchema: z.ZodType<PackSource> = z
         });
       }
     }
+    // Case-insensitive file systems (macOS, Windows) and zips: one file each, and no file named like a folder.
+    const byFolded = new Map<string, string>();
+    for (const path of Object.keys(source.files)) {
+      const folded = path.toLowerCase();
+      const same = byFolded.get(folded);
+      if (same !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['files', path],
+          message: `${JSON.stringify(path)} and ${JSON.stringify(same)} differ only in case`,
+        });
+      }
+      byFolded.set(folded, path);
+    }
+    for (const [folded, path] of byFolded) {
+      const inside = [...byFolded].find(([other]) => other.startsWith(`${folded}/`));
+      if (inside !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['files', path],
+          message: `${JSON.stringify(path)} is a file and the folder of ${JSON.stringify(inside[1])}`,
+        });
+      }
+    }
     for (const [index, path] of (source.globalCss ?? []).entries()) {
       if (!path.endsWith('.css') || !Object.hasOwn(source.files, path)) {
         ctx.addIssue({

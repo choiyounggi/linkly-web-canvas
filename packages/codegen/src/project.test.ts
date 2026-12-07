@@ -254,39 +254,78 @@ describe('generateProject: routes', () => {
     expect(routes).toContain("import { RouteObject } from './pages/RouteObject/RouteObject';");
   });
 
-  it.each(['/', '/a', '/a/b', '/a.b~c_d-e', '/:id', '/users/:userId/posts/:p2'])(
-    'accepts route %s',
-    async (route) => {
-      const doc = docWithPages({ p1: ['Home', route] });
-      const project = await generateProject(doc, { registry: registryOf() });
-      expect(bodyOf(project, 'src/routes.tsx')).toContain(
-        `{ path: '${route}', element: <Home /> }`,
-      );
-    },
-  );
+  it.each([
+    '/',
+    '/a',
+    '/a/b',
+    '/a.b~c_d-e',
+    '/.well-known',
+    '/a/b..c',
+    '/:id',
+    '/users/:userId/posts/:p2',
+  ])('accepts route %s', async (route) => {
+    const doc = docWithPages({ p1: ['Home', route] });
+    const project = await generateProject(doc, { registry: registryOf() });
+    expect(bodyOf(project, 'src/routes.tsx')).toContain(`{ path: '${route}', element: <Home /> }`);
+  });
 
-  it.each(['users', '/a//b', '/a/', '/a b', '//', '/:1x', '/:', '/a?b', '/한글'])(
-    'rejects route %s with INVALID_ROUTE naming the page',
-    async (route) => {
-      const doc = docWithPages({ p_ok: ['Ok', '/ok'], p_bad: ['Bad', route] });
-      const error = await errorOf(generateProject(doc, { registry: registryOf() }));
-      expect(error.code).toBe('INVALID_ROUTE');
-      expect(error.message).toContain('page p_bad');
-    },
-  );
+  it.each([
+    'users',
+    '/a//b',
+    '/a/',
+    '/a b',
+    '//',
+    '/:1x',
+    '/:',
+    '/a?b',
+    '/한글',
+    '/.',
+    '/..',
+    '/a/..',
+    '/a/./b',
+    '/:user_id',
+  ])('rejects route %s with INVALID_ROUTE naming the page', async (route) => {
+    const doc = docWithPages({ p_ok: ['Ok', '/ok'], p_bad: ['Bad', route] });
+    const error = await errorOf(generateProject(doc, { registry: registryOf() }));
+    expect(error.code).toBe('INVALID_ROUTE');
+    expect(error.message).toContain('page p_bad');
+  });
 
   it('rejects two pages on one route with DUPLICATE_ROUTE naming both', async () => {
     const doc = docWithPages({ p1: ['Home', '/'], p2: ['Other', '/x'], p3: ['Start', '/'] });
     const error = await errorOf(generateProject(doc, { registry: registryOf() }));
     expect(error.code).toBe('DUPLICATE_ROUTE');
-    expect(error.message).toBe('DUPLICATE_ROUTE: pages p1 and p3 both use route "/"');
+    expect(error.message).toBe('DUPLICATE_ROUTE: pages p1 ("/") and p3 ("/") match the same URLs');
   });
 
-  it('rejects two pages whose component names collide, naming both', async () => {
+  // React Router matches paths case-insensitively, and any :param name matches the same segment.
+  it.each<[string, string]>([
+    ['/Users', '/users'],
+    ['/u/:a', '/u/:b'],
+    ['/U/:Id/posts', '/u/:id/POSTS'],
+  ])('rejects %s and %s as one route with DUPLICATE_ROUTE', async (first, second) => {
+    const doc = docWithPages({ p1: ['One', first], p2: ['Two', second] });
+    const error = await errorOf(generateProject(doc, { registry: registryOf() }));
+    expect(error.code).toBe('DUPLICATE_ROUTE');
+    expect(error.message).toBe(
+      `DUPLICATE_ROUTE: pages p1 ("${first}") and p2 ("${second}") match the same URLs`,
+    );
+  });
+
+  it('accepts a static and a dynamic segment at one place (/u/:id and /u/new)', async () => {
+    const doc = docWithPages({ p1: ['Detail', '/u/:id'], p2: ['New', '/u/new'] });
+    const routes = bodyOf(await generateProject(doc, { registry: registryOf() }), 'src/routes.tsx');
+    expect(routes).toContain("{ path: '/u/:id', element: <Detail /> }");
+    expect(routes).toContain("{ path: '/u/new', element: <New /> }");
+  });
+
+  it('rejects two pages whose component names collide with PAGE_NAME_COLLISION naming both', async () => {
     const doc = docWithPages({ p1: ['User List', '/a'], p2: ['user-list', '/b'] });
     const error = await errorOf(generateProject(doc, { registry: registryOf() }));
     expect(error.code).toBe('PAGE_NAME_COLLISION');
-    expect(error.message).toContain('pages p1 and p2 both become the component UserList');
+    expect(error.message).toBe(
+      'PAGE_NAME_COLLISION: pages p1 and p2 both become the component UserList; rename one',
+    );
   });
 
   it('with no pages: empty routes, the notice in App, no page files', async () => {
@@ -378,6 +417,57 @@ describe('generateProject: design files and packs', () => {
     const error = await errorOf(generateProject(usingButton(), { registry: registryOf(pack0) }));
     expect(error.code).toBe('PACK_SOURCE_CONFLICT');
     expect(error.message).toContain('src/design/tokens.css');
+  });
+
+  it('rejects a pack file that differs from a generated file only in case', async () => {
+    const pack0 = kitPack({
+      source: {
+        files: { 'components/Button.tsx': BUTTON_SOURCE, 'Tokens.css': ':root {}' },
+        globalCss: ['Tokens.css'],
+      },
+    });
+    const error = await errorOf(generateProject(usingButton(), { registry: registryOf(pack0) }));
+    expect(error.code).toBe('PACK_SOURCE_CONFLICT');
+    expect(error.message).toContain('src/design/Tokens.css');
+    expect(error.message).toContain('src/design/tokens.css');
+  });
+
+  it('rejects two packs whose source paths differ only in case', async () => {
+    const other = kitPack({
+      id: 'kit2',
+      components: [
+        defineComponent(
+          { displayName: 'Tag' },
+          manifest({ name: 'Tag', importPath: '@/design/components/button' }),
+        ),
+      ],
+      source: { files: { 'components/button.tsx': BUTTON_SOURCE } },
+    });
+    const doc = pageDoc(['b', 't'], [pack('b', 'Button', {}, 'kit'), pack('t', 'Tag', {}, 'kit2')]);
+    const error = await errorOf(generateProject(doc, { registry: registryOf(kitPack(), other) }));
+    expect(error.code).toBe('PACK_SOURCE_CONFLICT');
+    expect(error.message).toBe(
+      'PACK_SOURCE_CONFLICT: packs kit and kit2 have the source files components/Button.tsx and components/button.tsx',
+    );
+  });
+
+  it('rejects a pack file that is another pack file’s folder', async () => {
+    const other = kitPack({
+      id: 'kit2',
+      components: [
+        defineComponent(
+          { displayName: 'Tag' },
+          manifest({ name: 'Tag', importPath: '@/design/components/Button.tsx/Tag' }),
+        ),
+      ],
+      source: { files: { 'components/Button.tsx/Tag.tsx': BUTTON_SOURCE } },
+    });
+    const doc = pageDoc(['b', 't'], [pack('b', 'Button', {}, 'kit'), pack('t', 'Tag', {}, 'kit2')]);
+    const error = await errorOf(generateProject(doc, { registry: registryOf(kitPack(), other) }));
+    expect(error.code).toBe('PACK_SOURCE_CONFLICT');
+    expect(error.message).toContain(
+      'src/design/components/Button.tsx is also the folder of src/design/components/Button.tsx/Tag.tsx',
+    );
   });
 
   it('rejects two packs with the same source path', async () => {
@@ -508,6 +598,20 @@ describe('generateProject: package.json', () => {
         2,
       )}\n`,
     );
+  });
+
+  it('leaves a generator devDependency a pack asks for (typescript) in devDependencies at 6.0.3', async () => {
+    const lib = libPack('lib', { dependencies: { typescript: '^5.0.0', vite: '^7.0.0' } });
+    const doc = pageDoc(['c'], [pack('c', 'Chart', {}, 'lib')]);
+    const project = await generateProject(doc, { registry: registryOf(lib) });
+    const pkg = JSON.parse(fileOf(project, 'package.json').content) as Record<
+      'dependencies' | 'devDependencies',
+      Record<string, string>
+    >;
+    expect(Object.hasOwn(pkg.dependencies, 'typescript')).toBe(false);
+    expect(Object.hasOwn(pkg.dependencies, 'vite')).toBe(false);
+    expect(pkg.devDependencies['typescript']).toBe('6.0.3');
+    expect(pkg.devDependencies['vite']).toBe('8.4.1');
   });
 
   it('rejects two used packs that need one dependency at different versions', async () => {

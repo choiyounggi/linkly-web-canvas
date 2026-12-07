@@ -58,7 +58,8 @@ export type MergeResult =
  * name's sorted place. Every other field, and the order of keys, stays.
  * A dependency it has at another version keeps that version and gets a note.
  * `invalid` when `existing` is not a JSON object whose dependency sections are
- * objects of strings. The result keeps `existing`'s indentation.
+ * objects of strings. The result keeps `existing`'s indentation, its CRLF
+ * line breaks and its byte order mark; a one-line file comes back indented by 2.
  */
 export function mergePackageJson(existing: string, generated: string): MergeResult {
   let parsed: unknown;
@@ -109,9 +110,9 @@ export function mergePackageJson(existing: string, generated: string): MergeResu
   }
   if (!changed) return { kind: 'unchanged', notes };
   const indent = /^\{\r?\n([ \t]+)"/.exec(stripBom(existing))?.[1] ?? '  ';
-  return {
-    kind: 'changed',
-    content: `${JSON.stringify(Object.fromEntries(top), null, indent)}\n`,
-    notes,
-  };
+  const json = `${JSON.stringify(Object.fromEntries(top), null, indent)}\n`;
+  const bom = existing.startsWith('\uFEFF') ? '\uFEFF' : '';
+  // JSON.stringify escapes line breaks inside strings, so every \n here is a line break.
+  const content = existing.includes('\r\n') ? json.replace(/\n/g, '\r\n') : json;
+  return { kind: 'changed', content: `${bom}${content}`, notes };
 }

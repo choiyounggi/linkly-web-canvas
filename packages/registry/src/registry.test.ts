@@ -463,6 +463,26 @@ describe('createRegistry: pack source', () => {
       { files: { 'a.tsx': 'x' }, globalCss: ['a.tsx'] },
       'source.globalCss.0: "a.tsx"',
     ],
+    [
+      'two paths that differ only in case',
+      { files: { 'Tokens.css': 'x', 'tokens.css': 'y' } },
+      'source.files.tokens.css: "tokens.css" and "Tokens.css" differ only in case',
+    ],
+    [
+      'two component paths that differ only in case',
+      { files: { 'components/Button.tsx': 'x', 'components/button.tsx': 'y' } },
+      '"components/button.tsx" and "components/Button.tsx" differ only in case',
+    ],
+    [
+      'a file named like another file’s folder',
+      { files: { 'a.tsx': 'x', 'a.tsx/b.tsx': 'y' } },
+      'source.files.a.tsx: "a.tsx" is a file and the folder of "a.tsx/b.tsx"',
+    ],
+    [
+      'a file named like a folder in another case',
+      { files: { 'components/A.tsx/b.tsx': 'y', 'components/a.tsx': 'x' } },
+      '"components/a.tsx" is a file and the folder of "components/A.tsx/b.tsx"',
+    ],
     ['files missing', { globalCss: [] }, 'source.files:'],
     ['an unknown key', { files: {}, extra: 1 }, 'source:'],
   ])('rejects %s with INVALID_PACK naming the path', (_case, source, message) => {

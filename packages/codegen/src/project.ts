@@ -25,6 +25,14 @@ const DESIGN_DIR = 'src/design/';
 const DESIGN_IMPORT = '@/design/';
 /** `/`, or `/`-led segments of URL-safe characters or `:param`s, with no trailing `/`. */
 const ROUTE = /^(?:\/|(?:\/(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9]*))+)$/;
+/** A segment of dots only: browsers resolve `/.` and `/..`, so the page could not be reached. */
+const DOT_SEGMENT = /\/\.+(?=\/|$)/;
+
+/**
+ * What two routes match the same URLs under: React Router compares paths
+ * case-insensitively by default, and `:a` and `:b` match the same segment.
+ */
+const routeKey = (route: string): string => route.toLowerCase().replace(/\/:[a-z0-9]+/g, '/:');
 
 const NO_PAGES_TEXT = '페이지가 없습니다. 캔버스에서 페이지를 추가하세요.';
 
@@ -105,7 +113,7 @@ function pageEntries(doc: CanvasDocument): PageEntry[] {
       route: page.route,
     }));
   const byName = new Map<string, string>();
-  const byRoute = new Map<string, string>();
+  const byRoute = new Map<string, { pageId: string; route: string }>();
   for (const { pageId, name, route } of entries) {
     const sameName = byName.get(name);
     if (sameName !== undefined) {
@@ -115,20 +123,21 @@ function pageEntries(doc: CanvasDocument): PageEntry[] {
       );
     }
     byName.set(name, pageId);
-    if (!ROUTE.test(route)) {
+    if (!ROUTE.test(route) || DOT_SEGMENT.test(route)) {
       throw new CodegenError(
         'INVALID_ROUTE',
         `page ${pageId} has route ${JSON.stringify(route)}: use / or /segment/:param with no trailing /`,
       );
     }
-    const sameRoute = byRoute.get(route);
-    if (sameRoute !== undefined) {
+    const key = routeKey(route);
+    const same = byRoute.get(key);
+    if (same !== undefined) {
       throw new CodegenError(
         'DUPLICATE_ROUTE',
-        `pages ${sameRoute} and ${pageId} both use route ${JSON.stringify(route)}`,
+        `pages ${same.pageId} (${JSON.stringify(same.route)}) and ${pageId} (${JSON.stringify(route)}) match the same URLs`,
       );
     }
-    byRoute.set(route, pageId);
+    byRoute.set(key, { pageId, route });
   }
   return entries;
 }
@@ -232,7 +241,11 @@ async function appSource(
   for (const { spec } of providers) {
     const key = `${spec.importPath}\u0000${spec.exportName}`;
     if (locals.has(key)) continue;
-    const local = freeName(spec.exportName, taken);
+    // JSX reads a lowercase tag as an HTML element, so the local name starts uppercase.
+    const local = freeName(
+      spec.exportName.charAt(0).toUpperCase() + spec.exportName.slice(1),
+      taken,
+    );
     taken.add(local);
     locals.set(key, local);
     const names = byPath.get(spec.importPath) ?? new Map<string, string>();
@@ -313,17 +326,18 @@ export async function generateProject(
   files.push(await generated(`${DESIGN_DIR}base.css`, BASE_CSS));
 
   const packs = usedPacks(registry, uses);
-  const copied = new Map<string, string>();
+  // Keyed by the lowercased path: case-insensitive file systems and zips hold one of the two.
+  const copied = new Map<string, { pack: string; path: string }>();
   for (const { pack, path } of packSourcePaths(packs, uses)) {
-    const owner = copied.get(path);
-    if (owner === pack.id) continue;
+    const owner = copied.get(path.toLowerCase());
+    if (owner?.pack === pack.id && owner.path === path) continue;
     if (owner !== undefined) {
       throw new CodegenError(
         'PACK_SOURCE_CONFLICT',
-        `packs ${owner} and ${pack.id} both have the source file ${path}`,
+        `packs ${owner.pack} and ${pack.id} have the source files ${owner.path} and ${path}`,
       );
     }
-    copied.set(path, pack.id);
+    copied.set(path.toLowerCase(), { pack: pack.id, path });
     files.push(await generated(`${DESIGN_DIR}${path}`, pack.source?.files[path] as string));
   }
 
@@ -362,12 +376,28 @@ export async function generateProject(
     },
   );
 
-  const seen = new Set<string>();
+  // Compared lowercased, and a file may not share its path with another file's folder.
+  const seen = new Map<string, string>();
   for (const { path } of files) {
-    if (seen.has(path)) {
-      throw new CodegenError('PACK_SOURCE_CONFLICT', `two generated files have the path ${path}`);
+    const same = seen.get(path.toLowerCase());
+    if (same !== undefined) {
+      throw new CodegenError(
+        'PACK_SOURCE_CONFLICT',
+        same === path
+          ? `two generated files have the path ${path}`
+          : `the generated files ${same} and ${path} differ only in case`,
+      );
     }
-    seen.add(path);
+    seen.set(path.toLowerCase(), path);
+  }
+  for (const [folded, path] of seen) {
+    const inside = [...seen].find(([other]) => other.startsWith(`${folded}/`));
+    if (inside !== undefined) {
+      throw new CodegenError(
+        'PACK_SOURCE_CONFLICT',
+        `the generated file ${path} is also the folder of ${inside[1]}`,
+      );
+    }
   }
   return { files: files.sort((a, b) => byCodeUnit(a.path, b.path)) };
 }
