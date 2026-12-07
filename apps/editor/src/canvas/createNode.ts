@@ -7,7 +7,13 @@ export type LayoutPreset = 'Frame' | 'Stack' | 'Grid';
 
 /** What a palette item makes: an IR frame preset, or a pack component the runtime offers. */
 export type CreatableEntry =
-  { type: 'layout'; name: LayoutPreset } | { type: 'pack'; entry: RuntimePaletteEntry };
+  | { type: 'layout'; name: LayoutPreset }
+  | { type: 'pack'; entry: RuntimePaletteEntry }
+  | { type: 'local'; componentId: string };
+
+/** The palette item id of a local component of the document. */
+export const localEntryId = (componentId: string): string => `local:${componentId}`;
+const LOCAL_PREFIX = 'local:';
 
 const PRESET_IDS: Readonly<Record<string, LayoutPreset>> = {
   frame: 'Frame',
@@ -22,12 +28,18 @@ export const packEntryId = (entry: Pick<RuntimePaletteEntry, 'pack' | 'name'>): 
 /**
  * What the palette item `id` creates, or null when nothing can be made from it
  * yet: a pack component the runtime has not offered (the static list before
- * the runtime is ready, or an unknown id).
+ * the runtime is ready, or an unknown id), or a local component `components`
+ * does not have.
  */
 export function resolveCreatableEntry(
   id: string,
   palette: readonly RuntimePaletteEntry[] | null,
+  components: CanvasDocument['components'] = {},
 ): CreatableEntry | null {
+  if (id.startsWith(LOCAL_PREFIX)) {
+    const componentId = id.slice(LOCAL_PREFIX.length);
+    return Object.hasOwn(components, componentId) ? { type: 'local', componentId } : null;
+  }
   const preset = PRESET_IDS[id];
   if (preset !== undefined) return { type: 'layout', name: preset };
   const entry = palette?.find((candidate) => packEntryId(candidate) === id);
@@ -49,6 +61,16 @@ const PADDING_16 = { paddingTop: 16, paddingRight: 16, paddingBottom: 16, paddin
 /** The node a palette item drops as. Pack props start at their PropSpec defaults. */
 export function createNodeFromPalette(entry: CreatableEntry, newId: NodeId): CanvasNode {
   const base = { id: newId, props: {}, children: [] };
+  if (entry.type === 'local') {
+    // No overrides yet; the component's root sizes it, as for the instance extraction leaves.
+    return {
+      ...base,
+      kind: 'instance',
+      component: { source: 'local', id: entry.componentId },
+      layout: { mode: 'none' },
+      style: {},
+    };
+  }
   if (entry.type === 'layout') {
     switch (entry.name) {
       case 'Frame':

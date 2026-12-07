@@ -115,10 +115,14 @@ export function EditorShell({
   const paletteActions = useMemo<PaletteActions>(
     () => ({
       canCreate: (entryId) =>
-        resolveCreatableEntry(entryId, canvasStore.getState().palette) !== null,
+        resolveCreatableEntry(
+          entryId,
+          canvasStore.getState().palette,
+          editorStore.getState().doc.components,
+        ) !== null,
       insert: (entryId) => void controller.commands.insertFromPalette(entryId),
     }),
-    [controller],
+    [controller, editorStore],
   );
 
   return (

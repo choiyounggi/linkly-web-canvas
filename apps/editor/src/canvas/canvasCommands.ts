@@ -183,10 +183,10 @@ export function createCanvasCommands({
     },
     insertFromPalette(entryId, at) {
       if (!canKeyEdit()) return null;
-      const entry = resolveCreatableEntry(entryId, canvas.getState().palette);
+      const { doc, dispatch } = editor.getState();
+      const entry = resolveCreatableEntry(entryId, canvas.getState().palette, doc.components);
       const point = at ?? defaultInsertPoint();
       if (entry === null || point === null) return null;
-      const { doc, dispatch } = editor.getState();
       if (doc.nodes[point.parent] === undefined) return null;
       const id = newId();
       let node = createNodeFromPalette(entry, id);

@@ -142,6 +142,26 @@ describe('canvas commands', () => {
     expect(editor.getState().undoStack).toHaveLength(3);
   });
 
+  it("inserts an instance of one of the document's local components", () => {
+    const { editor, selection, commands } = setup();
+    // `b` becomes the tree of component Card; the page keeps a and label.
+    editor.getState().loadDocument({
+      ...editor.getState().doc,
+      nodes: {
+        ...editor.getState().doc.nodes,
+        root: { ...editor.getState().doc.nodes['root']!, children: ['a', 'label'] },
+      },
+      components: { card: { id: 'card', name: 'Card', root: 'b', props: [] } },
+    });
+    expect(commands.insertFromPalette('local:card')).toBe('n_1');
+    expect(editor.getState().doc.nodes['n_1']).toMatchObject({
+      kind: 'instance',
+      component: { source: 'local', id: 'card' },
+    });
+    expect(selection.getState().selected).toEqual(['n_1']);
+    expect(commands.insertFromPalette('local:ghost')).toBeNull();
+  });
+
   it('inserts nothing for an item the runtime does not offer, or when editing is blocked', () => {
     const { commands, dispatch } = setup();
     expect(commands.insertFromPalette('button')).toBeNull();

@@ -5,6 +5,7 @@ import { smallDocument } from '../store/testDocument';
 import {
   cloneSubtree,
   createNodeFromPalette,
+  localEntryId,
   packEntryId,
   resolveCreatableEntry,
 } from './createNode';
@@ -96,6 +97,37 @@ describe('resolveCreatableEntry', () => {
     expect(resolveCreatableEntry('button', null)).toBeNull();
     expect(resolveCreatableEntry(packEntryId(BUTTON), null)).toBeNull();
     expect(resolveCreatableEntry('', [BUTTON])).toBeNull();
+  });
+
+  it('finds a local component only in the document', () => {
+    const components = { card: { id: 'card', name: 'Card', root: 'a', props: [] } };
+    expect(resolveCreatableEntry(localEntryId('card'), null, components)).toEqual({
+      type: 'local',
+      componentId: 'card',
+    });
+    expect(resolveCreatableEntry(localEntryId('ghost'), [BUTTON], components)).toBeNull();
+    expect(resolveCreatableEntry(localEntryId('card'), null)).toBeNull();
+    expect(resolveCreatableEntry('local:', null, components)).toBeNull();
+  });
+});
+
+describe('createNodeFromPalette for a local component', () => {
+  it('makes an instance without overrides that an insert op takes', () => {
+    const doc = smallDocument();
+    doc.components['card'] = { id: 'card', name: 'Card', root: 'b', props: [] };
+    doc.nodes['root'] = { ...doc.nodes['root']!, children: ['a', 'label'] };
+    const node = createNodeFromPalette({ type: 'local', componentId: 'card' }, 'inst');
+    expect(node).toEqual({
+      id: 'inst',
+      kind: 'instance',
+      component: { source: 'local', id: 'card' },
+      props: {},
+      children: [],
+      layout: { mode: 'none' },
+      style: {},
+    });
+    const { doc: after } = applyOp(doc, { t: 'insert', parent: 'root', index: 0, nodes: [node] });
+    expect(after.nodes['root']!.children[0]).toBe('inst');
   });
 });
 
