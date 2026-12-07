@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Response } from '@playwright/test';
 
 // M1 done check: draw a login screen through the UI only (palette drag and Enter,
 // canvas click and double-click, the property panel, the keyboard), reload and
@@ -69,11 +69,32 @@ async function openReady(page: Page) {
   await expect.poll(() => status(page), { timeout: 5000 }).toBe('ready');
 }
 
-/** Waits for the autosave the last edit started to finish. */
-async function saved(page: Page) {
-  const save = page.getByTestId('save-status');
-  await expect(save).toHaveText('저장 중…');
-  await expect(save).toHaveText('저장됨', { timeout: 10_000 });
+/** POST /api/projects/:id/ops, the autosave request (persistence.ts). */
+const isSaveResponse = (response: Response) =>
+  response.request().method() === 'POST' &&
+  /^\/api\/projects\/[^/]+\/ops$/.test(new URL(response.url()).pathname) &&
+  response.ok();
+
+/**
+ * Runs `edit`, then waits for an autosave answered after it started and for 저장됨
+ * (shown only once no op is left to send), so every op `edit` made is on the server.
+ */
+async function saveAfter<T>(page: Page, edit: () => Promise<T>): Promise<T> {
+  const response = page.waitForResponse(isSaveResponse, { timeout: 15_000 });
+  const result = await edit();
+  await response;
+  await expect(page.getByTestId('save-status')).toHaveText('저장됨', { timeout: 10_000 });
+  return result;
+}
+
+/** Moves keyboard focus to the page (the title is not focusable), keeping the selection. */
+async function focusPage(page: Page) {
+  await page.getByText('Linkly Canvas').click();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+}
+
+async function press(page: Page, key: string, times: number) {
+  for (let i = 0; i < times; i++) await page.keyboard.press(key);
 }
 
 /** Document px → page px; the canvas is at 100% here. */
@@ -180,11 +201,23 @@ test.beforeEach(async ({ page }) => {
 test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land on the same IR', async ({
   page,
 }) => {
+  // E: the empty document of a new project, with no history.
+  const empty = (await docOf(page))!;
+  expect(await history(page)).toEqual([0, 0]);
+  // The document after each drawing step, by undo stack length. step() checks that the UI
+  // action just done made exactly one history step, then keeps the document it left.
+  const snapshots: DevDoc[] = [empty];
+  const step = async () => {
+    await expect.poll(async () => (await history(page))![0]).toBe(snapshots.length);
+    snapshots.push((await docOf(page))!);
+  };
+
   // ① A Stack (the card) dragged onto the empty page.
   await dragFromPalette(page, 'stack', await toPage(page, 120, 80));
   await expect
     .poll(async () => (await docOf(page))!.nodes[rootOf((await docOf(page))!)]!.children)
     .toHaveLength(1);
+  await step();
   let doc = (await docOf(page))!;
   const root = rootOf(doc);
   const stackId = doc.nodes[root]!.children[0]!;
@@ -205,6 +238,7 @@ test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land
   for (const [index, [entryId, search]] of entries.entries()) {
     await enterFromPalette(page, entryId, search);
     await expect.poll(async () => (await children()).length).toBe(index + 1);
+    await step();
   }
   // …and the Button dragged under the Checkbox.
   const checkbox = (await children())[3]!;
@@ -217,6 +251,7 @@ test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land
     await toPage(page, checkboxRect.x + 20, checkboxRect.y + checkboxRect.height + 8),
   );
   await expect.poll(async () => (await children()).length).toBe(5);
+  await step();
   const [headingId, emailId, passwordId, checkboxId, buttonId] = (await children()) as [
     string,
     string,
@@ -227,21 +262,28 @@ test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land
 
   // ③ Texts: two in place on the canvas, the rest in the property panel.
   await editInPlace(page, headingId, '로그인');
+  await step();
   await editInPlace(page, checkboxId, '로그인 상태 유지');
+  await step();
   await selectOnCanvas(page, emailId);
   await commitField(page, 'props.label', '이메일');
+  await step();
   await commitField(page, 'props.placeholder', 'you@example.com');
+  await step();
   await selectOnCanvas(page, passwordId);
   await commitField(page, 'props.label', '비밀번호');
+  await step();
   await field(page, 'props.type').locator('select').selectOption('password');
+  await step();
   await selectOnCanvas(page, buttonId);
   await commitField(page, 'props.label', '로그인');
-  await expect
-    .poll(async () => (await docOf(page))!.nodes[buttonId]!.props['label'])
-    .toBe('로그인');
+  await step();
 
-  // ④ The IR: one card under the page root holding the five, in order.
+  // ④ The IR: one card under the page root holding the five, in order, and no other node.
   doc = (await docOf(page))!;
+  expect(Object.keys(doc.nodes).sort()).toEqual(
+    [root, stackId, headingId, emailId, passwordId, checkboxId, buttonId].sort(),
+  );
   expect(doc.nodes[root]!.children).toEqual([stackId]);
   expect(doc.nodes[stackId]).toMatchObject({ kind: 'frame', layout: { mode: 'stack' } });
   expect(doc.nodes[stackId]!.children).toEqual([
@@ -274,27 +316,52 @@ test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land
   const canvas = page.frameLocator('[data-testid="canvas-frame"]');
   await expect(canvas.locator(`[data-lc-id="${buttonId}"]`)).toHaveText('로그인');
 
-  // ⑤ Saved, reloaded: the same document, and no history.
-  await saved(page);
-  await reloadSameDoc(page);
+  // ⑤ L: the drawn document. Each ⌘Z undoes one drawing step (inserts, the drop, the
+  // in-place edits, the panel edits) back to the document before it, down to E; each ⌘⇧Z
+  // redoes one, up to L. Checking every step, not only E: undoing the inserts would hide a
+  // wrong inverse of an edit made on the inserted nodes.
+  const drawn = (await docOf(page))!;
+  const steps = snapshots.length - 1;
+  expect(steps).toBeGreaterThanOrEqual(10);
+  expect(await history(page)).toEqual([steps, 0]);
+  expect(snapshots[steps]).toStrictEqual(drawn);
+  await focusPage(page);
+  for (let i = steps; i > 0; i--) {
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => history(page)).toEqual([i - 1, steps - i + 1]);
+    expect(await docOf(page), `after undoing step ${i}`).toStrictEqual(snapshots[i - 1]);
+  }
+  expect(await docOf(page)).toStrictEqual(empty);
+  await saveAfter(page, async () => {
+    for (let i = 1; i <= steps; i++) {
+      await page.keyboard.press('ControlOrMeta+Shift+z');
+      await expect.poll(() => history(page)).toEqual([i, steps - i]);
+      expect(await docOf(page), `after redoing step ${i}`).toStrictEqual(snapshots[i]);
+    }
+    expect(await docOf(page)).toStrictEqual(drawn);
+  });
 
-  // ⑥ A free frame with a Button for the arrow keys; saved and reloaded again so the
+  // ⑥ The redone document is what the server keeps: a reload loads L, with no history.
+  await reloadSameDoc(page);
+  expect(await docOf(page)).toStrictEqual(drawn);
+
+  // ⑦ A free frame with a Button for the arrow keys; saved and reloaded again so the
   // history holds only the 50 moves.
   await page.keyboard.press('ControlOrMeta+0');
-  const free = await freeFrameWithButton(page);
-  await saved(page);
+  const free = await saveAfter(page, () => freeFrameWithButton(page));
   await reloadSameDoc(page);
   await page.keyboard.press('ControlOrMeta+0');
   await expect(page.getByTestId('canvas-zoom')).toHaveText('100%');
 
-  // ⑦ 50 moves. One arrow press is one undo step (checked on the first).
+  // ⑧ 50 moves. One arrow press is one undo step (checked on the first).
   await selectOnCanvas(page, free.buttonId);
+  await focusPage(page);
   const a = (await docOf(page))!;
   const start = a.nodes[free.buttonId]!.style;
   await page.keyboard.press('ArrowRight');
   await expect.poll(() => history(page)).toEqual([1, 0]);
-  for (let i = 1; i < 25; i++) await page.keyboard.press('ArrowRight');
-  for (let i = 0; i < 25; i++) await page.keyboard.press('ArrowDown');
+  await press(page, 'ArrowRight', 24);
+  await press(page, 'ArrowDown', 25);
   await expect.poll(() => history(page)).toEqual([50, 0]);
   const b = (await docOf(page))!;
   expect(b.nodes[free.buttonId]!.style).toMatchObject({
@@ -302,19 +369,25 @@ test('draws a login screen, reloads to the same IR, and 50 undos / 50 redos land
     y: Number(start['y'] ?? 0) + 25,
   });
 
-  // ⑧ ⌘Z ×50 → A; once more changes nothing. ⌘⇧Z ×50 → B; once more changes nothing.
-  for (let i = 0; i < 50; i++) await page.keyboard.press('ControlOrMeta+z');
+  // ⑨ ⌘Z ×50 → A; once more changes nothing. ⌘⇧Z ×50 → B; once more changes nothing.
+  await press(page, 'ControlOrMeta+z', 50);
   await expect.poll(() => history(page)).toEqual([0, 50]);
   expect(await docOf(page)).toStrictEqual(a);
   await page.keyboard.press('ControlOrMeta+z');
   expect(await history(page)).toEqual([0, 50]);
   expect(await docOf(page)).toStrictEqual(a);
 
-  for (let i = 0; i < 50; i++) await page.keyboard.press('ControlOrMeta+Shift+z');
-  await expect.poll(() => history(page)).toEqual([50, 0]);
-  expect(await docOf(page)).toStrictEqual(b);
-  await page.keyboard.press('ControlOrMeta+Shift+z');
-  expect(await history(page)).toEqual([50, 0]);
+  await saveAfter(page, async () => {
+    await press(page, 'ControlOrMeta+Shift+z', 50);
+    await expect.poll(() => history(page)).toEqual([50, 0]);
+    expect(await docOf(page)).toStrictEqual(b);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    expect(await history(page)).toEqual([50, 0]);
+    expect(await docOf(page)).toStrictEqual(b);
+  });
+
+  // ⑩ The server has B too.
+  await reloadSameDoc(page);
   expect(await docOf(page)).toStrictEqual(b);
 });
 
@@ -339,7 +412,10 @@ test('refuses abc as a position and a move of a locked node: no change, no histo
 
   // Unlocked, an arrow moves it one step…
   await expect.poll(async () => (await rectOf(page, buttonId))?.x).toBe(40);
+  // Both presses below come after the same focus step: the Button selected, focus on the page.
   await selectOnCanvas(page, buttonId);
+  await focusPage(page);
+  expect(await selected(page)).toEqual([buttonId]);
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await docOf(page))!.nodes[buttonId]!.style['x']).toBe(41);
 
@@ -349,8 +425,7 @@ test('refuses abc as a position and a move of a locked node: no change, no histo
   const row = page.locator(`[data-testid="layer-row"][data-node-id="${buttonId}"]`);
   await row.getByRole('button', { name: '잠그기' }).click();
   await expect(row.getByRole('button', { name: '잠금 해제' })).toBeVisible();
-  await page.getByText('Linkly Canvas').click();
-  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await focusPage(page);
   expect(await selected(page)).toEqual([buttonId]);
   const locked = await docOf(page);
   const [lockedSteps] = (await history(page))!;
