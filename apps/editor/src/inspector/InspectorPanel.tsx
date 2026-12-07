@@ -12,6 +12,7 @@ import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore } from '../store';
 import { CommitInput } from './CommitInput';
+import { ComponentPanel } from './ComponentPanel';
 import { Field } from './fields';
 import { LayoutSection } from './LayoutSection';
 import { LocalInstanceSection } from './LocalInstanceSection';
@@ -29,7 +30,19 @@ const KIND_LABEL: Record<NodeKind, string> = {
   'code-island': '코드',
 };
 
+/** While a component's original is shown, its 컴포넌트 panel comes first, whatever is selected. */
 export function InspectorPanel() {
+  const surface = useEditorStore((state) => state.surface);
+  if (surface.kind !== 'component') return <SelectionInspector />;
+  return (
+    <div className={styles.surfaceStack}>
+      <ComponentPanel key={surface.id} componentId={surface.id} />
+      <SelectionInspector />
+    </div>
+  );
+}
+
+function SelectionInspector() {
   const selected = useSelection((state) => state.selected);
   const primary = selected.at(-1);
   const node = useEditorStore((state) =>

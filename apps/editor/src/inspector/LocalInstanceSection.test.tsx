@@ -236,6 +236,31 @@ describe('분리', () => {
   });
 });
 
+describe('원본 편집', () => {
+  it('shows the component’s original, and its 컴포넌트 panel above the instance', async () => {
+    const { store, user } = setup();
+    await user.click(screen.getByRole('button', { name: '원본 편집' }));
+    expect(store.getState().surface).toEqual({ kind: 'component', id: 'c_row' });
+    expect(screen.getByTestId('component-panel')).toBeTruthy();
+  });
+
+  it('works on a locked instance: the lock is on the instance, not the component', async () => {
+    const { store, user } = setup({ select: ['lockedInst'] });
+    const button = screen.getByRole<HTMLButtonElement>('button', { name: '원본 편집' });
+    expect(button.disabled).toBe(false);
+    await user.click(button);
+    expect(store.getState().surface).toEqual({ kind: 'component', id: 'c_row' });
+  });
+
+  it('stays on the page while a drag holds a transaction open', async () => {
+    const { store, user } = setup();
+    expect(store.getState().beginTransaction('drag').ok).toBe(true);
+    await user.click(screen.getByRole('button', { name: '원본 편집' }));
+    expect(store.getState().surface).toEqual({ kind: 'page' });
+    expect(screen.queryByTestId('component-panel')).toBeNull();
+  });
+});
+
 describe('컴포넌트로 만들기 button', () => {
   it('opens the dialog for one node and for several nodes', async () => {
     const { user } = setup({ select: ['plain'] });
