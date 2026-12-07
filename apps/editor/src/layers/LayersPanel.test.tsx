@@ -506,3 +506,63 @@ describe('LayersPanel selection', () => {
     expect(selectionStore.getState().hovered).toBeNull();
   });
 });
+
+describe('local instance rows', () => {
+  /** smallDocument plus two instances of component UserRow (root cr ─ cr_t, not on the page). */
+  const withInstances = (): CanvasDocument => {
+    const doc = smallDocument();
+    const instance = (id: string, name?: string) =>
+      frame(id, {
+        kind: 'instance',
+        component: { source: 'local', id: 'c_row' },
+        layout: { mode: 'none' },
+        ...(name !== undefined && { meta: { name } }),
+      });
+    doc.nodes.i1 = instance('i1');
+    doc.nodes.i2 = instance('i2', 'Header row');
+    doc.nodes.ghost = frame('ghost', {
+      kind: 'instance',
+      component: { source: 'local', id: 'c_gone' },
+      layout: { mode: 'none' },
+    });
+    doc.nodes.cr = frame('cr', { children: ['cr_t'] });
+    doc.nodes.cr_t = frame('cr_t', { kind: 'text', text: 'Inside', layout: { mode: 'none' } });
+    doc.nodes.root = frame('root', { children: ['a', 'i1', 'i2', 'ghost'] });
+    doc.components = { c_row: { id: 'c_row', name: 'UserRow', root: 'cr', props: [] } };
+    return doc;
+  };
+
+  it('shows the component icon, the component name as the label, and no expand arrow', () => {
+    const { row } = setup({ doc: withInstances() });
+    expect(within(row('i1')).getByTestId('layer-component-icon')).toBeTruthy();
+    expect(within(row('i1')).getByText('UserRow')).toBeTruthy();
+    expect(within(row('i1')).queryByRole('button', { name: /펼치기|접기/ })).toBeNull();
+    expect(row('i1').hasAttribute('aria-expanded')).toBe(false);
+    // An unnamed instance is called by its component name already: it is not repeated.
+    expect(within(row('i1')).queryByTestId('layer-component-name')).toBeNull();
+    expect(within(row('a')).queryByTestId('layer-component-icon')).toBeNull();
+  });
+
+  it('puts the component name after an instance’s own name, dimmed', () => {
+    const { row } = setup({ doc: withInstances() });
+    expect(within(row('i2')).getByText('Header row', { exact: false })).toBeTruthy();
+    expect(within(row('i2')).getByTestId('layer-component-name').textContent?.trim()).toBe(
+      'UserRow',
+    );
+  });
+
+  it('keeps the component tree out of the layers, and shows an unknown component by its id', () => {
+    const { row } = setup({ doc: withInstances() });
+    expect(rowIds()).toEqual(['a', 'a1', 'i1', 'i2', 'ghost']);
+    expect(rowIds()).not.toContain('cr_t');
+    expect(within(row('ghost')).queryByTestId('layer-component-icon')).toBeNull();
+    expect(within(row('ghost')).getByText('c_gone')).toBeTruthy();
+  });
+
+  it('does not store the component name as the instance’s own name on a rename that keeps it', async () => {
+    const { row, user, dispatch } = setup({ doc: withInstances() });
+    await user.dblClick(within(row('i1')).getByText('UserRow'));
+    await user.keyboard('{Enter}');
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});

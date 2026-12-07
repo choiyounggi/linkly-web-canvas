@@ -1,7 +1,15 @@
 // Reading nodes the way the editor panels need them. The canvas overlay
 // (T1.9), the property panel (T1.10) and the layer panel (T1.11) share these so
 // they agree on what is locked, what a node is called and where a style edit goes.
-import type { Breakpoint, CanvasNode, NodeId, Patch, SetStyleOp, Style } from '@linkly/ir';
+import type {
+  Breakpoint,
+  CanvasDocument,
+  CanvasNode,
+  NodeId,
+  Patch,
+  SetStyleOp,
+  Style,
+} from '@linkly/ir';
 
 type Nodes = Readonly<Record<NodeId, CanvasNode>>;
 type GetParent = (id: NodeId) => NodeId | undefined;
@@ -62,14 +70,16 @@ const FRAME_LABEL: Record<CanvasNode['layout']['mode'], string> = {
 /**
  * What the layer panel and the property panel call a node: its own name, or
  * else a name from what it is (component name, the start of its text, its layout).
+ * A local instance is called by its component's name when `components` has it.
  */
-export function nodeLabel(node: CanvasNode): string {
+export function nodeLabel(node: CanvasNode, components?: CanvasDocument['components']): string {
   const name = node.meta?.name?.trim();
   if (name) return name;
   switch (node.kind) {
     case 'instance':
       if (node.component === undefined) return 'Instance';
-      return node.component.source === 'pack' ? node.component.name : node.component.id;
+      if (node.component.source === 'pack') return node.component.name;
+      return components?.[node.component.id]?.name ?? node.component.id;
     case 'text': {
       const text = (node.text ?? '').replace(/\s+/g, ' ').trim();
       if (text === '') return 'Text';

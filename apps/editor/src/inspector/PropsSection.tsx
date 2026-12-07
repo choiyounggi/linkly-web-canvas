@@ -63,6 +63,94 @@ export function PropsSection({
   );
 }
 
+/** A pack prop spec whose value is a plain text, choice, switch or number. */
+export type ValueSpec = Extract<PalettePropSpec, { type: 'text' | 'enum' | 'boolean' | 'number' }>;
+
+export const isValueSpec = (spec: PalettePropSpec): spec is ValueSpec =>
+  spec.type === 'text' || spec.type === 'enum' || spec.type === 'boolean' || spec.type === 'number';
+
+/**
+ * The field for a text / enum / boolean / number pack prop: `current` (or the
+ * spec's default when it is not that type) shown, `onSet` called with a new
+ * value. Shared by a pack instance's props and a local instance's overrides.
+ */
+export function PackValueField({
+  field,
+  label,
+  spec,
+  current,
+  onSet,
+  overridden,
+  onReset,
+}: {
+  field: string;
+  label: string;
+  spec: ValueSpec;
+  current: unknown;
+  onSet: (value: unknown) => void;
+  overridden?: boolean;
+  onReset?: () => void;
+}) {
+  const id = useId();
+  const resetProps = {
+    ...(overridden !== undefined && { overridden }),
+    ...(onReset && { onReset }),
+  };
+  switch (spec.type) {
+    case 'text': {
+      const value = typeof current === 'string' ? current : (spec.default ?? '');
+      return (
+        <Field field={field} label={label} htmlFor={id} {...resetProps}>
+          <CommitInput
+            id={id}
+            value={value}
+            parse={parseText}
+            onCommit={onSet}
+            multiline={spec.multiline === true}
+          />
+        </Field>
+      );
+    }
+    case 'enum': {
+      const value = typeof current === 'string' ? current : (spec.default ?? '');
+      return (
+        <SelectField
+          field={field}
+          label={label}
+          value={value}
+          options={spec.options.map((option) => ({ value: option, label: option }))}
+          onChange={onSet}
+          {...resetProps}
+        />
+      );
+    }
+    case 'boolean':
+      return (
+        <CheckboxField
+          field={field}
+          label={label}
+          checked={typeof current === 'boolean' ? current : (spec.default ?? false)}
+          onChange={onSet}
+          {...resetProps}
+        />
+      );
+    case 'number': {
+      const value = typeof current === 'number' ? current : spec.default;
+      const rules = { min: spec.min, max: spec.max, step: spec.step };
+      return (
+        <Field field={field} label={label} htmlFor={id} {...resetProps}>
+          <CommitInput
+            id={id}
+            value={value === undefined ? '' : String(value)}
+            parse={(text) => parseNumber(text, rules)}
+            onCommit={onSet}
+          />
+        </Field>
+      );
+    }
+  }
+}
+
 function PropField({
   node,
   name,
@@ -100,55 +188,13 @@ function PropField({
   }
 
   switch (spec.type) {
-    case 'text': {
-      const value = typeof current === 'string' ? current : (spec.default ?? '');
-      return (
-        <Field field={field} label={label} htmlFor={id}>
-          <CommitInput
-            id={id}
-            value={value}
-            parse={parseText}
-            onCommit={setProp}
-            multiline={spec.multiline === true}
-          />
-        </Field>
-      );
-    }
-    case 'enum': {
-      const value = typeof current === 'string' ? current : (spec.default ?? '');
-      return (
-        <SelectField
-          field={field}
-          label={label}
-          value={value}
-          options={spec.options.map((option) => ({ value: option, label: option }))}
-          onChange={setProp}
-        />
-      );
-    }
+    case 'text':
+    case 'enum':
     case 'boolean':
+    case 'number':
       return (
-        <CheckboxField
-          field={field}
-          label={label}
-          checked={typeof current === 'boolean' ? current : (spec.default ?? false)}
-          onChange={setProp}
-        />
+        <PackValueField field={field} label={label} spec={spec} current={current} onSet={setProp} />
       );
-    case 'number': {
-      const value = typeof current === 'number' ? current : spec.default;
-      const rules = { min: spec.min, max: spec.max, step: spec.step };
-      return (
-        <Field field={field} label={label} htmlFor={id}>
-          <CommitInput
-            id={id}
-            value={value === undefined ? '' : String(value)}
-            parse={(text) => parseNumber(text, rules)}
-            onCommit={setProp}
-          />
-        </Field>
-      );
-    }
     case 'event': {
       const handler = node.events?.[name] ?? null;
       return (

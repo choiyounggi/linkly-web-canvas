@@ -15,7 +15,9 @@ export type KeyCommand =
   | { type: 'nudge'; key: ArrowKey; large: boolean }
   | { type: 'duplicate' }
   | { type: 'editText' }
-  | { type: 'escape' };
+  | { type: 'escape' }
+  | { type: 'extractComponent' }
+  | { type: 'detachInstance' };
 
 type KeyFields = Pick<
   KeyboardEvent,
@@ -29,6 +31,8 @@ const SELECTION_COMMANDS = new Set<KeyCommand['type']>([
   'duplicate',
   'editText',
   'escape',
+  'extractComponent',
+  'detachInstance',
 ]);
 
 const ARROWS = new Set<string>(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -37,6 +41,13 @@ const ARROWS = new Set<string>(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight
 export function resolveKey(event: KeyFields): KeyCommand | null {
   const mod = event.metaKey || event.ctrlKey;
   if (isTogglePanelShortcut(event)) return { type: 'togglePanel' };
+  // ⌘⌥ / Ctrl+Alt: ⌥ changes `key` (⌥K types ˚), so only `code` is reliable here.
+  if (mod && event.altKey) {
+    if (event.shiftKey) return null;
+    if (event.code === 'KeyK') return { type: 'extractComponent' };
+    if (event.code === 'KeyB') return { type: 'detachInstance' };
+    return null;
+  }
   if (mod && !event.altKey) {
     switch (event.code) {
       case 'KeyZ':

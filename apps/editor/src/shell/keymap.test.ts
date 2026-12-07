@@ -47,6 +47,35 @@ describe('resolveKey', () => {
     expect(resolveKey(key({ key: 'Escape' }))).toEqual({ type: 'escape' });
   });
 
+  it('maps ⌘⌥K / Ctrl+Alt+K to extractComponent and ⌘⌥B / Ctrl+Alt+B to detachInstance by code', () => {
+    // ⌥K types ˚ on a Mac and ㅏ is the K key on a Korean layout: only `code` decides.
+    expect(resolveKey(key({ key: '˚', code: 'KeyK', metaKey: true, altKey: true }))).toEqual({
+      type: 'extractComponent',
+    });
+    expect(resolveKey(key({ key: 'k', code: 'KeyK', ctrlKey: true, altKey: true }))).toEqual({
+      type: 'extractComponent',
+    });
+    expect(resolveKey(key({ key: 'ㅏ', code: 'KeyK', metaKey: true, altKey: true }))).toEqual({
+      type: 'extractComponent',
+    });
+    expect(resolveKey(key({ key: '∫', code: 'KeyB', metaKey: true, altKey: true }))).toEqual({
+      type: 'detachInstance',
+    });
+    expect(resolveKey(key({ key: 'ㅠ', code: 'KeyB', ctrlKey: true, altKey: true }))).toEqual({
+      type: 'detachInstance',
+    });
+  });
+
+  it('leaves K and B alone without both modifiers, with Shift, or as a key without its code', () => {
+    expect(resolveKey(key({ key: 'k', code: 'KeyK', metaKey: true }))).toBeNull();
+    expect(resolveKey(key({ key: 'k', code: 'KeyK', altKey: true }))).toBeNull();
+    expect(
+      resolveKey(key({ key: 'K', code: 'KeyK', metaKey: true, altKey: true, shiftKey: true })),
+    ).toBeNull();
+    expect(resolveKey(key({ key: 'k', code: '', metaKey: true, altKey: true }))).toBeNull();
+    expect(resolveKey(key({ key: 'z', code: 'KeyZ', metaKey: true, altKey: true }))).toBeNull();
+  });
+
   it('returns null for unbound keys and odd modifier combinations', () => {
     expect(resolveKey(key({ key: 'a', code: 'KeyA' }))).toBeNull();
     expect(resolveKey(key({ key: 'z', code: 'KeyZ' }))).toBeNull();
@@ -114,6 +143,30 @@ describe('installKeymap', () => {
       press({ key: 'z', code: 'KeyZ', metaKey: true }, target);
     }
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('runs ⌘⌥K and ⌘⌥B from the page and a selection scope, never from a field', () => {
+    const extract = vi.fn();
+    const detach = vi.fn();
+    setup({ extractComponent: extract, detachInstance: detach });
+    const event = press({ key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(extract).toHaveBeenCalledWith({ type: 'extractComponent' });
+    expect(event.defaultPrevented).toBe(true);
+    press({ key: 'ㅠ', code: 'KeyB', ctrlKey: true, altKey: true });
+    expect(detach).toHaveBeenCalledTimes(1);
+
+    const input = document.createElement('input');
+    const outside = document.createElement('button');
+    document.body.append(input, outside);
+    input.focus();
+    const typed = press({ key: '˚', code: 'KeyK', metaKey: true, altKey: true }, input);
+    expect(typed.defaultPrevented).toBe(false);
+    // A button outside any selection scope (a panel control) is not where selection keys go.
+    outside.focus();
+    press({ key: '˚', code: 'KeyK', metaKey: true, altKey: true }, outside);
+    press({ key: '∫', code: 'KeyB', metaKey: true, altKey: true }, outside);
+    expect(extract).toHaveBeenCalledTimes(1);
+    expect(detach).toHaveBeenCalledTimes(1);
   });
 
   it('ignores Delete typed into an input inside a selection scope', () => {

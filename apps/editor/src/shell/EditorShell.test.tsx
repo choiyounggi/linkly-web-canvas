@@ -1,11 +1,37 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import type { CanvasDocument } from '@linkly/ir';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
+import { extractDialogStore } from '../components/componentActions';
 import { staticPaletteSource } from '../palette/paletteSource';
 import type { Persistence, PersistenceState } from '../persistence';
-import { EditorStoreProvider } from '../store';
+import { selectionStore } from '../selection/selectionStore';
+import { createEditorStore, EditorStoreProvider } from '../store';
+import { frame, text } from '../store/testDocument';
 import { EditorShell } from './EditorShell';
+
+/** root ─ t1, t2, inst (instance of UserRow: cr ─ cr_t) */
+function componentDoc(): CanvasDocument {
+  return {
+    schemaVersion: 1,
+    pages: { home: { id: 'home', name: 'Home', route: '/', root: 'root' } },
+    nodes: {
+      root: frame('root', { children: ['t1', 't2', 'inst'] }),
+      t1: text('t1', 'One'),
+      t2: text('t2', 'Two'),
+      inst: frame('inst', {
+        kind: 'instance',
+        component: { source: 'local', id: 'c_row' },
+        layout: { mode: 'none' },
+      }),
+      cr: frame('cr', { children: ['cr_t'] }),
+      cr_t: text('cr_t', 'Inside'),
+    },
+    components: { c_row: { id: 'c_row', name: 'UserRow', root: 'cr', props: [] } },
+    tokens: {},
+  };
+}
 
 const label = () => screen.getByTestId('canvas-label').textContent;
 const radio = (name: string) => screen.getByRole('radio', { name });
@@ -125,6 +151,41 @@ describe('EditorShell', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     fireEvent.keyDown(window, { key: '\\', code: 'Backslash', metaKey: true });
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens 컴포넌트로 만들기 with ⌘⌥K and detaches with ⌘⌥B, only when the canvas can edit', async () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => selectionStore.getState().select(['t1', 't2']));
+    // The runtime is not ready yet: the keys do nothing.
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    act(() => canvasStore.setState({ status: 'ready' }));
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(screen.getByRole('dialog', { name: '컴포넌트로 만들기' })).toBeTruthy();
+    expect(extractDialogStore.getState().request?.ids).toEqual(['t1', 't2']);
+    await userEvent.setup().keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // ⌘⌥B on a selected local instance: replaced by its tree, which becomes the selection.
+    act(() => selectionStore.getState().select(['inst']));
+    fireEvent.keyDown(window, { key: '∫', code: 'KeyB', ctrlKey: true, altKey: true });
+    const { doc } = store.getState();
+    expect(doc.nodes.inst).toBeUndefined();
+    expect(selectionStore.getState().selected).toEqual([doc.nodes.root!.children[2]]);
+    // ⌘⌥B on a node that is not an instance does nothing.
+    const before = store.getState().doc;
+    fireEvent.keyDown(window, { key: '∫', code: 'KeyB', metaKey: true, altKey: true });
+    expect(store.getState().doc).toBe(before);
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
   });
 
   it('throws when rendered without an EditorStoreProvider', () => {
