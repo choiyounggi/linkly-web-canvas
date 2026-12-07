@@ -262,6 +262,11 @@ describe('setComponent', () => {
       [{ name: 'class', target: { node: 'card_root', field: 'props.x' } }],
     ],
     [
+      'an Object.prototype member as name',
+      [{ name: 'toString', target: { node: 'card_root', field: 'props.x' } }],
+    ],
+    ['a React-reserved name', [{ name: 'key', target: { node: 'card_root', field: 'props.x' } }]],
+    [
       'the same name twice',
       [
         { name: 'a', target: { node: 'card_root', field: 'props.x' } },
@@ -372,6 +377,20 @@ describe('validateDocument and components', () => {
     doc.nodes['inst'] = { ...(doc.nodes['inst'] as CanvasNode), props: { ghost: 1 } };
     expect(validateDocument(doc).map((issue) => [issue.code, issue.path])).toEqual([
       ['UNKNOWN_INSTANCE_PROP', ['nodes', 'inst', 'props', 'ghost']],
+    ]);
+  });
+
+  it('reports a prop named after an Object.prototype member as INVALID_COMPONENT_PROP', () => {
+    const doc = withCard();
+    doc.components['card'] = {
+      ...CARD,
+      props: [
+        ...CARD.props,
+        { name: 'constructor', target: { node: 'card_root', field: 'props.z' } },
+      ],
+    };
+    expect(validateDocument(doc).map((issue) => [issue.code, issue.path])).toEqual([
+      ['INVALID_COMPONENT_PROP', ['components', 'card', 'props', 3]],
     ]);
   });
 
