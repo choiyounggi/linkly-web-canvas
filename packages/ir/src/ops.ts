@@ -45,7 +45,7 @@ import type {
   SetTokenOp,
   Style,
 } from './types';
-import { isValidHandlerName } from './validate';
+import { isValidHandlerName, isValidPropName } from './validate';
 
 export interface ApplyResult {
   doc: CanvasDocument;
@@ -565,7 +565,7 @@ function checkComponentProps(
   const names = new Set<string>();
   const targets = new Set<string>();
   for (const { name, target } of props) {
-    if (!isValidHandlerName(name)) {
+    if (!isValidPropName(name)) {
       throw new OpError('INVALID_OP', `${where}: prop name ${JSON.stringify(name)} is not valid`);
     }
     if (names.has(name)) throw new OpError('INVALID_OP', `${where}: prop ${name} appears twice`);

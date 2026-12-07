@@ -38,6 +38,7 @@ describe('@linkly/ir entry', () => {
         'findParent',
         'interactionStateSchema',
         'isValidHandlerName',
+        'isValidPropName',
         'layoutSchema',
         'nodeMetaPatchSchema',
         'nodeMetaSchema',

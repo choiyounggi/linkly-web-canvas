@@ -4,6 +4,7 @@ import { node, sampleDocument } from './test-helpers';
 import type { CanvasDocument, CanvasNode, Op } from './types';
 import {
   isValidHandlerName,
+  isValidPropName,
   parseDocument,
   validateDocument,
   type ValidationCode,
@@ -143,6 +144,33 @@ describe('isValidHandlerName', () => {
 
   it.each(['', '1a', 'on-click', 'a b', 'class', 'delete', 'undefined'])('rejects %j', (name) => {
     expect(isValidHandlerName(name)).toBe(false);
+  });
+});
+
+describe('isValidPropName', () => {
+  it.each(['title', 'background', '_x', 'children'])('accepts %s', (name) => {
+    expect(isValidPropName(name)).toBe(true);
+  });
+
+  it.each([
+    '',
+    'my-prop',
+    'class',
+    'key',
+    'ref',
+    '__proto__',
+    'constructor',
+    'toString',
+    'valueOf',
+  ])('rejects %j', (name) => {
+    expect(isValidPropName(name)).toBe(false);
+  });
+
+  it('rejects every Object.prototype member, so props.<name> never reads an inherited value', () => {
+    const inherited = Object.getOwnPropertyNames(Object.prototype).filter((name) =>
+      isValidPropName(name),
+    );
+    expect(inherited).toEqual([]);
   });
 });
 

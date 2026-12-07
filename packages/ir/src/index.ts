@@ -40,6 +40,7 @@ export {
 } from './plans';
 export {
   isValidHandlerName,
+  isValidPropName,
   parseDocument,
   validateDocument,
   type ParseResult,
