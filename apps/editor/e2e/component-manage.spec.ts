@@ -200,3 +200,50 @@ test('a component without instances shows "인스턴스 0", opens with 편집 an
   await expect(componentPanel(page)).toHaveCount(0);
   await expect(page.getByRole('region', { name: '이 프로젝트의 컴포넌트' })).toHaveCount(0);
 });
+
+test('opened from the palette, the original is renamed, refuses itself, leaves without a reselect and ⌘Z brings it back', async ({
+  page,
+}) => {
+  await openReady(page);
+  const { texts } = await buildStackOfTexts(page);
+  const instance = await extractUserRow(page, texts);
+  const componentId = Object.keys((await docOf(page)).components)[0]!;
+  const entry = `local:${componentId}`;
+
+  // 편집 on the palette item: the original opens with its banner and panel.
+  await page.getByRole('tab', { name: '도구' }).click();
+  await page.getByLabel('컴포넌트 검색').fill('');
+  await page.getByRole('button', { name: 'UserRow 편집' }).click();
+  await expect.poll(() => surfaceOf(page)).toEqual({ kind: 'component', id: componentId });
+  await expect(page.getByTestId('surface-banner-text')).toHaveText(
+    '컴포넌트 원본 편집 중 · UserRow · 인스턴스 1곳에 반영',
+  );
+  // Inside its own original the component cannot be inserted.
+  await expect(paletteItem(page, entry)).toHaveAttribute('aria-disabled', 'true');
+
+  // Rename in the 컴포넌트 panel: banner and palette follow.
+  const name = componentPanel(page).getByRole('textbox', { name: '이름', exact: true });
+  await name.fill('Profile');
+  await name.press('Enter');
+  await expect.poll(async () => (await docOf(page)).components[componentId]!.name).toBe('Profile');
+  await expect(page.getByTestId('surface-banner-text')).toHaveText(
+    '컴포넌트 원본 편집 중 · Profile · 인스턴스 1곳에 반영',
+  );
+  await expect(paletteItem(page, entry)).toContainText('Profile');
+
+  // Entered from the palette, not an instance: back on the page nothing is reselected.
+  await page.getByRole('button', { name: '페이지로 돌아가기' }).click();
+  await expect.poll(() => surfaceOf(page)).toEqual({ kind: 'page' });
+  await expect(componentPanel(page)).toHaveCount(0);
+  await page.getByRole('tab', { name: '레이어' }).click();
+  await expect(row(page, instance)).toBeVisible();
+  await expect(row(page, instance)).not.toHaveAttribute('aria-selected', 'true');
+
+  // One ⌘Z undoes the rename where it was made: in the original.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await docOf(page)).components[componentId]!.name).toBe('UserRow');
+  await expect.poll(() => surfaceOf(page)).toEqual({ kind: 'component', id: componentId });
+  await expect(page.getByTestId('surface-banner-text')).toHaveText(
+    '컴포넌트 원본 편집 중 · UserRow · 인스턴스 1곳에 반영',
+  );
+});
