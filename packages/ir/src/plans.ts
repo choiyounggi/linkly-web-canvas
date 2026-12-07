@@ -89,6 +89,12 @@ function cloneTree(
   });
 }
 
+const omitVariantStyles = (node: CanvasNode): CanvasNode => {
+  const copy = { ...node };
+  delete copy.variantStyles;
+  return copy;
+};
+
 /** Applies `ops` to a throwaway result so a plan fails here, not at dispatch. */
 function checkApplies(doc: CanvasDocument, ops: Op[]): Op[] {
   applyOps(doc, ops);
@@ -108,7 +114,9 @@ function checkApplies(doc: CanvasDocument, ops: Op[]): Op[] {
  *
  * Throws OpError: NOT_SIBLINGS, LOCKED (a node or an ancestor is locked),
  * DUPLICATE_NAME, NODE_NOT_FOUND, COMPONENT_CYCLE, PROP_TARGET_IN_USE (a
- * selected node is, or holds, a prop target of the component it sits in), or
+ * selected node is, or holds, a prop target of the component it sits in),
+ * HAS_VARIANT_STYLES (a selected node or a descendant has variant styles of
+ * the component it sits in), or
  * INVALID_OP (no ids, a repeated id, a page or component root, a name that is
  * not PascalCase, an exposed node outside the selection, a bad prop).
  */
@@ -138,6 +146,16 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
   const clash = componentNamedLike(doc, name);
   if (clash !== undefined) {
     throw new OpError('DUPLICATE_NAME', `component ${clash.id} is already named ${clash.name}`);
+  }
+
+  for (const id of ordered) {
+    const styled = walk(doc.nodes, id).find((node) => node.variantStyles !== undefined);
+    if (styled !== undefined) {
+      throw new OpError(
+        'HAS_VARIANT_STYLES',
+        `node ${styled.id} has variant styles of the component it sits in`,
+      );
+    }
   }
 
   const componentId = newId('c');
@@ -219,7 +237,9 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
 /**
  * Ops that replace local instance `id` with a copy (new ids) of its
  * component's tree in the same place: [remove the instance, insert the copy].
- * The copy has the instance's overrides applied; its root gets the
+ * The copy has the instance's overrides applied and the variant styles of
+ * its chosen options (the axis default where it chose none) baked into each
+ * node's style, without variantStyles; its root gets the
  * instance's x, y, width and height (those it sets), and the instance's meta,
  * responsive and state styles merged over its own. Local instances inside
  * the component stay instances: this detaches one level.
@@ -234,7 +254,10 @@ export function planDetachInstance(doc: CanvasDocument, opts: DetachInstanceOpti
   const parentId = findParent(doc, opts.id);
   if (parentId === undefined) throw new OpError('INVALID_OP', `node ${opts.id} has no parent`);
   const parent = getNode(doc, parentId);
-  const [root, ...rest] = cloneTree(resolved.nodes, resolved.root, opts.newId, new Map());
+  // resolveInstance already merged the chosen options into each style.
+  const [root, ...rest] = cloneTree(resolved.nodes, resolved.root, opts.newId, new Map()).map(
+    (node) => (node.variantStyles === undefined ? node : omitVariantStyles(node)),
+  );
   const placement = pick(instance.style, ['x', 'y', 'width', 'height']);
   const copy: CanvasNode = {
     ...(root as CanvasNode),

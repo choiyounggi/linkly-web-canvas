@@ -58,6 +58,11 @@ describe('@linkly/ir entry', () => {
         'tokenValueSchema',
         'validateDocument',
         'valueSchema',
+        'variantDefSchema',
+        'variantStylesSchema',
+        'isVariantValue',
+        'styledAxes',
+        'variantStyleOf',
       ].sort(),
     );
   });

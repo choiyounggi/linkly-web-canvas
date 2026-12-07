@@ -19,7 +19,10 @@ export {
   styleSchema,
   tokenValueSchema,
   valueSchema,
+  variantDefSchema,
+  variantStylesSchema,
 } from './schema';
+export { isVariantValue, styledAxes, variantStyleOf } from './variants';
 export { OP_ERROR_CODES, OpError, type OpErrorCode } from './errors';
 export { createId, createSequentialIdGenerator, type IdGenerator } from './id';
 export {

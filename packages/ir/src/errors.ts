@@ -16,6 +16,11 @@ export const OP_ERROR_CODES = [
   'COMPONENT_IN_USE',
   'UNKNOWN_INSTANCE_PROP',
   'PROP_TARGET_IN_USE',
+  // Component variants (M3)
+  'UNKNOWN_VARIANT',
+  'UNKNOWN_VARIANT_VALUE',
+  'TOO_MANY_VARIANT_COMBINATIONS',
+  'HAS_VARIANT_STYLES',
 ] as const;
 
 export type OpErrorCode = (typeof OP_ERROR_CODES)[number];

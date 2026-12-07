@@ -91,7 +91,7 @@ export interface TokenUsage {
   path: string[];
 }
 
-/** Every token reference in one node: style, responsive, states, layout and top-level props. */
+/** Every token reference in one node: style, responsive, states, variant styles, layout and top-level props. */
 export function nodeTokenRefs(node: CanvasNode): { name: string; path: string[] }[] {
   const out: { name: string; path: string[] }[] = [];
   const scan = (record: object, path: string[]): void => {
@@ -102,6 +102,11 @@ export function nodeTokenRefs(node: CanvasNode): { name: string; path: string[] 
   scan(node.style, ['style']);
   for (const [bp, style] of Object.entries(node.responsive ?? {})) scan(style, ['responsive', bp]);
   for (const [state, style] of Object.entries(node.states ?? {})) scan(style, ['states', state]);
+  for (const [axis, options] of Object.entries(node.variantStyles ?? {})) {
+    for (const [option, style] of Object.entries(options)) {
+      scan(style, ['variantStyles', axis, option]);
+    }
+  }
   scan(node.layout, ['layout']);
   scan(node.props, ['props']);
   return out;

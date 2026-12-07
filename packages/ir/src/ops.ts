@@ -45,8 +45,16 @@ import type {
   SetTextOp,
   SetTokenOp,
   Style,
+  VariantDef,
+  VariantStyles,
 } from './types';
-import { isValidHandlerName, isValidPropName } from './validate';
+import { isValidHandlerName, isValidPropName } from './names';
+import {
+  isVariantValue,
+  prunedVariantStyles,
+  variantDefProblems,
+  variantStylesProblems,
+} from './variants';
 
 export interface ApplyResult {
   doc: CanvasDocument;
@@ -202,7 +210,7 @@ function patchRecord<T extends object>(
 const isEmpty = (record: object): boolean => Object.keys(record).length === 0;
 
 /** Sets `node[key]` to `value`, or removes the key when `value` is empty. */
-function setOptional<K extends 'responsive' | 'states' | 'events' | 'meta'>(
+function setOptional<K extends 'responsive' | 'states' | 'variantStyles' | 'events' | 'meta'>(
   node: CanvasNode,
   key: K,
   value: NonNullable<CanvasNode[K]>,
@@ -280,7 +288,7 @@ function checkNewSubtree(
       if (used === undefined) {
         throw new OpError('INVALID_OP', `local component ${usedId} does not exist`);
       }
-      checkOverrides(used, node.id, Object.keys(node.props));
+      checkOverrides(used, node.id, node.props);
     }
     for (const [event, handler] of Object.entries(node.events ?? {})) {
       if (!isValidHandlerName(handler)) {
@@ -290,19 +298,74 @@ function checkNewSubtree(
   }
 }
 
-/** UNKNOWN_INSTANCE_PROP when a key in `keys` is not a prop `component` exposes. */
+/**
+ * UNKNOWN_INSTANCE_PROP when a key of `props` is neither a prop `component`
+ * exposes nor one of its variant axes, UNKNOWN_VARIANT_VALUE when an axis's
+ * value is not one of its options (a token, binding or number included).
+ */
 function checkOverrides(
   component: ComponentDef,
   instanceId: NodeId,
-  keys: readonly string[],
+  props: Record<string, unknown>,
 ): void {
-  const exposed = new Set(component.props.map((prop) => prop.name));
-  const unknown = keys.filter((key) => !exposed.has(key));
+  const axes = component.variants ?? [];
+  const known = new Set([...component.props.map((prop) => prop.name), ...axes.map((a) => a.name)]);
+  const unknown = Object.keys(props).filter((key) => !known.has(key));
   if (unknown.length > 0) {
     throw new OpError(
       'UNKNOWN_INSTANCE_PROP',
       `instance ${instanceId}: component ${component.id} does not expose ${unknown.join(', ')}`,
     );
+  }
+  for (const axis of axes) {
+    if (Object.hasOwn(props, axis.name) && !isVariantValue(axis, props[axis.name])) {
+      throw new OpError(
+        'UNKNOWN_VARIANT_VALUE',
+        `instance ${instanceId}: ${JSON.stringify(props[axis.name])} is not an option of axis ${axis.name} of component ${component.id}`,
+      );
+    }
+  }
+}
+
+/** The axes of the component whose tree holds `id` ([] if it has none), undefined outside every component. */
+function variantsAt(doc: CanvasDocument, id: NodeId): VariantDef[] | undefined {
+  const owner = ownerComponent(doc, id);
+  if (owner === undefined) return undefined;
+  return lookup(doc.components, owner)?.variants ?? [];
+}
+
+/**
+ * UNKNOWN_VARIANT or TOO_MANY_VARIANT_COMBINATIONS for the first node of
+ * `nodes` whose variantStyles do not fit `variants` (undefined: the nodes are
+ * in no component, where no node may have them).
+ */
+function checkVariantStyles(
+  variants: readonly VariantDef[] | undefined,
+  nodes: Iterable<{ id: NodeId; variantStyles?: VariantStyles | undefined }>,
+): void {
+  for (const node of nodes) {
+    if (node.variantStyles === undefined) continue;
+    const [problem] = variantStylesProblems(variants, node.variantStyles);
+    if (problem !== undefined) {
+      const at = ['variantStyles', ...problem.path].join('.');
+      throw new OpError(problem.code, `node ${node.id} ${at}: ${problem.message}`);
+    }
+  }
+}
+
+const hasVariantStyles = (nodes: readonly CanvasNode[]): boolean =>
+  nodes.some((node) => node.variantStyles !== undefined);
+
+/** DUPLICATE_NAME or INVALID_OP for the first problem variantDefProblems finds. */
+function checkVariantDefs(
+  variants: readonly VariantDef[],
+  props: readonly ComponentPropDef[],
+  where: string,
+): void {
+  const [problem] = variantDefProblems(variants, props);
+  if (problem !== undefined) {
+    const code = problem.code === 'DUPLICATE_NAME' ? 'DUPLICATE_NAME' : 'INVALID_OP';
+    throw new OpError(code, `${where}: ${problem.message}`);
   }
 }
 
@@ -339,6 +402,7 @@ function insert(doc: CanvasDocument, op: InsertOp): ApplyResult {
   nodes[parent.id] = { ...parent, children: inserted(parent.children, op.index, root.id) };
   const next = withNodes(doc, nodes);
   checkCycleAt(next, parent.id, op.nodes);
+  if (hasVariantStyles(op.nodes)) checkVariantStyles(variantsAt(next, parent.id), op.nodes);
   return { doc: next, inverse: { t: 'remove', id: root.id } };
 }
 
@@ -408,6 +472,7 @@ function move(doc: CanvasDocument, op: MoveOp): ApplyResult {
   if (from.id !== target.id) {
     checkCycleAt(next, target.id, subtree);
     checkPropTargetsKept(next, subtree);
+    if (hasVariantStyles(subtree)) checkVariantStyles(variantsAt(next, target.id), subtree);
   }
   return { doc: next, inverse };
 }
@@ -416,8 +481,12 @@ function setStyle(doc: CanvasDocument, op: SetStyleOp): ApplyResult {
   if (op.bp !== undefined && op.state !== undefined) {
     throw new OpError('INVALID_OP', 'bp and state cannot be combined in M1');
   }
+  if (op.variant !== undefined && (op.bp !== undefined || op.state !== undefined)) {
+    throw new OpError('INVALID_OP', 'variant cannot be combined with bp or state');
+  }
   const node = getNode(doc, op.id);
   checkTokens(doc, op.patch, `setStyle ${op.id}`);
+  if (op.variant !== undefined) return setVariantStyle(doc, node, op, op.variant);
   const scope =
     op.bp !== undefined ? { bp: op.bp } : op.state !== undefined ? { state: op.state } : {};
   const target =
@@ -449,6 +518,43 @@ function setStyle(doc: CanvasDocument, op: SetStyleOp): ApplyResult {
   return { doc: replaceNode(doc, next), inverse };
 }
 
+/**
+ * setStyle on the `variant` layer: UNKNOWN_VARIANT when the node is in no
+ * component or its component has no such axis or option,
+ * TOO_MANY_VARIANT_COMBINATIONS when the node's styled axes would give more
+ * than 64 option combinations. Empty layers and axes are dropped.
+ */
+function setVariantStyle(
+  doc: CanvasDocument,
+  node: CanvasNode,
+  op: SetStyleOp,
+  variant: { axis: string; option: string },
+): ApplyResult {
+  const variants = variantsAt(doc, node.id);
+  if (variants === undefined) {
+    throw new OpError('UNKNOWN_VARIANT', `node ${node.id} is not in a component`);
+  }
+  const axis = variants.find((candidate) => candidate.name === variant.axis);
+  if (axis === undefined || !axis.options.includes(variant.option)) {
+    throw new OpError(
+      'UNKNOWN_VARIANT',
+      `the component of node ${node.id} has no variant ${variant.axis}=${variant.option}`,
+    );
+  }
+  const styles = node.variantStyles ?? {};
+  const options = lookup(styles, axis.name) ?? {};
+  const result = patchRecord<Style>(lookup(options, variant.option) ?? {}, op.patch);
+  const inverse: SetStyleOp = { t: 'setStyle', id: op.id, variant, patch: result.undo };
+  if (!result.changed) return { doc, inverse };
+  const nextStyles = prunedVariantStyles({
+    ...styles,
+    [axis.name]: { ...options, [variant.option]: result.next },
+  });
+  const next = setOptional(node, 'variantStyles', nextStyles);
+  checkVariantStyles(variants, [next]);
+  return { doc: replaceNode(doc, next), inverse };
+}
+
 function setLayout(doc: CanvasDocument, op: SetLayoutOp): ApplyResult {
   const node = getNode(doc, op.id);
   checkTokens(doc, op.layout, `setLayout ${op.id}`);
@@ -473,8 +579,8 @@ function setProps(doc: CanvasDocument, op: SetPropsOp): ApplyResult {
   const component = componentId === undefined ? undefined : lookup(doc.components, componentId);
   if (component !== undefined) {
     // Deleting (null) is always allowed, so a damaged document can be repaired.
-    const setKeys = Object.keys(op.patch).filter((key) => op.patch[key] !== null);
-    checkOverrides(component, op.id, setKeys);
+    const set = Object.fromEntries(Object.entries(op.patch).filter(([, value]) => value !== null));
+    checkOverrides(component, op.id, set);
   }
   const { next, undo, changed } = patchRecord(node.props, op.patch);
   const inverse: SetPropsOp = { t: 'setProps', id: op.id, patch: undo };
@@ -532,6 +638,7 @@ function addPage(doc: CanvasDocument, op: AddPageOp): ApplyResult {
     throw new OpError('INVALID_OP', `nodes[0] is ${root.id}, page root is ${op.page.root}`);
   }
   checkNewSubtree(doc, op.nodes);
+  checkVariantStyles(undefined, op.nodes);
   const nodes = { ...doc.nodes };
   for (const node of op.nodes) nodes[node.id] = node;
   return {
@@ -602,9 +709,13 @@ function addComponent(doc: CanvasDocument, op: AddComponentOp): ApplyResult {
   checkNewSubtree(doc, op.nodes, component);
   const tree = new Map(op.nodes.map((node) => [node.id, node]));
   checkComponentProps(component.props, tree, `component ${component.id}`);
+  checkVariantDefs(component.variants ?? [], component.props, `component ${component.id}`);
+  checkVariantStyles(component.variants ?? [], op.nodes);
   const nodes = { ...doc.nodes };
   for (const node of op.nodes) nodes[node.id] = node;
-  const next = { ...doc, components: { ...doc.components, [component.id]: component }, nodes };
+  // An empty axis list is not stored.
+  const stored = component.variants?.length === 0 ? omit(component, 'variants') : component;
+  const next = { ...doc, components: { ...doc.components, [component.id]: stored }, nodes };
   if (hasLocalInstance(op.nodes)) checkNoNewCycle(next, component.id, op.nodes);
   return { doc: next, inverse: { t: 'removeComponent', id: component.id } };
 }
@@ -647,17 +758,26 @@ function removeComponent(doc: CanvasDocument, op: RemoveComponentOp): ApplyResul
 }
 
 /**
- * Changes a component's name and/or props. A prop that stops being exposed
- * is also removed from every instance that overrode it, then `instanceProps`
- * (per-instance setProps patches, null deletes) is applied. The inverse
- * carries the instance values to put back in its own `instanceProps`, so one
- * op undoes both the definition and the instances.
+ * Changes a component's name, props and/or variant axes. A prop that stops
+ * being exposed is also removed from every instance that overrode it; an
+ * axis or option that goes away also goes from the variantStyles of the
+ * component's nodes and from the instances that chose it (changing only a
+ * default removes nothing). Then `variantStyles` (per node of the tree, null
+ * deletes) and `instanceProps` (per-instance setProps patches, null deletes)
+ * are applied. The inverse carries what to put back in its own
+ * `variantStyles` and `instanceProps`, so one op undoes the definition, the
+ * nodes and the instances.
  */
 function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
   const component = getComponent(doc, op.id);
   if (op.patch.name !== undefined) checkComponentName(doc, op.id, op.patch.name);
+  const changesShape =
+    op.patch.props !== undefined ||
+    op.patch.variants !== undefined ||
+    op.variantStyles !== undefined;
+  const subtree = changesShape ? collectSubtree(doc, component.root) : [];
+  const tree = new Map(subtree.map((node) => [node.id, node]));
   if (op.patch.props !== undefined) {
-    const tree = new Map(collectSubtree(doc, component.root).map((node) => [node.id, node]));
     checkComponentProps(op.patch.props, tree, `setComponent ${op.id}`);
   }
   const undo: SetComponentOp['patch'] = {};
@@ -670,14 +790,61 @@ function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
     undo.props = component.props;
     next.props = op.patch.props;
   }
+  if (op.patch.variants !== undefined) {
+    undo.variants = component.variants ?? [];
+    if (op.patch.variants.length === 0) delete next.variants;
+    else next.variants = op.patch.variants;
+  }
+  const variants = next.variants ?? [];
+  if (op.patch.props !== undefined || op.patch.variants !== undefined) {
+    checkVariantDefs(variants, next.props, `setComponent ${op.id}`);
+  }
+
+  // Node variant styles after the op ({} for none), for every node whose styles may change.
+  const finalStyles = new Map<NodeId, VariantStyles>();
+  if (op.patch.variants !== undefined) {
+    for (const node of subtree) {
+      if (node.variantStyles === undefined) continue;
+      const kept = prunedVariantStyles(node.variantStyles, variants);
+      if (!sameJson(kept, node.variantStyles)) finalStyles.set(node.id, kept);
+    }
+  }
+  for (const [id, styles] of Object.entries(op.variantStyles ?? {})) {
+    if (!tree.has(id)) {
+      throw new OpError('INVALID_OP', `variantStyles: ${id} is not in component ${op.id}`);
+    }
+    for (const [axis, options] of Object.entries(styles ?? {})) {
+      for (const [option, style] of Object.entries(options)) {
+        checkTokens(doc, style, `setComponent ${op.id} variantStyles ${id}.${axis}.${option}`);
+      }
+    }
+    finalStyles.set(id, styles === null ? {} : prunedVariantStyles(styles));
+  }
+  if (op.patch.variants !== undefined || op.variantStyles !== undefined) {
+    checkVariantStyles(
+      variants,
+      subtree.map((node) => {
+        const styles = finalStyles.get(node.id) ?? node.variantStyles;
+        return {
+          id: node.id,
+          variantStyles: styles === undefined || isEmpty(styles) ? undefined : styles,
+        };
+      }),
+    );
+  }
 
   // Instance props after the op, for every instance whose props change.
   const finalProps = new Map<NodeId, Record<string, unknown>>();
-  const kept = new Set(next.props.map((prop) => prop.name));
-  if (component.props.some((prop) => !kept.has(prop.name))) {
+  if (op.patch.props !== undefined || op.patch.variants !== undefined) {
+    const kept = new Set(next.props.map((prop) => prop.name));
+    const axes = new Map(variants.map((axis) => [axis.name, axis]));
+    const keeps = ([key, value]: [string, unknown]): boolean => {
+      const axis = axes.get(key);
+      return kept.has(key) || (axis !== undefined && isVariantValue(axis, value));
+    };
     for (const id of findInstances(doc, op.id)) {
       const props = (doc.nodes[id] as CanvasNode).props;
-      const stripped = Object.fromEntries(Object.entries(props).filter(([key]) => kept.has(key)));
+      const stripped = Object.fromEntries(Object.entries(props).filter(keeps));
       if (Object.keys(stripped).length !== Object.keys(props).length) finalProps.set(id, stripped);
     }
   }
@@ -688,11 +855,19 @@ function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
     }
     checkTokens(doc, patch, `setComponent ${op.id} instanceProps ${id}`);
     const result = patchRecord(finalProps.get(id) ?? node.props, patch);
-    checkOverrides(next, id, Object.keys(result.next));
+    checkOverrides(next, id, result.next);
     finalProps.set(id, result.next);
   }
 
-  const nodes = finalProps.size > 0 ? { ...doc.nodes } : doc.nodes;
+  const nodes = finalProps.size > 0 || finalStyles.size > 0 ? { ...doc.nodes } : doc.nodes;
+  const undoStyles: Record<NodeId, VariantStyles | null> = {};
+  for (const [id, styles] of finalStyles) {
+    const node = doc.nodes[id] as CanvasNode;
+    const after = isEmpty(styles) ? undefined : styles;
+    if (sameJson(node.variantStyles, after)) continue;
+    undoStyles[id] = node.variantStyles ?? null;
+    nodes[id] = setOptional(node, 'variantStyles', styles);
+  }
   const undoInstances: Record<NodeId, Record<string, unknown>> = {};
   for (const [id, props] of finalProps) {
     const before = (doc.nodes[id] as CanvasNode).props;
@@ -709,8 +884,11 @@ function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
     t: 'setComponent',
     id: op.id,
     patch: undo,
+    ...(isEmpty(undoStyles) ? {} : { variantStyles: undoStyles }),
     ...(isEmpty(undoInstances) ? {} : { instanceProps: undoInstances }),
   };
-  if (sameJson(component, next) && isEmpty(undoInstances)) return { doc, inverse };
+  if (sameJson(component, next) && isEmpty(undoInstances) && isEmpty(undoStyles)) {
+    return { doc, inverse };
+  }
   return { doc: { ...doc, components: { ...doc.components, [op.id]: next }, nodes }, inverse };
 }
