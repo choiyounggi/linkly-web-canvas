@@ -3,8 +3,8 @@ import { expect, test, type Page } from '@playwright/test';
 // 컴포넌트로 만들기, instance overrides and 분리 against the real editor (5173),
 // API (3100) and canvas runtime (5174). Everything is done through the UI;
 // window.__linklyStore (dev builds only) is read to check the document.
-// Instances are selected from the layer panel, never by clicking inside them
-// on the canvas, and what an override draws on the canvas is not checked here.
+// The last test is the integration path across T3.1a–c: a click inside the
+// instance on the canvas, its override on the canvas, and its generated code.
 interface Node {
   id: string;
   kind: string;
@@ -228,6 +228,57 @@ test('overrides an exposed value from the property panel, resets it, then detach
   await row(page, instance).click();
   await page.keyboard.press('ControlOrMeta+Alt+KeyB');
   await expect.poll(async () => localInstances(await docOf(page))).toEqual([]);
+});
+
+test('selects the instance from a click inside it on the canvas, draws its override, and generates its file', async ({
+  page,
+}) => {
+  await openReady(page);
+  const { stack, texts } = await buildStackOfTexts(page);
+  const instance = await extractUserRow(page, texts);
+  const doc = await docOf(page);
+  const component = Object.values(doc.components)[0]!;
+  const inner = [component.root, ...doc.nodes[component.root]!.children];
+  expect(inner).toHaveLength(4);
+
+  // Nothing inside the instance is a canvas target: only the instance has a rect.
+  await expect.poll(() => rectOf(page, instance)).not.toBeNull();
+  for (const id of inner) expect(await rectOf(page, id)).toBeNull();
+
+  // Select the stack, then click the last text inside the instance on the canvas.
+  await row(page, stack).click();
+  await expect(row(page, instance)).not.toHaveAttribute('aria-selected', 'true');
+  const rect = (await rectOf(page, instance))!;
+  const frame = (await page.getByTestId('canvas-frame').boundingBox())!;
+  await page.mouse.click(frame.x + rect.x + 5, frame.y + rect.y + (rect.height * 5) / 6);
+  await expect(row(page, instance)).toHaveAttribute('aria-selected', 'true');
+  await expect(row(page, stack)).not.toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('inspector-component-name')).toHaveText('UserRow');
+
+  // The override is drawn inside the instance on the canvas.
+  const input = field(page, 'props.textText').getByRole('textbox');
+  await input.fill('Bob');
+  await input.press('ControlOrMeta+Enter');
+  const drawn = page
+    .frameLocator('[data-testid="canvas-frame"]')
+    .locator(`[data-lc-id="${instance}"]`);
+  await expect(drawn).toContainText('Bob');
+  await expect(drawn).not.toContainText('Alice');
+
+  // The code tab: the component's own file, and the page renders it with the override.
+  await page.getByRole('tab', { name: '코드' }).click();
+  const file = (path: string) =>
+    page.getByTestId('codeview-file').filter({ has: page.getByText(path, { exact: true }) });
+  const content = page.getByTestId('codeview-content');
+  await file('src/components/UserRow/UserRow.tsx').click({ timeout: 30_000 });
+  await expect(content).toHaveAttribute('data-path', 'src/components/UserRow/UserRow.tsx');
+  await expect(content).toContainText('export function UserRow(props: UserRowProps)');
+  await expect(content).toContainText("props.textText ?? 'Alice'");
+  await page
+    .getByTestId('codeview-file')
+    .filter({ hasText: /\.view\.tsx$/ })
+    .click();
+  await expect(content).toContainText('<UserRow textText="Bob" />');
 });
 
 test('refuses nodes under different parents with a sentence and no change, and extracts a single node', async ({
