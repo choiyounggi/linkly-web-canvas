@@ -14,7 +14,7 @@ import { isEffectivelyHidden, isEffectivelyLocked, nodeLabel } from '../model/no
 import { selectionStore, useSelection } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStoreApi } from '../store';
-import { ChevronIcon, EyeIcon, LockIcon } from './icons';
+import { ChevronIcon, ComponentIcon, EyeIcon, LockIcon } from './icons';
 import {
   computeLayerDrop,
   flattenTree,
@@ -262,7 +262,9 @@ export function LayerTree({
         dispatch({ t: 'setMeta', id: node.id, patch: { name: null } });
       return;
     }
-    if (name !== nodeLabel(node)) dispatch({ t: 'setMeta', id: node.id, patch: { name } });
+    if (name !== nodeLabel(node, doc.components)) {
+      dispatch({ t: 'setMeta', id: node.id, patch: { name } });
+    }
   };
 
   /** Alt+↑/↓: one place up or down among the siblings; nothing at either end. */
@@ -451,6 +453,10 @@ export function LayerTree({
           const locked = isEffectivelyLocked(doc.nodes, getParent, row.id);
           const selfHidden = node.meta?.hidden === true;
           const selfLocked = node.meta?.locked === true;
+          const label = nodeLabel(node, doc.components);
+          // A local instance has no child rows: its tree is the component's, edited elsewhere (T3.2).
+          const component =
+            node.component?.source === 'local' ? doc.components[node.component.id] : undefined;
           return (
             <div
               key={row.id}
@@ -502,9 +508,14 @@ export function LayerTree({
               ) : (
                 <span className={styles.spacer} />
               )}
+              {component !== undefined && (
+                <span className={styles.componentIcon} data-testid="layer-component-icon">
+                  <ComponentIcon />
+                </span>
+              )}
               {renamingId === row.id ? (
                 <RenameInput
-                  initial={nodeLabel(node)}
+                  initial={label}
                   onDone={(value, refocus) => finishRename(node, value, refocus)}
                 />
               ) : (
@@ -515,7 +526,13 @@ export function LayerTree({
                     startRename(row.id);
                   }}
                 >
-                  {nodeLabel(node)}
+                  {label}
+                  {component !== undefined && component.name !== label && (
+                    <span className={styles.componentName} data-testid="layer-component-name">
+                      {' '}
+                      {component.name}
+                    </span>
+                  )}
                 </span>
               )}
               {locked && !selfLocked ? (

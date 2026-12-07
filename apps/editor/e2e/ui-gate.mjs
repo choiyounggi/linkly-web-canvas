@@ -3,7 +3,9 @@
 // (last_verified 2026-11-12). Local changes: imports `chromium` from @playwright/test (the
 // editor's declared dependency), closes each page, lists this screen's state pairs,
 // requires the small-screen notice at 320px, and clicks the UI_GATE_CLICK selectors
-// (comma-separated, in order) before checking at 1280px, e.g. to open the code tab.
+// (comma-separated, in order) before checking at 1280px, e.g. to open the code tab. An entry
+// `press:<keys>` presses keys instead (press:ControlOrMeta+Alt+KeyK) and `meta-click:<selector>`
+// clicks with ⌘/Ctrl held (adds a layer row to the selection).
 // Run with the dev server up: node apps/editor/e2e/ui-gate.mjs http://localhost:5173/
 /* global document, getComputedStyle */
 import { chromium } from '@playwright/test';
@@ -37,8 +39,11 @@ async function at(width, fn) {
   await page.close();
 }
 await at(1280, async (page) => {
-  for (const selector of (process.env.UI_GATE_CLICK || '').split(',').filter(Boolean)) {
-    await page.click(selector);
+  for (const step of (process.env.UI_GATE_CLICK || '').split(',').filter(Boolean)) {
+    if (step.startsWith('press:')) await page.keyboard.press(step.slice(6));
+    else if (step.startsWith('meta-click:'))
+      await page.click(step.slice(11), { modifiers: ['ControlOrMeta'] });
+    else await page.click(step);
     await page.waitForTimeout(1500);
   }
   out.push(

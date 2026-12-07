@@ -1,16 +1,20 @@
 // The property panel body: what the right panel shows for the current
 // selection. Every confirmed edit is one dispatch, so one undo step.
-import type { CanvasNode, NodeKind, Op } from '@linkly/ir';
+import type { CanvasNode, NodeId, NodeKind, Op } from '@linkly/ir';
 import { useId } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
+import { extractDialogStore } from '../components/componentActions';
+import { extractBlockReason } from '../components/componentModel';
 import { nodeLabel } from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
+import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore } from '../store';
 import { CommitInput } from './CommitInput';
 import { Field } from './fields';
 import { LayoutSection } from './LayoutSection';
+import { LocalInstanceSection } from './LocalInstanceSection';
 import { parseText } from './parse';
 import { findManifest, PropsSection } from './PropsSection';
 import { StyleSection } from './StyleSection';
@@ -43,17 +47,48 @@ export function InspectorPanel() {
   }
   if (selected.length > 1) {
     return (
-      <div className={styles.multi} data-testid="inspector-multi">
-        <p className={styles.multiTitle}>{selected.length}개 선택됨</p>
-        <p className={styles.hint}>여러 요소를 한 번에 고치는 기능은 아직 없습니다.</p>
+      <div className={styles.panel}>
+        <ExtractBar selected={selected} />
+        <div className={styles.multi} data-testid="inspector-multi">
+          <p className={styles.multiTitle}>{selected.length}개 선택됨</p>
+          <p className={styles.hint}>여러 요소를 한 번에 고치는 기능은 아직 없습니다.</p>
+        </div>
       </div>
     );
   }
   // Remounting per node: a value typed and not confirmed is confirmed to the old node on the way out.
-  return <NodeInspector key={node.id} node={node} />;
+  return <NodeInspector key={node.id} node={node} selected={selected} />;
 }
 
-function NodeInspector({ node }: { node: CanvasNode }) {
+/** 컴포넌트로 만들기 for the selection, or why it cannot be made now. */
+function ExtractBar({ selected }: { selected: readonly NodeId[] }) {
+  const allowed = useEditingAllowed();
+  const reasonId = useId();
+  const reason = useEditorStore((state) =>
+    extractBlockReason(state.doc, selected, state.getParent, allowed),
+  );
+  return (
+    <div className={styles.extractBar}>
+      <button
+        type="button"
+        className={styles.smallButton}
+        disabled={reason !== null}
+        title={reason ?? '선택한 요소를 컴포넌트로 만듭니다 (⌘⌥K)'}
+        aria-describedby={reason !== null ? reasonId : undefined}
+        onClick={() => extractDialogStore.getState().open(selected)}
+      >
+        컴포넌트로 만들기
+      </button>
+      {reason !== null && (
+        <p id={reasonId} className={styles.hint} data-testid="extract-blocked">
+          {reason}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonly NodeId[] }) {
   const textId = useId();
   const dispatchOps = useEditorStore((state) => state.dispatch);
   const breakpoint = useEditorStore((state) => state.breakpoint);
@@ -63,6 +98,8 @@ function NodeInspector({ node }: { node: CanvasNode }) {
     return parent !== undefined && state.doc.nodes[parent]?.layout.mode === 'free';
   });
   const palette = useStore(canvasStore, (state) => state.palette);
+  const components = useEditorStore((state) => state.doc.components);
+  const local = node.component?.source === 'local' ? components[node.component.id] : undefined;
   const dispatch = (op: Op) => {
     const result = dispatchOps(op);
     if (!result.ok) console.error('The property panel made an op the store refused:', result.error);
@@ -73,18 +110,22 @@ function NodeInspector({ node }: { node: CanvasNode }) {
 
   return (
     <div className={styles.panel}>
+      <ExtractBar selected={selected} />
       <header className={styles.head}>
         <p className={styles.nodeName} data-testid="inspector-node-label">
-          {nodeLabel(node)}
+          {nodeLabel(node, components)}
         </p>
         <p className={styles.hint}>
           {KIND_LABEL[node.kind]}
           {component !== undefined && ` · ${component}`}
         </p>
       </header>
-      {node.kind === 'instance' && (
-        <PropsSection node={node} manifest={findManifest(node, palette)} dispatch={dispatch} />
-      )}
+      {node.kind === 'instance' &&
+        (local !== undefined ? (
+          <LocalInstanceSection node={node} component={local} dispatch={dispatch} />
+        ) : (
+          <PropsSection node={node} manifest={findManifest(node, palette)} dispatch={dispatch} />
+        ))}
       {node.kind === 'text' && (
         <section className={styles.section} aria-labelledby="inspector-text-title">
           <h3 id="inspector-text-title" className={styles.sectionTitle}>

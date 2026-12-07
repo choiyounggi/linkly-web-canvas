@@ -105,16 +105,19 @@ export function CheckboxField({
   label,
   checked,
   onChange,
+  ...rest
 }: {
   field: string;
   label: string;
   checked: boolean;
   onChange: (checked: boolean) => void;
+  overridden?: boolean;
+  onReset?: () => void;
 }) {
   const id = useId();
   const disabled = !useEditingAllowed();
   return (
-    <Field field={field} label={label} htmlFor={id}>
+    <Field field={field} label={label} htmlFor={id} {...rest}>
       <input
         id={id}
         type="checkbox"

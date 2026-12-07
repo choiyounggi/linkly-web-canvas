@@ -91,6 +91,19 @@ describe('nodeLabel', () => {
     expect(nodeLabel(frame('i', { kind: 'instance' }))).toBe('Instance');
   });
 
+  it('calls a local instance by its component name, or its id when the component is unknown', () => {
+    const instance: CanvasNode = {
+      ...frame('i', { layout: { mode: 'none' } }),
+      kind: 'instance',
+      component: { source: 'local', id: 'c_row' },
+    };
+    const components = { c_row: { id: 'c_row', name: 'UserRow', root: 'r', props: [] } };
+    expect(nodeLabel(instance, components)).toBe('UserRow');
+    expect(nodeLabel({ ...instance, meta: { name: 'Row A' } }, components)).toBe('Row A');
+    expect(nodeLabel(instance, {})).toBe('c_row');
+    expect(nodeLabel(instance)).toBe('c_row');
+  });
+
   it('cuts long text at 24 characters, counting a Korean syllable as one', () => {
     expect(nodeLabel(text('t', '가'.repeat(24)))).toBe('가'.repeat(24));
     expect(nodeLabel(text('t', '가'.repeat(25)))).toBe(`${'가'.repeat(24)}…`);

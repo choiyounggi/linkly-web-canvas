@@ -1,6 +1,7 @@
 // The editor's one window keydown listener. Letter keys are matched by
 // `event.code` (KeyD, KeyZ) so they work on a Korean layout too.
 import type { ArrowKey } from '../canvas/editOps';
+import { extractDialogStore } from '../components/componentActions';
 import { isTogglePanelShortcut } from './keyboard';
 
 export type KeyCommand =
@@ -15,7 +16,9 @@ export type KeyCommand =
   | { type: 'nudge'; key: ArrowKey; large: boolean }
   | { type: 'duplicate' }
   | { type: 'editText' }
-  | { type: 'escape' };
+  | { type: 'escape' }
+  | { type: 'extractComponent' }
+  | { type: 'detachInstance' };
 
 type KeyFields = Pick<
   KeyboardEvent,
@@ -29,6 +32,8 @@ const SELECTION_COMMANDS = new Set<KeyCommand['type']>([
   'duplicate',
   'editText',
   'escape',
+  'extractComponent',
+  'detachInstance',
 ]);
 
 const ARROWS = new Set<string>(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
@@ -37,6 +42,13 @@ const ARROWS = new Set<string>(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight
 export function resolveKey(event: KeyFields): KeyCommand | null {
   const mod = event.metaKey || event.ctrlKey;
   if (isTogglePanelShortcut(event)) return { type: 'togglePanel' };
+  // ⌘⌥ / Ctrl+Alt: ⌥ changes `key` (⌥K types ˚), so only `code` is reliable here.
+  if (mod && event.altKey) {
+    if (event.shiftKey) return null;
+    if (event.code === 'KeyK') return { type: 'extractComponent' };
+    if (event.code === 'KeyB') return { type: 'detachInstance' };
+    return null;
+  }
   if (mod && !event.altKey) {
     switch (event.code) {
       case 'KeyZ':
@@ -105,6 +117,9 @@ export type KeymapHandlers = {
  */
 export function installKeymap(win: Window, getHandlers: () => KeymapHandlers): () => void {
   const onKeyDown = (event: KeyboardEvent): void => {
+    // The 컴포넌트로 만들기 dialog is modal: no key reaches the canvas behind it,
+    // wherever focus went. The dialog handles its own keys (Escape).
+    if (extractDialogStore.getState().request !== null) return;
     // keyCode 229: Safari reports composition this way without isComposing.
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const command = resolveKey(event);

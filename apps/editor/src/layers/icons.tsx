@@ -26,6 +26,13 @@ export const EyeIcon = ({ off }: { off: boolean }) => (
   </svg>
 );
 
+/** Four diamonds: an instance of a local component. */
+export const ComponentIcon = () => (
+  <svg {...common}>
+    <path d="M8 1.5l2 2-2 2-2-2zM12.5 6l2 2-2 2-2-2zM8 10.5l2 2-2 2-2-2zM3.5 6l2 2-2 2-2-2z" />
+  </svg>
+);
+
 export const LockIcon = ({ open }: { open: boolean }) => (
   <svg {...common}>
     <rect x="3.5" y="7" width="9" height="6.5" rx="1" />

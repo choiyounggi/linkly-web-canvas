@@ -5,6 +5,13 @@ import { resolveCreatableEntry } from '../canvas/createNode';
 import { useCanvasController } from '../canvas/useCanvasController';
 import { viewStore } from '../canvas/viewStore';
 import { defaultCodegenClient, type CodegenClient } from '../codeview/codegenClient';
+import {
+  detachErrorStore,
+  detachInstance,
+  extractDialogStore,
+} from '../components/componentActions';
+import { detachBlockReason, extractBlockReason } from '../components/componentModel';
+import { ExtractComponentDialog } from '../components/ExtractComponentDialog';
 import { ZipExportButton } from '../codeview/ZipExportButton';
 import type { PaletteActions } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
@@ -54,6 +61,16 @@ export function EditorShell({
   const leftPanel = useRef<LeftPanelHandle>(null);
   // Deleted or reloaded nodes leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
+  // A 분리 failure belongs to the selection it was made in, and to this editor.
+  useEffect(() => {
+    const unsubscribe = selectionStore.subscribe((state, previous) => {
+      if (state.selected !== previous.selected) detachErrorStore.getState().clear();
+    });
+    return () => {
+      unsubscribe();
+      detachErrorStore.getState().clear();
+    };
+  }, []);
 
   // The editor's one keydown listener.
   useEffect(() => {
@@ -71,8 +88,29 @@ export function EditorShell({
       duplicate: () => commands.duplicate(),
       editText: () => commands.startTextEdit(),
       escape: () => commands.escape(),
+      // Same rules as the property panel's buttons; canEdit() also covers editing being off.
+      extractComponent: () => {
+        const { doc, getParent } = editorStore.getState();
+        const { selected } = selectionStore.getState();
+        if (extractBlockReason(doc, selected, getParent, commands.canEdit()) === null) {
+          extractDialogStore.getState().open(selected);
+        }
+      },
+      detachInstance: () => {
+        const { doc, getParent } = editorStore.getState();
+        const { selected } = selectionStore.getState();
+        const id = selected.at(-1);
+        if (
+          selected.length === 1 &&
+          id !== undefined &&
+          detachBlockReason(doc, id, getParent, commands.canEdit()) === null
+        ) {
+          // A failure lands in detachErrorStore; the instance's section shows it.
+          detachInstance(editorStore, selectionStore, id);
+        }
+      },
     }));
-  }, [controller]);
+  }, [controller, editorStore]);
 
   const paletteActions = useMemo<PaletteActions>(
     () => ({
@@ -119,6 +157,7 @@ export function EditorShell({
               codeBlocked={save === null || save.phase === 'ready' ? null : save.phase}
             />
           </div>
+          <ExtractComponentDialog />
         </div>
       </CanvasDndProvider>
     </EditingAllowedContext>

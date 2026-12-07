@@ -1,11 +1,37 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import type { CanvasDocument } from '@linkly/ir';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
+import { detachErrorStore, extractDialogStore } from '../components/componentActions';
 import { staticPaletteSource } from '../palette/paletteSource';
 import type { Persistence, PersistenceState } from '../persistence';
-import { EditorStoreProvider } from '../store';
+import { selectionStore } from '../selection/selectionStore';
+import { createEditorStore, EditorStoreProvider } from '../store';
+import { frame, text } from '../store/testDocument';
 import { EditorShell } from './EditorShell';
+
+/** root ─ t1, t2, inst (instance of UserRow: cr ─ cr_t) */
+function componentDoc(): CanvasDocument {
+  return {
+    schemaVersion: 1,
+    pages: { home: { id: 'home', name: 'Home', route: '/', root: 'root' } },
+    nodes: {
+      root: frame('root', { children: ['t1', 't2', 'inst'] }),
+      t1: text('t1', 'One'),
+      t2: text('t2', 'Two'),
+      inst: frame('inst', {
+        kind: 'instance',
+        component: { source: 'local', id: 'c_row' },
+        layout: { mode: 'none' },
+      }),
+      cr: frame('cr', { children: ['cr_t'] }),
+      cr_t: text('cr_t', 'Inside'),
+    },
+    components: { c_row: { id: 'c_row', name: 'UserRow', root: 'cr', props: [] } },
+    tokens: {},
+  };
+}
 
 const label = () => screen.getByTestId('canvas-label').textContent;
 const radio = (name: string) => screen.getByRole('radio', { name });
@@ -125,6 +151,160 @@ describe('EditorShell', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     fireEvent.keyDown(window, { key: '\\', code: 'Backslash', metaKey: true });
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('opens 컴포넌트로 만들기 with ⌘⌥K and detaches with ⌘⌥B, only when the canvas can edit', async () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => selectionStore.getState().select(['t1', 't2']));
+    // The runtime is not ready yet: the keys do nothing.
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    act(() => canvasStore.setState({ status: 'ready' }));
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(screen.getByRole('dialog', { name: '컴포넌트로 만들기' })).toBeTruthy();
+    expect(extractDialogStore.getState().request?.ids).toEqual(['t1', 't2']);
+    await userEvent.setup().keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // ⌘⌥B on a selected local instance: replaced by its tree, which becomes the selection.
+    act(() => selectionStore.getState().select(['inst']));
+    fireEvent.keyDown(window, { key: '∫', code: 'KeyB', ctrlKey: true, altKey: true });
+    const { doc } = store.getState();
+    expect(doc.nodes.inst).toBeUndefined();
+    expect(selectionStore.getState().selected).toEqual([doc.nodes.root!.children[2]]);
+    // ⌘⌥B on a node that is not an instance does nothing.
+    const before = store.getState().doc;
+    fireEvent.keyDown(window, { key: '∫', code: 'KeyB', metaKey: true, altKey: true });
+    expect(store.getState().doc).toBe(before);
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('keeps every key from the canvas while the dialog is open, wherever focus went', async () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    const user = userEvent.setup();
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    const dialog = screen.getByRole('dialog', { name: '컴포넌트로 만들기' });
+    const before = store.getState().doc;
+
+    // A click on the title keeps focus in the dialog instead of handing it to the page.
+    const nameInput = screen.getByRole('textbox', { name: '이름' });
+    expect(document.activeElement).toBe(nameInput);
+    await user.click(screen.getByRole('heading', { name: '컴포넌트로 만들기' }));
+    // The name field keeps focus: not the page, not the dialog box.
+    expect(document.activeElement).toBe(nameInput);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Delete}{Meta>}z{/Meta}{ArrowRight}{ArrowDown}');
+    // Keys sent to the page itself, as if focus had left the dialog.
+    for (const init of [
+      { key: 'Delete', code: 'Delete' },
+      { key: 'z', code: 'KeyZ', metaKey: true },
+      { key: 'ArrowRight', code: 'ArrowRight' },
+      { key: '˚', code: 'KeyK', metaKey: true, altKey: true },
+      { key: '∫', code: 'KeyB', metaKey: true, altKey: true },
+    ]) {
+      expect(fireEvent.keyDown(document.body, init)).toBe(true);
+    }
+    expect(store.getState().doc).toBe(before);
+    expect(selectionStore.getState().selected).toEqual(['t1']);
+    expect(extractDialogStore.getState().request?.ids).toEqual(['t1']);
+
+    // Focus taken off the dialog comes back to it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('shows why ⌘⌥B failed in the instance’s section, until the selection changes', () => {
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['inst']);
+    });
+    // A drag holds a transaction open: 분리 is refused.
+    expect(store.getState().beginTransaction('drag').ok).toBe(true);
+    const before = store.getState().doc;
+    act(() => {
+      fireEvent.keyDown(window, { key: '∫', code: 'KeyB', metaKey: true, altKey: true });
+    });
+    expect(store.getState().doc).toBe(before);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('분리하지 못했습니다');
+    expect(screen.getByRole('button', { name: '분리' }).parentElement?.contains(alert)).toBe(true);
+    expect(detachErrorStore.getState().errors).toEqual({ inst: expect.any(Object) });
+
+    act(() => selectionStore.getState().select(['t1']));
+    expect(detachErrorStore.getState().errors).toEqual({});
+    act(() => selectionStore.getState().select(['inst']));
+    expect(screen.queryByRole('alert')).toBeNull();
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
+  });
+
+  it('closes the dialog and forgets 분리 failures when unmounted, so a new editor gets its keys', () => {
+    const first = render(
+      <EditorStoreProvider store={createEditorStore({ doc: componentDoc() })}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    fireEvent.keyDown(window, { key: '˚', code: 'KeyK', metaKey: true, altKey: true });
+    expect(extractDialogStore.getState().request).not.toBeNull();
+    act(() => detachErrorStore.getState().report('inst', { message: '분리하지 못했습니다' }));
+    first.unmount();
+    expect(extractDialogStore.getState().request).toBeNull();
+    expect(detachErrorStore.getState().errors).toEqual({});
+
+    // A new editor (another route): no dialog, and Delete works.
+    const store = createEditorStore({ doc: componentDoc() });
+    render(
+      <EditorStoreProvider store={store}>
+        <EditorShell />
+      </EditorStoreProvider>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => {
+      canvasStore.setState({ status: 'ready' });
+      selectionStore.getState().select(['t1']);
+    });
+    fireEvent.keyDown(document.body, { key: 'Delete', code: 'Delete' });
+    expect(store.getState().doc.nodes.t1).toBeUndefined();
+    act(() => {
+      selectionStore.getState().clear();
+      canvasStore.setState(initialCanvasState());
+    });
   });
 
   it('throws when rendered without an EditorStoreProvider', () => {

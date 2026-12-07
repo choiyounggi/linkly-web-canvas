@@ -75,6 +75,16 @@
   padding-left: 2px;
 }
 
+.componentIcon {
+  display: inline-flex;
+  flex: none;
+  color: #7a3fd1;
+}
+
+.componentName {
+  color: var(--color-text-muted);
+}
+
 /* 16px keeps iPad Safari from zooming the page when the field gets focus. */
 .nameInput {
   flex: 1;
