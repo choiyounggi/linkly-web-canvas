@@ -173,6 +173,10 @@ export function renderCanvas(doc: CanvasDocument, options: RenderOptions = {}) {
     el(id: string): HTMLElement | null {
       return view.container.querySelector(`[data-lc-id="${id}"]`);
     },
+    /** The first element with class `lc-<id>`: how a node inside a local instance is found. */
+    byClass(id: string): HTMLElement | null {
+      return view.container.querySelector(`.lc-${id}`);
+    },
     styleText(): string {
       return view.container.querySelector('style[data-lc-styles]')?.textContent ?? '';
     },

@@ -450,6 +450,87 @@ describe('startRuntime', () => {
   });
 });
 
+describe('local instances', () => {
+  const text = (id: string, value: string): CanvasNode => ({
+    id,
+    kind: 'text',
+    text: value,
+    props: {},
+    layout: { mode: 'none' },
+    style: {},
+    children: [],
+  });
+  const instance = (id: string, props: CanvasNode['props'] = {}): CanvasNode => ({
+    id,
+    kind: 'instance',
+    component: { source: 'local', id: 'card' },
+    props,
+    layout: { mode: 'none' },
+    style: { width: 200 },
+    children: [],
+  });
+
+  /** Page root with instances i1 and i2 (title overridden) of Card (c-root > c-title). */
+  function loadedCards() {
+    const harness = setup();
+    const doc = {
+      ...docOf([
+        frame('root', ['i1', 'i2']),
+        instance('i1'),
+        instance('i2', { title: '둘째' }),
+        frame('c-root', ['c-title']),
+        text('c-title', '카드'),
+      ]),
+      components: {
+        card: {
+          id: 'card',
+          name: 'Card',
+          root: 'c-root',
+          props: [{ name: 'title', target: { node: 'c-title', field: 'text' as const } }],
+        },
+      },
+    };
+    harness.send({ type: 'load', doc, rootId: 'root', docVersion: 1, loadId: 1 });
+    return harness;
+  }
+
+  it('answers hitTest inside an instance with the instance id', () => {
+    const { send, ofType, container } = loadedCards();
+    const title = container.querySelector('[data-lc-id="i2"] .lc-c-title')!;
+    expect(title.textContent).toBe('둘째');
+    const card = title.parentElement!;
+    const outer = container.querySelector('[data-lc-id="i2"]')!;
+    const root = container.querySelector('[data-lc-id="root"]')!;
+    document.elementsFromPoint = vi.fn(() => [title, card, outer, root, document.body]);
+    send({ type: 'hitTest', requestId: 3, x: 10, y: 50 });
+    expect(ofType('hit')).toEqual([
+      expect.objectContaining({ requestId: 3, nodeIds: ['i2', 'root'] }),
+    ]);
+  });
+
+  it('reports rects for the instances only, none for the nodes inside them', async () => {
+    const { flushFrames, ofType } = loadedCards();
+    await flushFrames();
+    const rects = ofType('rects');
+    expect(rects).toHaveLength(1);
+    expect(Object.keys(rects[0]!.rects).sort()).toEqual(['i1', 'i2', 'root']);
+    expect(rects[0]!.rects['i2']).toMatchObject({ width: 200 });
+  });
+
+  it('ignores startTextEdit on a local instance with a warning, ending the edit uncommitted', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { send, ofType } = loadedCards();
+    send({ type: 'startTextEdit', id: 'i1' });
+    expect(warn).toHaveBeenCalledWith(
+      '[canvas-runtime] ignored startTextEdit on local instance i1',
+    );
+    expect(document.querySelector('[data-lc-text-edit]')).toBeNull();
+    expect(ofType('textEditEnd')).toEqual([
+      expect.objectContaining({ id: 'i1', text: '', committed: false }),
+    ]);
+  });
+});
+
 describe('hitTest', () => {
   it('maps an inner element without data-lc-id to its node, each id once', () => {
     document.body.innerHTML =
