@@ -10,11 +10,18 @@ export const CODEGEN_ERROR_CODES = [
   'HANDLER_SIGNATURE_CONFLICT',
   'INVALID_PAGE_NAME',
   'STYLE_ERROR',
+  'PAGE_NAME_COLLISION',
+  'INVALID_ROUTE',
+  'DUPLICATE_ROUTE',
+  'PACK_SOURCE_MISSING',
+  'PACK_SOURCE_CONFLICT',
+  'DEPENDENCY_CONFLICT',
+  'INVALID_PROVIDER_PROPS',
 ] as const;
 
 export type CodegenErrorCode = (typeof CODEGEN_ERROR_CODES)[number];
 
-/** Thrown when a page cannot be turned into code. `nodeId` names the node at fault, when there is one. */
+/** Thrown when a page or project cannot be turned into code. `nodeId` names the node at fault, when there is one. */
 export class CodegenError extends Error {
   readonly code: CodegenErrorCode;
   declare readonly nodeId?: NodeId;

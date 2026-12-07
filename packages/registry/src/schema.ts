@@ -4,6 +4,7 @@ import type {
   ComponentManifest,
   ComponentPack,
   DataFieldType,
+  PackSource,
   PropSpec,
   ProviderSpec,
   SlotSpec,
@@ -182,6 +183,62 @@ const providerSchema: z.ZodType<ProviderSpec> = z.strictObject({
   props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
 });
 
+// A path under the generated project's src/design/: no leading slash, no `.` or `..` segment.
+const SOURCE_PATH = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*\.(tsx|ts|css)$/;
+
+const packSourceSchema: z.ZodType<PackSource> = z
+  .strictObject({
+    files: keyedRecord(z.string(), text),
+    globalCss: z.array(z.string()).exactOptional(),
+  })
+  .superRefine((source, ctx) => {
+    for (const path of Object.keys(source.files)) {
+      if (
+        !SOURCE_PATH.test(path) ||
+        path.split('/').some((part) => part === '.' || part === '..')
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['files', path],
+          message: `${JSON.stringify(path)} is not a relative .tsx, .ts or .css path`,
+        });
+      }
+    }
+    // Case-insensitive file systems (macOS, Windows) and zips: one file each, and no file named like a folder.
+    const byFolded = new Map<string, string>();
+    for (const path of Object.keys(source.files)) {
+      const folded = path.toLowerCase();
+      const same = byFolded.get(folded);
+      if (same !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['files', path],
+          message: `${JSON.stringify(path)} and ${JSON.stringify(same)} differ only in case`,
+        });
+      }
+      byFolded.set(folded, path);
+    }
+    for (const [folded, path] of byFolded) {
+      const inside = [...byFolded].find(([other]) => other.startsWith(`${folded}/`));
+      if (inside !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['files', path],
+          message: `${JSON.stringify(path)} is a file and the folder of ${JSON.stringify(inside[1])}`,
+        });
+      }
+    }
+    for (const [index, path] of (source.globalCss ?? []).entries()) {
+      if (!path.endsWith('.css') || !Object.hasOwn(source.files, path)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['globalCss', index],
+          message: `${JSON.stringify(path)} is not a .css file in files`,
+        });
+      }
+    }
+  });
+
 const themeBridgeSchema = z.custom<ThemeBridge>(
   (value) => typeof value === 'function',
   'must be a function',
@@ -196,6 +253,7 @@ export const componentPackSchema: z.ZodType<ComponentPack> = z.strictObject({
   providers: z.array(providerSchema).exactOptional(),
   dependencies: keyedRecord(text, text),
   themeBridge: themeBridgeSchema.exactOptional(),
+  source: packSourceSchema.exactOptional(),
 });
 
 /** `props.size.default: "xl" is not one of the options` — every issue, `; `-separated. */

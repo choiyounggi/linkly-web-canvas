@@ -1,6 +1,7 @@
 // Type-checks generated files the way an exported project would see them:
 // generated files and ui-kit component sources live in an in-memory project,
-// `@/*` maps to its src/, and react resolves to the real @types/react.
+// `@/*` maps to its src/, and react, react-dom, react-router, vite and
+// @vitejs/plugin-react resolve to the real packages' types.
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -8,6 +9,10 @@ import ts from 'typescript';
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const UI_KIT_COMPONENTS = `${REPO}packages/ui-kit/src/components`;
 const REACT_TYPES = `${REPO}packages/ui-kit/node_modules/@types/react`;
+const REACT_DOM_TYPES = `${REPO}packages/ui-kit/node_modules/@types/react-dom`;
+const ROOT_MODULES = `${REPO}node_modules`;
+/** What the generated tsconfig's `types: ["vite/client"]` loads (CSS imports, import.meta.env). */
+const VITE_CLIENT = `${ROOT_MODULES}/vite/client.d.ts`;
 const PROJECT = '/virtual-project';
 
 export const formatDiagnostics = (diagnostics: readonly ts.Diagnostic[]): string =>
@@ -61,19 +66,28 @@ export const OPTIONS: ts.CompilerOptions = {
     '@/*': [`${PROJECT}/src/*`],
     react: [`${REACT_TYPES}/index.d.ts`],
     'react/*': [`${REACT_TYPES}/*`],
+    'react-dom/*': [`${REACT_DOM_TYPES}/*`],
+    'react-router': [`${ROOT_MODULES}/react-router/dist/production/index.d.ts`],
+    'react-router/dom': [`${ROOT_MODULES}/react-router/dist/production/dom-export.d.ts`],
+    vite: [`${ROOT_MODULES}/vite/dist/node/index.d.ts`],
+    '@vitejs/plugin-react': [`${ROOT_MODULES}/@vitejs/plugin-react/dist/index.d.ts`],
   },
 };
 
 /**
  * Diagnostics for `files` (project-relative path → content) plus the CSS
- * Modules declaration. Every .ts/.tsx file is a root.
+ * Modules declaration. Every .ts/.tsx file is a root. With `viteClient`,
+ * vite/client's types stand in for that declaration, as in a generated
+ * project (its tsconfig has `types: ["vite/client"]`).
  */
-export function typecheck(files: Record<string, string>): readonly ts.Diagnostic[] {
+export function typecheck(
+  files: Record<string, string>,
+  { viteClient = false }: { viteClient?: boolean } = {},
+): readonly ts.Diagnostic[] {
   const memory = new Map<string, string>(
-    Object.entries({ ...files, 'src/css-modules.d.ts': CSS_MODULES_DTS }).map(([path, text]) => [
-      `${PROJECT}/${path}`,
-      text,
-    ]),
+    Object.entries(viteClient ? files : { ...files, 'src/css-modules.d.ts': CSS_MODULES_DTS }).map(
+      ([path, text]) => [`${PROJECT}/${path}`, text],
+    ),
   );
   const inMemoryDir = (dir: string): boolean =>
     [...memory.keys()].some((path) => path.startsWith(`${dir}/`));
@@ -91,6 +105,9 @@ export function typecheck(files: Record<string, string>): readonly ts.Diagnostic
       ? real.getSourceFile(path, language, onError, create)
       : ts.createSourceFile(path, text, language, true);
   };
-  const roots = [...memory.keys()].filter((path) => /\.tsx?$/.test(path));
+  const roots = [
+    ...[...memory.keys()].filter((path) => /\.tsx?$/.test(path)),
+    ...(viteClient ? [VITE_CLIENT] : []),
+  ];
   return ts.getPreEmitDiagnostics(ts.createProgram(roots, OPTIONS, host));
 }

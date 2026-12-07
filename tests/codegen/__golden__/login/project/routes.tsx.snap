@@ -1,0 +1,8 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 6dec22025e7942e3
+import { createBrowserRouter, type RouteObject } from 'react-router';
+import { Login } from './pages/Login/Login';
+
+export const routes: RouteObject[] = [{ path: '/login', element: <Login /> }];
+
+export const router = createBrowserRouter(routes);

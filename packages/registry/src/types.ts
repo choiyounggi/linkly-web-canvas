@@ -112,6 +112,20 @@ export interface ProviderSpec {
   props?: Record<string, unknown>;
 }
 
+/**
+ * Source files the generated project copies under `src/design/`. Keys are
+ * paths relative to that folder (`components/Button.tsx`, `ui-kit.css`),
+ * values the file contents. Only the files of components a document uses are
+ * copied, plus `globalCss`, which the app root imports. npm library packs
+ * have no source and use `dependencies` only.
+ */
+export interface PackSource {
+  /** Keys: `.tsx`, `.ts` or `.css` paths with no `.`/`..` segment and no leading `/`. Values are not empty. */
+  files: Record<string, string>;
+  /** `.css` keys of `files`, imported by the app root in this order. */
+  globalCss?: string[];
+}
+
 export type ThemeBridge = (tokens: Record<string, TokenValue>) => Record<string, unknown>;
 
 export interface ComponentPack<C = unknown> {
@@ -125,6 +139,8 @@ export interface ComponentPack<C = unknown> {
   dependencies: Record<string, string>;
   /** Turns design tokens into the library's theme object. */
   themeBridge?: ThemeBridge;
+  /** Component sources copied into the generated project. */
+  source?: PackSource;
 }
 
 /** A pack component reference, the same shape as IR `{ source: 'pack' }` without `source`. */

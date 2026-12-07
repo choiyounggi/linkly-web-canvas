@@ -5,7 +5,7 @@ import {
   type ComponentRef,
   type NodeId,
 } from '@linkly/ir';
-import type { Registry } from '@linkly/registry';
+import type { ComponentManifest, Registry } from '@linkly/registry';
 import { compileNodeCss, StyleError } from '@linkly/style';
 import ts from 'typescript';
 import {
@@ -47,8 +47,9 @@ export interface GeneratedFile {
   /**
    * `generated`: rewritten on every generation, starts with an lc-hash header.
    * `developer`: written only when missing, then owned by the developer.
+   * `merged`: `package.json` only; missing dependencies are added to the one on disk.
    */
-  kind: 'generated' | 'developer';
+  kind: 'generated' | 'developer' | 'merged';
 }
 
 export interface GeneratedPage {
@@ -79,6 +80,13 @@ interface ImportUse {
   nodeId: NodeId;
 }
 
+/** A pack component the page renders, with the first node (tree order) that uses it. */
+export interface PackUse {
+  pack: string;
+  manifest: ComponentManifest;
+  nodeId: NodeId;
+}
+
 interface Context {
   doc: CanvasDocument;
   registry: Pick<Registry, 'get'>;
@@ -87,6 +95,8 @@ interface Context {
   classes: Map<NodeId, string | null>;
   css: string[];
   imports: Map<string, ImportUse>;
+  /** Pack components used, keyed by pack and name, in first-use order. */
+  packUses: Map<string, PackUse>;
   /** Binding paths by top-level name, with the types each use needs. */
   binds: Map<string, BindTree>;
   /** Handler names → the node that first used them and their type. */
@@ -312,6 +322,10 @@ function packDrafts(
     );
   }
   const { manifest } = entry;
+  const useKey = importKey(entry.pack, manifest.name);
+  if (!ctx.packUses.has(useKey)) {
+    ctx.packUses.set(useKey, { pack: entry.pack, manifest, nodeId: node.id });
+  }
   const exportName = manifest.exportName ?? manifest.name;
   const key = importKey(manifest.importPath, exportName);
   if (!ctx.imports.has(key)) {
@@ -648,8 +662,17 @@ function toTs(draft: JsxDraft, names: Map<string, string>): ts.JsxChild {
 export async function generatePage(
   doc: CanvasDocument,
   pageId: string,
-  { registry }: GeneratePageOptions,
+  options: GeneratePageOptions,
 ): Promise<GeneratedPage> {
+  return (await buildPage(doc, pageId, options)).page;
+}
+
+/** generatePage plus the pack components the page uses (for the project files). */
+export async function buildPage(
+  doc: CanvasDocument,
+  pageId: string,
+  { registry }: GeneratePageOptions,
+): Promise<{ page: GeneratedPage; packUses: PackUse[] }> {
   const page = lookup(doc.pages, pageId);
   if (page === undefined) throw new CodegenError('PAGE_NOT_FOUND', `page ${pageId} does not exist`);
   const position = Object.keys(doc.pages).sort(byCodeUnit).indexOf(pageId) + 1;
@@ -664,6 +687,7 @@ export async function generatePage(
     classes: new Map(),
     css: [],
     imports: new Map(),
+    packUses: new Map(),
     binds: new Map(),
     handlers: new Map(),
   };
@@ -706,7 +730,7 @@ export async function generatePage(
     content: await withHeader(body, commentStyleFor(path)),
     kind: 'generated',
   });
-  return {
+  const generatedPage: GeneratedPage = {
     name,
     files: [
       await generated(`${dir}/${name}.view.tsx`, await formatTsx(source, `${name}.view.tsx`)),
@@ -722,4 +746,5 @@ export async function generatePage(
       },
     ],
   };
+  return { page: generatedPage, packUses: [...ctx.packUses.values()] };
 }
