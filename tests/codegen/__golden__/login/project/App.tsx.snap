@@ -1,0 +1,11 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: bd09437e12171e58
+import './design/base.css';
+import './design/tokens.css';
+import './design/ui-kit.css';
+import { RouterProvider } from 'react-router/dom';
+import { router } from './routes';
+
+export function App() {
+  return <RouterProvider router={router} />;
+}

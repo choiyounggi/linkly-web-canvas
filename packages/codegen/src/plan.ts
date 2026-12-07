@@ -1,10 +1,15 @@
 import type { GeneratedFile, GeneratedPage } from './generate';
 import { commentStyleFor, hashBody, normalizeNewlines, readHeader, stripBom } from './header';
+import { mergePackageJson } from './package-json';
+import type { GeneratedProject } from './project';
 
 export interface WriteConflict {
   path: string;
-  /** `MODIFIED`: the body no longer matches its lc-hash. `NO_HEADER`: there is no lc-hash header. */
-  reason: 'MODIFIED' | 'NO_HEADER';
+  /**
+   * `MODIFIED`: the body no longer matches its lc-hash. `NO_HEADER`: there is no lc-hash header.
+   * `INVALID_JSON`: the package.json on disk is not a JSON object with dependency objects.
+   */
+  reason: 'MODIFIED' | 'NO_HEADER' | 'INVALID_JSON';
 }
 
 export interface WritePlan {
@@ -32,8 +37,37 @@ export async function planPageWrite(
   page: GeneratedPage,
   readExisting: (path: string) => string | undefined,
 ): Promise<WritePlan> {
+  return planFiles(page.files, readExisting);
+}
+
+export interface ProjectWritePlan extends WritePlan {
+  /** Dependencies package.json already has at another version, kept as they are. */
+  notes: string[];
+}
+
+/**
+ * What to write for a generated project: planPageWrite's rules for every
+ * file, and for `package.json` (kind `merged`): written when missing,
+ * otherwise only the dependencies it lacks are added (other fields and key
+ * order stay); one it has at another version is kept and noted. A
+ * package.json that is not a JSON object is an `INVALID_JSON` conflict.
+ */
+export async function planProjectWrite(
+  project: GeneratedProject,
+  readExisting: (path: string) => string | undefined,
+): Promise<ProjectWritePlan> {
+  const notes: string[] = [];
+  const plan = await planFiles(project.files, readExisting, notes);
+  return { ...plan, notes };
+}
+
+async function planFiles(
+  files: readonly GeneratedFile[],
+  readExisting: (path: string) => string | undefined,
+  notes: string[] = [],
+): Promise<WritePlan> {
   const plan: WritePlan = { writes: [], unchanged: [], skipped: [], conflicts: [] };
-  for (const file of page.files) {
+  for (const file of files) {
     const existing = readExisting(file.path);
     if (existing === undefined) {
       plan.writes.push(file);
@@ -41,6 +75,17 @@ export async function planPageWrite(
     }
     if (file.kind === 'developer') {
       plan.skipped.push(file.path);
+      continue;
+    }
+    if (file.kind === 'merged') {
+      const merged = mergePackageJson(existing, file.content);
+      if (merged.kind === 'invalid') {
+        plan.conflicts.push({ path: file.path, reason: 'INVALID_JSON' });
+        continue;
+      }
+      notes.push(...merged.notes);
+      if (merged.kind === 'changed') plan.writes.push({ ...file, content: merged.content });
+      else plan.unchanged.push(file.path);
       continue;
     }
     const header = readHeader(existing, commentStyleFor(file.path));

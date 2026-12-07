@@ -7,5 +7,13 @@ export {
   type GeneratedPage,
   type GeneratePageOptions,
 } from './generate';
-export { planPageWrite, type WriteConflict, type WritePlan } from './plan';
+export {
+  planPageWrite,
+  planProjectWrite,
+  type ProjectWritePlan,
+  type WriteConflict,
+  type WritePlan,
+} from './plan';
+export { viteReactAdapter, type FrameworkAdapter, type PageEntry } from './adapter';
+export { generateProject, type GeneratedProject, type GenerateProjectOptions } from './project';
 export { ALLOWED_TAGS } from './tags';
