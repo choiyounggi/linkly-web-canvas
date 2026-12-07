@@ -7,6 +7,10 @@ import { deepFreeze, node, sampleDocument } from './test-helpers';
 import type { CanvasDocument, CanvasNode, ComponentDef, Op } from './types';
 import { parseDocument, validateDocument } from './validate';
 
+// Not in the ES2023 lib this package compiles against; available in Node and browsers.
+declare const structuredClone: <T>(value: T) => T;
+declare const performance: { now(): number };
+
 /**
  * Component `card`: card_root (stack, background) ─┬─ card_title (text 'Title')
  *                                                  ├─ card_body (text 'Body')
@@ -320,9 +324,11 @@ describe('component cycles', () => {
 });
 
 describe('prop targets stay inside their component', () => {
-  it('remove of a prop target is INVALID_OP until setComponent drops the prop', () => {
+  it('remove of a prop target is PROP_TARGET_IN_USE until setComponent drops the prop', () => {
     const doc = deepFreeze(withCard());
-    expect(codeOf(() => applyOp(doc, { t: 'remove', id: 'card_title' }))).toBe('INVALID_OP');
+    expect(codeOf(() => applyOp(doc, { t: 'remove', id: 'card_title' }))).toBe(
+      'PROP_TARGET_IN_USE',
+    );
     const ops: Op[] = [
       { t: 'setComponent', id: 'card', patch: { props: CARD.props.slice(1) } },
       { t: 'remove', id: 'card_title' },
@@ -332,11 +338,11 @@ describe('prop targets stay inside their component', () => {
     expect(applyOps(next, inverses).doc).toStrictEqual(doc);
   });
 
-  it('move of a prop target out of the component is INVALID_OP; inside it is fine', () => {
+  it('move of a prop target out of the component is PROP_TARGET_IN_USE; inside it is fine', () => {
     const doc = deepFreeze(withCard());
     expect(
       codeOf(() => applyOp(doc, { t: 'move', id: 'card_btn', parent: 'root', index: 0 })),
-    ).toBe('INVALID_OP');
+    ).toBe('PROP_TARGET_IN_USE');
     const inside = applyOp(doc, { t: 'move', id: 'card_btn', parent: 'card_root', index: 0 });
     expect(inside.doc.nodes['card_root']?.children[0]).toBe('card_btn');
   });
@@ -361,7 +367,9 @@ describe('validateDocument and components', () => {
   });
 
   it('reports an override the component does not expose as UNKNOWN_INSTANCE_PROP', () => {
-    const doc = applyOp(withCard(), { t: 'setProps', id: 'inst', patch: { ghost: 1 } }).doc;
+    // Ops refuse to build this, so damage the document by hand.
+    const doc = withCard();
+    doc.nodes['inst'] = { ...(doc.nodes['inst'] as CanvasNode), props: { ghost: 1 } };
     expect(validateDocument(doc).map((issue) => [issue.code, issue.path])).toEqual([
       ['UNKNOWN_INSTANCE_PROP', ['nodes', 'inst', 'props', 'ghost']],
     ]);
@@ -468,5 +476,366 @@ describe('resolveInstance', () => {
       { t: 'insert', parent: 'root', index: 0, nodes: [instance('oi', 'outer')] },
     ]).doc;
     expect(resolveInstance(doc, 'oi').nodes['nested']?.kind).toBe('instance');
+  });
+
+  it('ignores overrides the component does not expose (damaged document)', () => {
+    const doc = withCard();
+    // card_btn has props.label, but only through the exposed name `label`;
+    // `ghost` and a key spelled like a field are not exposed at all.
+    doc.nodes['inst'] = {
+      ...(doc.nodes['inst'] as CanvasNode),
+      props: { ghost: 'G', 'props.label': 'HACK', text: 'HACK', background: '#f00' },
+    };
+    const resolved = resolveInstance(doc, 'inst');
+    for (const id of ['card_root', 'card_title', 'card_body', 'card_btn']) {
+      expect(resolved.nodes[id], id).toBe(doc.nodes[id]);
+    }
+  });
+
+  it('never changes its input, and only overridden nodes are new objects', () => {
+    const doc = applyOp(withCard(), {
+      t: 'setProps',
+      id: 'inst',
+      patch: { title: 'X', bg: '#000' },
+    }).doc;
+    const before = structuredClone(doc);
+    const first = resolveInstance(doc, 'inst');
+    const second = resolveInstance(doc, 'inst');
+    expect(doc).toStrictEqual(before);
+    expect(second).toStrictEqual(first);
+    expect(first.nodes['card_title']).not.toBe(doc.nodes['card_title']);
+    expect(first.nodes['card_root']).not.toBe(doc.nodes['card_root']);
+    expect(doc.nodes['card_title']?.text).toBe('Title');
+    expect(doc.nodes['card_root']?.style.background).toBe('#fff');
+    expect(first.nodes['card_body']).toBe(doc.nodes['card_body']);
+    expect(first.nodes['card_btn']).toBe(doc.nodes['card_btn']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ops never build a document that validateDocument rejects (review fixes).
+
+/** withCard plus a second instance `inst2`, with overrides on both. */
+function withOverrides(): CanvasDocument {
+  return applyOps(withCard(), [
+    { t: 'insert', parent: 'root', index: 0, nodes: [instance('inst2', 'card')] },
+    { t: 'setProps', id: 'inst', patch: { title: 'X', bg: '#000' } },
+    { t: 'setProps', id: 'inst2', patch: { title: 'Y' } },
+  ]).doc;
+}
+
+describe('overrides only use exposed props', () => {
+  it('setProps of a key the component does not expose is UNKNOWN_INSTANCE_PROP', () => {
+    const doc = deepFreeze(withCard());
+    expect(codeOf(() => applyOp(doc, { t: 'setProps', id: 'inst', patch: { ghost: 1 } }))).toBe(
+      'UNKNOWN_INSTANCE_PROP',
+    );
+    expect(
+      codeOf(() => applyOp(doc, { t: 'setProps', id: 'inst', patch: { title: 'ok', ghost: 1 } })),
+    ).toBe('UNKNOWN_INSTANCE_PROP');
+  });
+
+  it('deleting any key stays allowed, and a pack instance takes any prop', () => {
+    const doc = deepFreeze(withCard());
+    expect(applyOp(doc, { t: 'setProps', id: 'inst', patch: { ghost: null } }).doc).toBe(doc);
+    const pack = applyOp(doc, { t: 'setProps', id: 'cta', patch: { anything: 1 } }).doc;
+    expect(pack.nodes['cta']?.props['anything']).toBe(1);
+  });
+
+  it('insert of a local instance with an unknown override is UNKNOWN_INSTANCE_PROP', () => {
+    const doc = deepFreeze(withCard());
+    const op: Op = {
+      t: 'insert',
+      parent: 'root',
+      index: 0,
+      nodes: [instance('bad', 'card', { props: { title: 'ok', ghost: 1 } })],
+    };
+    expect(codeOf(() => applyOp(doc, op))).toBe('UNKNOWN_INSTANCE_PROP');
+  });
+
+  it('setComponent dropping a prop removes it from every instance; the inverse puts it back', () => {
+    const start = deepFreeze(withOverrides());
+    const { doc, inverse } = applyOp(start, {
+      t: 'setComponent',
+      id: 'card',
+      patch: { props: CARD.props.filter((prop) => prop.name !== 'title') },
+    });
+    expect(doc.nodes['inst']?.props).toEqual({ bg: '#000' });
+    expect(doc.nodes['inst2']?.props).toEqual({});
+    expect(validateDocument(doc)).toEqual([]);
+    expect(parseDocument(JSON.parse(JSON.stringify(doc))).ok).toBe(true);
+    expect(inverse).toEqual({
+      t: 'setComponent',
+      id: 'card',
+      patch: { props: CARD.props },
+      instanceProps: { inst2: { title: 'Y' }, inst: { title: 'X' } },
+    });
+    const undone = applyOp(doc, inverse);
+    expect(undone.doc).toStrictEqual(start);
+    // Redo through the inverse's inverse gives the same result again.
+    expect(applyOp(undone.doc, undone.inverse).doc).toStrictEqual(doc);
+  });
+
+  it('instanceProps can carry an override over to a renamed prop in the same op', () => {
+    const start = deepFreeze(withOverrides());
+    const renamed = CARD.props.map((prop) =>
+      prop.name === 'title' ? { ...prop, name: 'heading' } : prop,
+    );
+    const { doc, inverse } = applyOp(start, {
+      t: 'setComponent',
+      id: 'card',
+      patch: { props: renamed },
+      instanceProps: { inst: { heading: 'X' }, inst2: { heading: 'Y' } },
+    });
+    expect(doc.nodes['inst']?.props).toEqual({ bg: '#000', heading: 'X' });
+    expect(resolveInstance(doc, 'inst2').nodes['card_title']?.text).toBe('Y');
+    expect(validateDocument(doc)).toEqual([]);
+    expect(applyOp(doc, inverse).doc).toStrictEqual(start);
+  });
+
+  it.each<[string, Record<string, Record<string, unknown>>, string]>([
+    ['a node that is not an instance of the component', { cta: { title: 'x' } }, 'INVALID_OP'],
+    ['a missing node', { ghost: { title: 'x' } }, 'INVALID_OP'],
+    ['a key the component does not expose', { inst: { ghost: 1 } }, 'UNKNOWN_INSTANCE_PROP'],
+  ])('instanceProps on %s is rejected', (_label, instanceProps, code) => {
+    const doc = deepFreeze(withOverrides());
+    const op: Op = { t: 'setComponent', id: 'card', patch: {}, instanceProps };
+    expect(codeOf(() => applyOp(doc, op))).toBe(code);
+  });
+
+  it('an empty instanceProps patch on a component without instances changes nothing', () => {
+    const doc = applyOp(sampleDocument(), addCard).doc;
+    expect(applyOp(doc, { t: 'setComponent', id: 'card', patch: {}, instanceProps: {} }).doc).toBe(
+      doc,
+    );
+  });
+});
+
+describe('exposing a value of a nested local instance', () => {
+  /** Component outer holding `nested`, an instance of card. */
+  const withNested = () =>
+    applyOps(withCard(), [
+      plain('outer', 'Outer'),
+      { t: 'insert', parent: 'outer_root', index: 0, nodes: [instance('nested', 'card')] },
+    ]).doc;
+
+  it('rejects props.* on it (it would write an override card does not expose)', () => {
+    const op: Op = {
+      t: 'setComponent',
+      id: 'outer',
+      patch: { props: [{ name: 'a', target: { node: 'nested', field: 'props.title' } }] },
+    };
+    expect(codeOf(() => applyOp(deepFreeze(withNested()), op))).toBe('INVALID_OP');
+  });
+
+  it('accepts style.* on it (the instance placement)', () => {
+    const props = [{ name: 'w', target: { node: 'nested', field: 'style.width' as const } }];
+    const { doc } = applyOp(withNested(), { t: 'setComponent', id: 'outer', patch: { props } });
+    expect(doc.components['outer']?.props).toEqual(props);
+    expect(validateDocument(doc)).toEqual([]);
+  });
+});
+
+describe('component names', () => {
+  it.each<[string, Op, string]>([
+    ['a name with a space in addComponent', plain('x', 'my comp'), 'INVALID_OP'],
+    ['a lowercase name in addComponent', plain('x', 'card'), 'INVALID_OP'],
+    ["another component's name in addComponent", plain('x', 'Card'), 'DUPLICATE_NAME'],
+    [
+      'a bad name in setComponent',
+      { t: 'setComponent', id: 'card', patch: { name: '3D' } },
+      'INVALID_OP',
+    ],
+    [
+      "another component's name in setComponent",
+      { t: 'setComponent', id: 'card', patch: { name: 'Other' } },
+      'DUPLICATE_NAME',
+    ],
+  ])('rejects %s', (_label, op, code) => {
+    const doc = deepFreeze(applyOp(withCard(), plain('other', 'Other')).doc);
+    expect(codeOf(() => applyOp(doc, op))).toBe(code);
+  });
+
+  it('setComponent may keep its own name', () => {
+    const doc = withCard();
+    expect(applyOp(doc, { t: 'setComponent', id: 'card', patch: { name: 'Card' } }).doc).toBe(doc);
+  });
+
+  it('validateDocument reports a bad and a repeated name', () => {
+    const doc = applyOp(withCard(), plain('other', 'Other')).doc;
+    doc.components['card'] = { ...CARD, name: 'my card' };
+    doc.components['other'] = { ...(doc.components['other'] as ComponentDef), name: 'my card' };
+    expect(validateDocument(doc).map((issue) => [issue.code, issue.path])).toEqual([
+      ['INVALID_COMPONENT_NAME', ['components', 'card', 'name']],
+      ['INVALID_COMPONENT_NAME', ['components', 'other', 'name']],
+      ['DUPLICATE_COMPONENT_NAME', ['components', 'other', 'name']],
+    ]);
+  });
+});
+
+describe('the cycle check only walks paths the new nodes open', () => {
+  /** withCard plus component `bad` whose tree holds its own instance (damaged by hand). */
+  function withUnrelatedCycle(): CanvasDocument {
+    const doc = applyOps(withCard(), [plain('bad', 'Bad'), plain('other', 'Other')]).doc;
+    doc.nodes['bad_root'] = { ...(doc.nodes['bad_root'] as CanvasNode), children: ['bad_self'] };
+    doc.nodes['bad_self'] = instance('bad_self', 'bad');
+    return doc;
+  }
+
+  it('a page insert succeeds although another component has a cycle', () => {
+    const doc = deepFreeze(withUnrelatedCycle());
+    const { doc: next } = applyOp(doc, {
+      t: 'insert',
+      parent: 'root',
+      index: 0,
+      nodes: [instance('page_inst', 'card')],
+    });
+    expect(next.nodes['root']?.children[0]).toBe('page_inst');
+  });
+
+  it('an insert into a component tree succeeds when its own path is clean', () => {
+    const doc = deepFreeze(withUnrelatedCycle());
+    const { doc: next } = applyOp(doc, {
+      t: 'insert',
+      parent: 'card_root',
+      index: 0,
+      nodes: [instance('in_card', 'other')],
+    });
+    expect(next.nodes['card_root']?.children[0]).toBe('in_card');
+    // …and a real cycle there is still caught.
+    const back: Op = {
+      t: 'insert',
+      parent: 'other_root',
+      index: 0,
+      nodes: [instance('o', 'card')],
+    };
+    expect(codeOf(() => applyOp(next, back))).toBe('COMPONENT_CYCLE');
+  });
+
+  it('100 page inserts of instances cost about the same as 100 plain inserts (≤ 3×)', () => {
+    const COMPONENTS = 20;
+    const PER_COMPONENT = 90;
+    const pageChildren = Array.from({ length: 200 }, (_, i) => `p${i}`);
+    const pageNodes = pageChildren.map((id) => node(id));
+    // 20 components of 90 nodes, each holding an instance of the next one.
+    const ops: Op[] = Array.from({ length: COMPONENTS }, (_, c) => ({
+      t: 'addComponent',
+      component: { id: `k${c}`, name: `K${c}`, root: `k${c}_root`, props: [] },
+      nodes: [
+        node(`k${c}_root`, {
+          children: Array.from({ length: PER_COMPONENT - 1 }, (_, i) => `k${c}_${i}`),
+        }),
+        ...Array.from({ length: PER_COMPONENT - 1 }, (_, i) =>
+          i === 0 && c < COMPONENTS - 1
+            ? instance(`k${c}_${i}`, `k${c + 1}`)
+            : node(`k${c}_${i}`, { kind: 'text', text: 't', layout: { mode: 'none' } }),
+        ),
+      ],
+    }));
+    const base: CanvasDocument = {
+      ...sampleDocument(),
+      nodes: {
+        ...sampleDocument().nodes,
+        root: node('root', { children: pageChildren }),
+        ...Object.fromEntries(pageNodes.map((n) => [n.id, n])),
+      },
+    };
+    // Components in reverse so each instance's component already exists.
+    const withComponents = applyOps(base, [...ops].reverse()).doc;
+    expect(Object.keys(withComponents.nodes).length).toBeGreaterThan(2000);
+    // Same node count, no components: the extra nodes sit in the page.
+    const plainDoc: CanvasDocument = {
+      ...base,
+      nodes: {
+        ...withComponents.nodes,
+        ...Object.fromEntries(
+          Object.keys(withComponents.nodes)
+            .filter((id) => id.startsWith('k'))
+            .map((id) => [id, node(id)]),
+        ),
+        root: node('root', {
+          children: [...pageChildren, ...ops.map((_, c) => `k${c}_root`)],
+        }),
+      },
+      components: {},
+    };
+    const time = (doc: CanvasDocument, make: (i: number) => CanvasNode): number => {
+      let best = Infinity;
+      for (let round = 0; round < 5; round++) {
+        let current = doc;
+        const startedAt = performance.now();
+        for (let i = 0; i < 100; i++) {
+          current = applyOp(current, {
+            t: 'insert',
+            parent: 'root',
+            index: 0,
+            nodes: [make(i)],
+          }).doc;
+        }
+        best = Math.min(best, performance.now() - startedAt);
+      }
+      return best;
+    };
+    const plainMs = time(plainDoc, (i) => node(`new${i}`));
+    const instanceMs = time(withComponents, (i) => instance(`new${i}`, 'k0'));
+    expect(instanceMs).toBeLessThanOrEqual(plainMs * 3);
+  });
+
+  it('an instance insert at a page root reads no node of any component tree', () => {
+    const doc = applyOps(withCard(), [
+      plain('other', 'Other'),
+      { t: 'insert', parent: 'other_root', index: 0, nodes: [instance('in_other', 'card')] },
+    ]).doc;
+    // Count every property read on the nodes of both component trees.
+    let reads = 0;
+    const componentNodes = [
+      'card_root',
+      'card_title',
+      'card_body',
+      'card_btn',
+      'other_root',
+      'in_other',
+    ];
+    for (const id of componentNodes) {
+      doc.nodes[id] = new Proxy(doc.nodes[id] as CanvasNode, {
+        get: (target, key, receiver) => {
+          reads++;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    }
+    const { doc: next } = applyOp(doc, {
+      t: 'insert',
+      parent: 'root',
+      index: 0,
+      nodes: [instance('page_inst', 'card', { props: { title: 'Hi' } })],
+    });
+    expect(next.nodes['root']?.children[0]).toBe('page_inst');
+    expect(reads).toBe(0);
+    // A component-tree insert does walk them (the check is still there).
+    applyOp(doc, { t: 'insert', parent: 'other_root', index: 0, nodes: [instance('x', 'card')] });
+    expect(reads).toBeGreaterThan(0);
+  });
+});
+
+describe('PROP_TARGET_IN_USE', () => {
+  it('names the prop when a target or one of its ancestors is removed', () => {
+    const doc = deepFreeze(
+      applyOps(withCard(), [
+        { t: 'insert', parent: 'card_root', index: 3, nodes: [node('wrap')] },
+        { t: 'move', id: 'card_btn', parent: 'wrap', index: 0 },
+      ]).doc,
+    );
+    const error = (() => {
+      try {
+        applyOp(doc, { t: 'remove', id: 'wrap' });
+      } catch (e) {
+        return e as OpError;
+      }
+      return undefined;
+    })();
+    expect(error?.code).toBe('PROP_TARGET_IN_USE');
+    expect(error?.message).toContain('prop label');
+    expect(error?.message).toContain('card_btn');
   });
 });

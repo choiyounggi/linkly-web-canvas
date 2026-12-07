@@ -1,4 +1,10 @@
-import { fieldFits, findComponentCycles, localComponentOf, walk } from './components';
+import {
+  fieldFits,
+  findComponentCycles,
+  isComponentName,
+  localComponentOf,
+  walk,
+} from './components';
 import { lookup, nodeTokenRefs } from './document';
 import { documentSchema } from './schema';
 import type { CanvasDocument, CanvasNode, NodeId } from './types';
@@ -18,7 +24,9 @@ export type ValidationCode =
   | 'INVALID_EVENT_HANDLER'
   | 'COMPONENT_CYCLE'
   | 'UNKNOWN_INSTANCE_PROP'
-  | 'INVALID_COMPONENT_PROP';
+  | 'INVALID_COMPONENT_PROP'
+  | 'INVALID_COMPONENT_NAME'
+  | 'DUPLICATE_COMPONENT_NAME';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -185,6 +193,18 @@ function validateComponents(
   doc: CanvasDocument,
   add: (code: ValidationCode, path: (string | number)[], message: string) => void,
 ): void {
+  const namedBy = new Map<string, string>();
+  for (const [key, component] of Object.entries(doc.components)) {
+    const at = ['components', key, 'name'];
+    if (!isComponentName(component.name)) {
+      add('INVALID_COMPONENT_NAME', at, `${JSON.stringify(component.name)} is not PascalCase`);
+    }
+    const first = namedBy.get(component.name);
+    if (first === undefined) namedBy.set(component.name, key);
+    else
+      add('DUPLICATE_COMPONENT_NAME', at, `component ${first} is already named ${component.name}`);
+  }
+
   for (const [key, component] of Object.entries(doc.components)) {
     const tree = new Map(walk(doc.nodes, component.root).map((node) => [node.id, node]));
     const names = new Set<string>();

@@ -354,7 +354,9 @@ describe('planExtractComponent', () => {
       ).doc;
       const component = Object.values(doc.components)[0]!;
       const title = component.props[0]!.target.node;
-      expect(codeOf(() => extract(doc, { ids: [title], name: 'Title' }))).toBe('INVALID_OP');
+      expect(codeOf(() => extract(doc, { ids: [title], name: 'Title' }))).toBe(
+        'PROP_TARGET_IN_USE',
+      );
     });
   });
 });
@@ -405,6 +407,35 @@ describe('planDetachInstance', () => {
     const { doc: detached } = applyOps(doc, detach(doc, inst));
     const copy = detached.nodes[detached.nodes['free']!.children[0]!]!;
     expect(copy.style).toEqual({ x: 5, y: 6, width: 300, height: 40, background: '#eee' });
+  });
+
+  it("merges the instance's meta, responsive and state styles over the root's", () => {
+    const { doc: base, inst } = extracted();
+    const start = deepFreeze(
+      applyOps(base, [
+        { t: 'setMeta', id: inst, patch: { hidden: true, name: 'My hero' } },
+        { t: 'setStyle', id: inst, bp: 'tablet', patch: { width: '100%' } },
+        { t: 'setStyle', id: inst, bp: 'mobile', patch: { height: 10 } },
+        { t: 'setStyle', id: inst, state: 'hover', patch: { opacity: 0.5 } },
+      ]).doc,
+    );
+    const { doc, inverses } = applyOps(start, detach(start, inst));
+    const copy = doc.nodes[doc.nodes['root']!.children[0]!]!;
+    expect(copy.meta).toEqual({ name: 'My hero', hidden: true });
+    expect(copy.responsive).toEqual({ tablet: { width: '100%' }, mobile: { height: 10 } });
+    expect(copy.states).toEqual({
+      hover: { background: { token: 'color.primary' }, opacity: 0.5 },
+    });
+    expect(validateDocument(doc)).toEqual([]);
+    expect(applyOps(doc, inverses).doc).toStrictEqual(start);
+  });
+
+  it('an instance without meta or responsive styles keeps the root’s own', () => {
+    const { doc: start, inst } = extracted();
+    const { doc } = applyOps(start, detach(start, inst));
+    const copy = doc.nodes[doc.nodes['root']!.children[0]!]!;
+    expect(copy.meta).toEqual({ name: 'Hero' });
+    expect(copy.responsive).toEqual({ tablet: { width: '50%' } });
   });
 
   it('detaches one level: a local instance inside the component stays an instance', () => {

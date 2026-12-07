@@ -1,9 +1,12 @@
 // Local components: instance lookup, cycle detection, override resolution and
 // the checks the component ops share. Everything here reads; nothing mutates.
-import { lookup } from './document';
+import { findParent, lookup } from './document';
 import { OpError } from './errors';
 import { styleFields } from './schema';
 import type { CanvasDocument, CanvasNode, NodeId, PropField, StyleKey } from './types';
+
+/** A component name is PascalCase: it becomes a React component name in generated code. */
+export const isComponentName = (name: string): boolean => /^[A-Z][A-Za-z0-9]*$/.test(name);
 
 /** The local component id `node` is an instance of, if any. */
 export const localComponentOf = (node: CanvasNode): string | undefined =>
@@ -86,11 +89,56 @@ export function findComponentCycles(doc: CanvasDocument): string[][] {
   return cycles;
 }
 
-/** Throws COMPONENT_CYCLE when `doc` has a component cycle. */
-export function checkNoComponentCycle(doc: CanvasDocument): void {
-  const [cycle] = findComponentCycles(doc);
-  if (cycle !== undefined) {
-    throw new OpError('COMPONENT_CYCLE', `component cycle: ${cycle.join(' → ')}`);
+/**
+ * The id of the local component whose tree holds `id`, or undefined when the
+ * node sits in a page (or is detached). Walks up through findParent until it
+ * meets a page or component root, so a page root costs no scan at all.
+ */
+export function ownerComponent(doc: CanvasDocument, id: NodeId): string | undefined {
+  const owners = new Map<NodeId, string | undefined>();
+  for (const page of Object.values(doc.pages)) owners.set(page.root, undefined);
+  for (const component of Object.values(doc.components)) owners.set(component.root, component.id);
+  const seen = new Set<NodeId>();
+  for (let current: NodeId | undefined = id; current !== undefined;) {
+    if (owners.has(current)) return owners.get(current);
+    if (seen.has(current)) return undefined;
+    seen.add(current);
+    current = findParent(doc, current);
+  }
+  return undefined;
+}
+
+/**
+ * Throws COMPONENT_CYCLE when the instances in `added`, now inside component
+ * `owner`'s tree in `next`, lead back to `owner`: starting from the components
+ * they are instances of, it follows the instances in each visited component's
+ * tree. Only the paths the new nodes open are walked, so a page insert never
+ * gets here and an unrelated cycle elsewhere in the document is not reported.
+ */
+export function checkNoNewCycle(
+  next: CanvasDocument,
+  owner: string,
+  added: readonly CanvasNode[],
+): void {
+  const stack: { id: string; path: string[] }[] = [];
+  for (const node of added) {
+    const used = localComponentOf(node);
+    if (used !== undefined) stack.push({ id: used, path: [owner, used] });
+  }
+  const visited = new Set<string>();
+  while (stack.length > 0) {
+    const { id, path } = stack.pop() as { id: string; path: string[] };
+    if (id === owner) {
+      throw new OpError('COMPONENT_CYCLE', `component cycle: ${path.join(' → ')}`);
+    }
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const component = lookup(next.components, id);
+    if (component === undefined) continue;
+    for (const node of walk(next.nodes, component.root)) {
+      const used = localComponentOf(node);
+      if (used !== undefined) stack.push({ id: used, path: [...path, used] });
+    }
   }
 }
 
@@ -100,11 +148,15 @@ export const hasLocalInstance = (nodes: readonly CanvasNode[]): boolean =>
 
 const isStyleKey = (key: string): key is StyleKey => Object.hasOwn(styleFields, key);
 
-/** Whether `field` names a value `node` can carry (text only on a text node). */
+/**
+ * Whether `field` names a value `node` can carry: text only on a text node,
+ * and props.* not on a local instance (its props are overrides of its own
+ * component, so a value written there would be an unexposed override).
+ */
 export function fieldFits(node: CanvasNode, field: PropField): boolean {
   if (field === 'text') return node.kind === 'text';
   if (field.startsWith('style.')) return isStyleKey(field.slice(6));
-  return field.startsWith('props.') && field.length > 6;
+  return field.startsWith('props.') && field.length > 6 && localComponentOf(node) === undefined;
 }
 
 /**

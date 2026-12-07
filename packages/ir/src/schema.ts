@@ -282,6 +282,7 @@ export const opSchema = z.discriminatedUnion('t', [
       name: z.string().min(1).exactOptional(),
       props: z.array(componentPropDefSchema).exactOptional(),
     }),
+    instanceProps: safeRecord(propsPatch).exactOptional(),
   }),
 ]);
 

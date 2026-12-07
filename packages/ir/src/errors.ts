@@ -14,6 +14,8 @@ export const OP_ERROR_CODES = [
   'DUPLICATE_NAME',
   'COMPONENT_CYCLE',
   'COMPONENT_IN_USE',
+  'UNKNOWN_INSTANCE_PROP',
+  'PROP_TARGET_IN_USE',
 ] as const;
 
 export type OpErrorCode = (typeof OP_ERROR_CODES)[number];

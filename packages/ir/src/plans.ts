@@ -1,7 +1,7 @@
 // Extract and detach as plans: each returns plain ops (addComponent, remove,
 // insert, …) for the editor to dispatch as one undo step. Undo needs nothing
 // new because every op already has its inverse. A plan never changes `doc`.
-import { resolveInstance, walk } from './components';
+import { isComponentName, resolveInstance, walk } from './components';
 import { findParent, lookup, rootIds } from './document';
 import { OpError } from './errors';
 import type { IdGenerator } from './id';
@@ -10,10 +10,12 @@ import type {
   CanvasDocument,
   CanvasNode,
   ComponentPropDef,
+  InteractionState,
   Layout,
   NodeId,
   Op,
   PropField,
+  ResponsiveBreakpoint,
   Style,
 } from './types';
 
@@ -31,8 +33,6 @@ export interface DetachInstanceOptions {
   id: NodeId;
   newId: IdGenerator;
 }
-
-const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 
 const getNode = (doc: CanvasDocument, id: NodeId): CanvasNode => {
   const node = lookup(doc.nodes, id);
@@ -107,10 +107,10 @@ function checkApplies(doc: CanvasDocument, ops: Op[]): Op[] {
  * x and y. `expose` becomes the component's props, retargeted to the copies.
  *
  * Throws OpError: NOT_SIBLINGS, LOCKED (a node or an ancestor is locked),
- * DUPLICATE_NAME, NODE_NOT_FOUND, COMPONENT_CYCLE, or INVALID_OP (no ids, a
- * repeated id, a page or component root, a name that is not PascalCase, an
- * exposed node outside the selection, a bad prop, a selected node that is a
- * prop target of another component).
+ * DUPLICATE_NAME, NODE_NOT_FOUND, COMPONENT_CYCLE, PROP_TARGET_IN_USE (a
+ * selected node is, or holds, a prop target of the component it sits in), or
+ * INVALID_OP (no ids, a repeated id, a page or component root, a name that is
+ * not PascalCase, an exposed node outside the selection, a bad prop).
  */
 export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponentOptions): Op[] {
   const { ids, name, expose, newId } = opts;
@@ -132,7 +132,7 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
   for (const id of ordered) {
     if (isEffectivelyLocked(doc, id)) throw new OpError('LOCKED', `node ${id} is locked`);
   }
-  if (!COMPONENT_NAME.test(name)) {
+  if (!isComponentName(name)) {
     throw new OpError('INVALID_OP', `component name ${JSON.stringify(name)} is not PascalCase`);
   }
   const clash = Object.values(doc.components).find((component) => component.name === name);
@@ -219,12 +219,14 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
 /**
  * Ops that replace local instance `id` with a copy (new ids) of its
  * component's tree in the same place: [remove the instance, insert the copy].
- * The copy has the instance's overrides applied, and the instance's x, y,
- * width and height (those it sets) on its root. Local instances inside the
- * component stay instances: this detaches one level.
+ * The copy has the instance's overrides applied; its root gets the
+ * instance's x, y, width and height (those it sets), and the instance's meta,
+ * responsive and state styles merged over its own. Local instances inside
+ * the component stay instances: this detaches one level.
  *
- * Throws OpError: NODE_NOT_FOUND, or INVALID_OP when `id` is not an instance
- * of a local component, has no parent, or is a prop target of a component.
+ * Throws OpError: NODE_NOT_FOUND, INVALID_OP when `id` is not an instance of
+ * a local component or has no parent, PROP_TARGET_IN_USE when it is a prop
+ * target of a component.
  */
 export function planDetachInstance(doc: CanvasDocument, opts: DetachInstanceOptions): Op[] {
   const instance = getNode(doc, opts.id);
@@ -234,7 +236,30 @@ export function planDetachInstance(doc: CanvasDocument, opts: DetachInstanceOpti
   const parent = getNode(doc, parentId);
   const [root, ...rest] = cloneTree(resolved.nodes, resolved.root, opts.newId, new Map());
   const placement = pick(instance.style, ['x', 'y', 'width', 'height']);
-  const copy = { ...(root as CanvasNode), style: { ...(root as CanvasNode).style, ...placement } };
+  const copy: CanvasNode = {
+    ...(root as CanvasNode),
+    style: { ...(root as CanvasNode).style, ...placement },
+  };
+  // The instance's meta (name, hidden, locked) and its responsive and state
+  // styles describe the instance where it sits, so they win over the root's.
+  if (instance.meta !== undefined) copy.meta = { ...copy.meta, ...instance.meta };
+  if (instance.responsive !== undefined) {
+    const responsive = { ...copy.responsive };
+    for (const [bp, style] of Object.entries(instance.responsive) as [
+      ResponsiveBreakpoint,
+      Style,
+    ][]) {
+      responsive[bp] = { ...responsive[bp], ...style };
+    }
+    copy.responsive = responsive;
+  }
+  if (instance.states !== undefined) {
+    const states = { ...copy.states };
+    for (const [state, style] of Object.entries(instance.states) as [InteractionState, Style][]) {
+      states[state] = { ...states[state], ...style };
+    }
+    copy.states = states;
+  }
   return checkApplies(doc, [
     { t: 'remove', id: opts.id },
     {

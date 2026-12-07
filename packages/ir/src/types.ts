@@ -172,10 +172,17 @@ export type RemovePageOp = { t: 'removePage'; id: string };
 export type AddComponentOp = { t: 'addComponent'; component: ComponentDef; nodes: CanvasNode[] };
 /** Fails with COMPONENT_IN_USE while any instance of the component exists. */
 export type RemoveComponentOp = { t: 'removeComponent'; id: string };
+/**
+ * A prop dropped from `props` is also removed from every instance that
+ * overrode it. `instanceProps` then applies a setProps-style patch (null
+ * deletes) to instances of this component; the inverse uses it to put the
+ * removed overrides back, so a single op undoes the whole change.
+ */
 export type SetComponentOp = {
   t: 'setComponent';
   id: string;
   patch: { name?: string; props?: ComponentPropDef[] };
+  instanceProps?: Record<NodeId, Record<string, unknown>>;
 };
 
 export type Op =
