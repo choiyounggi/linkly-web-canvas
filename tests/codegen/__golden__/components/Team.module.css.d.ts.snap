@@ -1,0 +1,12 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 9a9a1fa8781d1b50
+declare const styles: {
+  readonly cards: string;
+  readonly root: string;
+  readonly teamBlock1: string;
+  readonly text1: string;
+  readonly userCard1: string;
+  readonly userCard2: string;
+  readonly userCard3: string;
+};
+export default styles;

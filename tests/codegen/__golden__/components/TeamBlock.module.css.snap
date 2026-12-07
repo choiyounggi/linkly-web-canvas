@@ -1,0 +1,19 @@
+/* 자동 생성 파일. 캔버스에서 수정하세요. */
+/* lc-hash: 72468f7beffd9451 */
+.block {
+  width: 100%;
+  padding-top: 16px;
+  padding-right: 16px;
+  padding-bottom: 16px;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-width: 1px;
+  border-style: solid;
+  border-color: #d0d7de;
+  border-radius: 8px;
+}

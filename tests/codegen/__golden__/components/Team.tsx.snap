@@ -1,0 +1,5 @@
+import { TeamView } from './Team.view';
+
+export function Team() {
+  return <TeamView />;
+}

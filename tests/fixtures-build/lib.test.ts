@@ -44,8 +44,15 @@ function withBlackPixels(image: Image, count: number): Image {
 }
 
 describe('selectFixtures', () => {
-  it('runs all five with no names, and only the named ones otherwise', () => {
-    expect(selectFixtures([])).toEqual(['login', 'dashboard', 'table', 'responsive', 'states']);
+  it('runs all six with no names, and only the named ones otherwise', () => {
+    expect(selectFixtures([])).toEqual([
+      'login',
+      'dashboard',
+      'table',
+      'responsive',
+      'states',
+      'components',
+    ]);
     expect(selectFixtures(['--', 'login'])).toEqual(['login']);
     expect(selectFixtures(['table', 'login', 'table'])).toEqual(['table', 'login']);
   });
