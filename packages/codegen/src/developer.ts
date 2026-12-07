@@ -1,5 +1,6 @@
 // The developer file `<Name>.tsx`: written once, then owned by the developer.
-// It renders the view with an empty example value for each binding and an
+// It renders the view with an example value for each binding (the prop's
+// default when it has one, as the canvas shows it; else an empty value) and an
 // empty function for each handler, each marked TODO.
 import type { NodeId } from '@linkly/ir';
 import ts from 'typescript';

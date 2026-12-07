@@ -2,8 +2,8 @@ import { DashboardView, type DashboardViewProps } from './Dashboard.view';
 
 export function Dashboard() {
   // TODO: API 연결
-  const level: DashboardViewProps['level'] = '1';
+  const level: DashboardViewProps['level'] = '2';
   // TODO: API 연결
-  const noteRows: DashboardViewProps['noteRows'] = 0;
+  const noteRows: DashboardViewProps['noteRows'] = 3;
   return <DashboardView level={level} noteRows={noteRows} />;
 }

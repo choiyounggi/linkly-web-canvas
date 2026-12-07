@@ -1,4 +1,4 @@
-import type { CanvasDocument } from '@linkly/ir';
+import type { CanvasDocument, CanvasNode } from '@linkly/ir';
 import { describe, expect, it } from 'vitest';
 import { CodegenError, generatePage, type GeneratedPage } from './index';
 import { manifest, node, pack, pageDoc, testRegistry, text } from './test-helpers';
@@ -598,6 +598,88 @@ describe('generatePage: CSS Module types', () => {
     expect(new Set(keys)).toEqual(fromCss);
     expect(new Set(keys)).toEqual(fromView);
     expect(dts(page)).toMatch(/^declare const styles: \{\n[\s\S]*\};\nexport default styles;\n$/);
+  });
+});
+
+describe('generatePage: developer file examples (T2.6)', () => {
+  /** `Field`, whose props all have defaults, and `Plain`, whose props have none. */
+  const registry = () =>
+    testRegistry([
+      {
+        id: 'defaults',
+        manifests: [
+          manifest({
+            name: 'Field',
+            props: {
+              title: { type: 'text', default: '제목' },
+              size: { type: 'enum', options: ['sm', 'md', 'lg'], default: 'md' },
+              rows: { type: 'number', default: -2 },
+              open: { type: 'boolean', default: true },
+              items: { type: 'data', shape: 'array' },
+            },
+          }),
+          manifest({
+            name: 'Plain',
+            props: {
+              title: { type: 'text' },
+              size: { type: 'enum', options: ['sm', 'md'] },
+            },
+          }),
+        ],
+      },
+    ]);
+  const developerOf = async (nodes: CanvasNode[]): Promise<string> =>
+    (
+      await generate(
+        pageDoc(
+          nodes.map((n) => n.id),
+          nodes,
+        ),
+        registry(),
+      )
+    ).files[3]?.content ?? '';
+  const field = (id: string, props: Record<string, unknown>, name = 'Field') =>
+    pack(id, name, { props }, 'defaults');
+
+  it('gives a bound prop its manifest default, as the canvas shows it', async () => {
+    const out = await developerOf([
+      field('f', {
+        title: { bind: 'user.name' },
+        size: { bind: 'size' },
+        rows: { bind: 'rows' },
+        open: { bind: 'open' },
+      }),
+    ]);
+    expect(out).toContain("const user: HomeViewProps['user'] = { name: '제목' };");
+    expect(out).toContain("const size: HomeViewProps['size'] = 'md';");
+    expect(out).toContain("const rows: HomeViewProps['rows'] = -2;");
+    expect(out).toContain("const open: HomeViewProps['open'] = true;");
+  });
+
+  it('keeps the empty value when the prop has no default or its default is not of the binding type', async () => {
+    const out = await developerOf([
+      // `title` is also Plain's enum without a default: '제목' is not one of its options.
+      field('f', { title: { bind: 'label' }, items: { bind: 'items' } }),
+      field('p', { size: { bind: 'label' }, title: { bind: 'note' } }, 'Plain'),
+    ]);
+    expect(out).toContain("const label: HomeViewProps['label'] = 'sm';");
+    expect(out).toContain("const note: HomeViewProps['note'] = '';");
+    expect(out).toContain("const items: HomeViewProps['items'] = [];");
+  });
+
+  it('takes the first use in tree order that has a fitting default', async () => {
+    const out = await developerOf([
+      field('p', { title: { bind: 'title' } }, 'Plain'),
+      field('f', { title: { bind: 'title' } }),
+    ]);
+    expect(out).toContain("const title: HomeViewProps['title'] = '제목';");
+  });
+
+  it('still rejects a binding used as two types that do not fit, defaults or not', async () => {
+    const doc = pageDoc(['f'], [field('f', { title: { bind: 'x' }, open: { bind: 'x' } })]);
+    const error: unknown = await generate(doc, registry()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CodegenError);
+    expect((error as CodegenError).code).toBe('BIND_TYPE_CONFLICT');
   });
 });
 
