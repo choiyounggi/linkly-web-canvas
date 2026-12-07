@@ -289,6 +289,14 @@ describe('canvas overlay while a drag holds a transaction', () => {
     expect(store.getState().doc.nodes['p']?.style).toMatchObject({ x: 10, y: 10 });
   });
 
+  it('leaves a transaction it did not open alone when it goes away with no drag', () => {
+    const { store, canvas } = setup();
+    expect(store.getState().beginTransaction('elsewhere').ok).toBe(true);
+    act(() => canvas.setState({ status: 'failed', failure: 'navigated' }));
+    expect(screen.queryByTestId('canvas-overlay')).toBeNull();
+    expect(store.getState().transaction?.label).toBe('elsewhere');
+  });
+
   it('makes no op from Delete, ⌘D, arrows, Enter or a palette insert during a free move', () => {
     const frames = holdFrames();
     const { store, overlay, dispatch, commands } = setup();

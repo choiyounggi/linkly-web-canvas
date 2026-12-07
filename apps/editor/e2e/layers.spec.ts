@@ -29,21 +29,9 @@ const node = (page: Page, id: string) =>
 const row = (page: Page, id: string) =>
   page.locator(`[data-testid="layer-row"][data-node-id="${id}"]`);
 
-test.beforeEach(async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/');
-  await expect
-    .poll(() => page.evaluate(() => (window as DevWindow).__linklyCanvasStore?.getState().status))
-    .toBe('ready');
-});
-
-test('reorders, renames and hides a node from the layer panel, undoes the hide, and keeps focus when the focused node is removed', async ({
-  page,
-}) => {
-  await page.getByRole('tab', { name: '레이어' }).click();
-  await expect(page.getByTestId('layers-empty')).toBeVisible();
-
-  const inserted = await page.evaluate(
+/** A column stack under the page root holding the three texts; true when the store took it. */
+const insertStack = (page: Page) =>
+  page.evaluate(
     ({ stack, texts }) => {
       const state = (window as DevWindow).__linklyStore!.getState();
       const root = Object.values(state.doc.pages)[0]!.root;
@@ -81,6 +69,22 @@ test('reorders, renames and hides a node from the layer panel, undoes the hide, 
     },
     { stack: STACK, texts: TEXTS },
   );
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await expect
+    .poll(() => page.evaluate(() => (window as DevWindow).__linklyCanvasStore?.getState().status))
+    .toBe('ready');
+});
+
+test('reorders, renames and hides a node from the layer panel, undoes the hide, and keeps focus when the focused node is removed', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: '레이어' }).click();
+  await expect(page.getByTestId('layers-empty')).toBeVisible();
+
+  const inserted = await insertStack(page);
   expect(inserted).toBe(true);
   await expect(page.getByTestId('layer-row')).toHaveCount(4);
   await expect(page.getByTestId('layers-empty')).toHaveCount(0);
@@ -118,11 +122,8 @@ test('reorders, renames and hides a node from the layer panel, undoes the hide, 
   );
   await expect(canvas.locator(`[data-lc-id="${TEXTS[0]}"]`)).toHaveCount(0);
 
-  // Undo (no ⌘Z keymap yet in this branch): the node is drawn again.
-  const undone = await page.evaluate(
-    () => (window as DevWindow).__linklyStore!.getState().undo().ok,
-  );
-  expect(undone).toBe(true);
+  // ⌘Z (the editor keymap; focus is on the 보이기 button, not a text field): drawn again.
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(canvas.locator(`[data-lc-id="${TEXTS[0]}"]`)).toHaveText('Item 1');
   await expect(row(page, TEXTS[0]!).getByRole('button', { name: '숨기기' })).toHaveAttribute(
     'aria-pressed',
@@ -141,4 +142,25 @@ test('reorders, renames and hides a node from the layer panel, undoes the hide, 
   await expect(row(page, TEXTS[1]!)).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await expect(row(page, TEXTS[2]!)).toBeFocused();
+});
+
+test('deleting a node from the canvas leaves keyboard focus out of the layer panel', async ({
+  page,
+}) => {
+  await page.getByRole('tab', { name: '레이어' }).click();
+  expect(await insertStack(page)).toBe(true);
+  await expect(page.getByTestId('layer-row')).toHaveCount(4);
+
+  // Select the second text by clicking it on the canvas (the overlay takes the click).
+  const canvas = page.frameLocator('[data-testid="canvas-frame"]');
+  const box = (await canvas.locator(`[data-lc-id="${TEXTS[1]}"]`).boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(row(page, TEXTS[1]!)).toHaveAttribute('aria-selected', 'true');
+  const tree = page.getByRole('tree', { name: '레이어' });
+  expect(await tree.evaluate((element) => element.contains(document.activeElement))).toBe(false);
+
+  await page.keyboard.press('Delete');
+  await expect(row(page, TEXTS[1]!)).toHaveCount(0);
+  expect(await node(page, TEXTS[1]!)).toBeNull();
+  expect(await tree.evaluate((element) => element.contains(document.activeElement))).toBe(false);
 });

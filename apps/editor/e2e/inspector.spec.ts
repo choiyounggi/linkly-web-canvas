@@ -98,10 +98,9 @@ test('edits a Button label, refuses abc as a width, and undo brings the label ba
   await width.press('Escape');
   await expect(width).toHaveValue('120');
 
-  // Undo (⌘Z lands with the T1.9 keymap; the store's undo is the same action).
-  expect(await page.evaluate(() => (window as DevWindow).__linklyStore!.getState().undo().ok)).toBe(
-    true,
-  );
+  // ⌘Z out of the text field (inside it ⌘Z is the browser's own text undo).
+  await width.blur();
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(label).toHaveValue('Before');
   expect((await node(page))?.props['label']).toBe('Before');
   await expect(canvasButton).toHaveText('Before');
