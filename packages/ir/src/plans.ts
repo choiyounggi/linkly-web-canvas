@@ -1,7 +1,7 @@
 // Extract and detach as plans: each returns plain ops (addComponent, remove,
 // insert, …) for the editor to dispatch as one undo step. Undo needs nothing
 // new because every op already has its inverse. A plan never changes `doc`.
-import { isComponentName, resolveInstance, walk } from './components';
+import { componentNamedLike, isComponentName, resolveInstance, walk } from './components';
 import { findParent, lookup, rootIds } from './document';
 import { OpError } from './errors';
 import type { IdGenerator } from './id';
@@ -135,9 +135,9 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
   if (!isComponentName(name)) {
     throw new OpError('INVALID_OP', `component name ${JSON.stringify(name)} is not PascalCase`);
   }
-  const clash = Object.values(doc.components).find((component) => component.name === name);
+  const clash = componentNamedLike(doc, name);
   if (clash !== undefined) {
-    throw new OpError('DUPLICATE_NAME', `component ${clash.id} is already named ${name}`);
+    throw new OpError('DUPLICATE_NAME', `component ${clash.id} is already named ${clash.name}`);
   }
 
   const componentId = newId('c');

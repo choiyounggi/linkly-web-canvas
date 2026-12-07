@@ -126,10 +126,10 @@ describe('node kinds', () => {
       ],
       { components: { card: { id: 'card', name: 'Card', root: 'card-root', props: [] } } },
     );
-    const { el } = renderCanvas(doc);
+    const { el, byClass } = renderCanvas(doc);
     expect(el('inst')?.className).toBe('lc-inst');
-    expect(el('card-root')?.parentElement).toBe(el('inst'));
-    expect(el('card-text')?.textContent).toBe('카드');
+    expect(byClass('card-root')?.parentElement).toBe(el('inst'));
+    expect(byClass('card-text')?.textContent).toBe('카드');
   });
 
   it('draws a code island as a placeholder box', () => {
@@ -478,11 +478,13 @@ describe('errors', () => {
       ],
       { components: { loop: { id: 'loop', name: 'Loop', root: 'loop-root', props: [] } } },
     );
-    const { el, view } = renderCanvas(doc, { onNodeError });
+    const { el, byClass, view } = renderCanvas(doc, { onNodeError });
     expect(el('outer')?.hasAttribute('data-lc-error')).toBe(false);
-    expect(el('inner')?.hasAttribute('data-lc-error')).toBe(true);
-    expect(el('inner')?.textContent).toContain('local component loop contains itself');
-    expect(view.container.querySelectorAll('[data-lc-id="loop-root"]')).toHaveLength(1);
+    // Inside the instance: no data-lc-id, so the box is found by its class.
+    expect(el('inner')).toBeNull();
+    expect(byClass('inner')?.hasAttribute('data-lc-error')).toBe(true);
+    expect(byClass('inner')?.textContent).toContain('local component loop contains itself');
+    expect(view.container.querySelectorAll('.lc-loop-root')).toHaveLength(1);
     expect(onNodeError).toHaveBeenCalledWith({ nodeId: 'inner', error: expect.any(Error) });
   });
 

@@ -1,0 +1,20 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: e3c11558c56a9a20
+import styles from './TeamBlock.module.css';
+import { UserCard } from '@/components/UserCard/UserCard';
+import { Heading } from '@/design/components/Heading';
+
+export interface TeamBlockProps {
+  title?: string;
+}
+
+export function TeamBlock(props: TeamBlockProps) {
+  return (
+    <div className={styles.block}>
+      <Heading text={props.title ?? '리더'} level="3" />
+      <div>
+        <UserCard name="최리더" background="#8ce99a" />
+      </div>
+    </div>
+  );
+}

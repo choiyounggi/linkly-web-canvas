@@ -1,0 +1,28 @@
+/* 자동 생성 파일. 캔버스에서 수정하세요. */
+/* lc-hash: 41deb778344acf5b */
+.card {
+  width: 100%;
+  padding-top: 16px;
+  padding-right: 16px;
+  padding-bottom: 16px;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  border-radius: 8px;
+  background: #e7f0ff;
+}
+
+.name {
+  color: #1f2328;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.role {
+  color: #57606a;
+  font-size: 14px;
+}

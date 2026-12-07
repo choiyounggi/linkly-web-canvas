@@ -125,6 +125,11 @@ export function startRuntime({
     const node = source?.getSnapshot().nodes[id];
     if (node === undefined) return null;
     if (node.kind === 'text') return { text: node.text ?? '', multiline: true };
+    if (node.kind === 'instance' && node.component?.source === 'local') {
+      // Its text lives in the component; an instance only overrides exposed props.
+      console.warn(`[canvas-runtime] ignored startTextEdit on local instance ${id}`);
+      return null;
+    }
     if (node.kind !== 'instance' || node.component?.source !== 'pack') return null;
     const manifest = registry.get({
       pack: node.component.pack,

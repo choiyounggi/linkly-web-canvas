@@ -29,6 +29,7 @@ describe('@linkly/ir entry', () => {
         'breakpointSchema',
         'collectSubtree',
         'componentDefSchema',
+        'componentNamedLike',
         'componentRefSchema',
         'createEmptyDocument',
         'createId',

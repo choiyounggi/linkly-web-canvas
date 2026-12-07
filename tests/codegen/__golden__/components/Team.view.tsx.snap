@@ -1,0 +1,42 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: 8f206629808cc46c
+import styles from './Team.module.css';
+import { TeamBlock } from '@/components/TeamBlock/TeamBlock';
+import { UserCard } from '@/components/UserCard/UserCard';
+
+export interface TeamViewProps {}
+
+export function TeamView(props: TeamViewProps) {
+  return (
+    <main className={styles.root}>
+      <h1 className={styles.text1}>팀원</h1>
+      <section className={styles.cards}>
+        <div className={styles.userCard1}>
+          <UserCard />
+        </div>
+        <div className={styles.userCard2}>
+          <UserCard name="이영희" role="{팀} &quot;디자인&quot; <A> 'B'" />
+        </div>
+        <div className={styles.userCard3}>
+          <UserCard
+            name="박지민"
+            role="개발자"
+            background="#ffe066"
+            borderWidth={4}
+            opacity={0.6}
+            nameSize={24}
+          />
+        </div>
+        <div className={styles.userCard4}>
+          <UserCard name="정토큰" background="var(--color-brand)" />
+        </div>
+      </section>
+      <div className={styles.teamBlock1}>
+        <TeamBlock title="팀 리더" />
+      </div>
+      <div className={styles.teamBlock2}>
+        <TeamBlock />
+      </div>
+    </main>
+  );
+}

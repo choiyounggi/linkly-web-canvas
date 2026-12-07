@@ -1,4 +1,10 @@
-import type { CanvasNode, NodeId } from '@linkly/ir';
+import {
+  resolveInstance,
+  type CanvasDocument,
+  type CanvasNode,
+  type ComponentDef,
+  type NodeId,
+} from '@linkly/ir';
 import {
   Component,
   createElement,
@@ -12,7 +18,13 @@ import {
   type ElementType,
   type ReactNode,
 } from 'react';
-import { BindingContext, LocalStackContext, useRenderer } from './context';
+import {
+  BindingContext,
+  InstanceScopeContext,
+  LocalStackContext,
+  useRenderer,
+  type InstanceScope,
+} from './context';
 import { nodeClassName } from './css';
 import { isVoidTag, safeTag } from './tags';
 import { lookup, resolveValue } from './values';
@@ -27,8 +39,19 @@ const ERROR_TEXT_LIMIT = 120;
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** `data-lc-id` and `lc-<id>`: on the outermost element of every node. */
-const rootAttrs = (id: NodeId) => ({ 'data-lc-id': id, className: nodeClassName(id) });
+/**
+ * `data-lc-id` and `lc-<id>` on the outermost element of every node; inside a
+ * local instance only `lc-<id>`, so hit tests and rects see the instance.
+ */
+const rootAttrs = (
+  id: NodeId,
+  insideInstance: boolean,
+): { className: string; 'data-lc-id'?: NodeId } =>
+  insideInstance
+    ? { className: nodeClassName(id) }
+    : { 'data-lc-id': id, className: nodeClassName(id) };
+
+const useRootAttrs = (id: NodeId) => rootAttrs(id, useContext(InstanceScopeContext) !== null);
 
 const childViews = (node: CanvasNode): ReactNode[] =>
   node.children.map((id) => <NodeView key={id} id={id} />);
@@ -51,6 +74,7 @@ interface BoundaryState {
  */
 function ErrorBox({ id, error, retry }: { id: NodeId; error: unknown; retry(): void }) {
   const { subscribe, getDocument, subscribeRegistry } = useRenderer();
+  const attrs = useRootAttrs(id);
   // The tokens the node failed with.
   const [tokens] = useState(() => getDocument().tokens);
   useEffect(() => {
@@ -67,7 +91,7 @@ function ErrorBox({ id, error, retry }: { id: NodeId; error: unknown; retry(): v
     };
   }, [subscribe, getDocument, subscribeRegistry, tokens, retry]);
   return (
-    <div data-lc-error="" {...rootAttrs(id)}>
+    <div data-lc-error="" {...attrs}>
       렌더 오류: {errorMessage(error).slice(0, ERROR_TEXT_LIMIT)}
     </div>
   );
@@ -108,11 +132,13 @@ class NodeBoundary extends Component<BoundaryProps, BoundaryState> {
   }
 }
 
-const Missing = ({ id, label }: { id: NodeId; label: string }) => (
-  <div data-lc-missing="" {...rootAttrs(id)}>
-    없는 컴포넌트: {label}
-  </div>
-);
+function Missing({ id, label }: { id: NodeId; label: string }) {
+  return (
+    <div data-lc-missing="" {...useRootAttrs(id)}>
+      없는 컴포넌트: {label}
+    </div>
+  );
+}
 
 /** A value that changes whenever defaultValue or defaultChecked does. */
 function remountKey(props: Record<string, unknown>): string | undefined {
@@ -131,6 +157,7 @@ function remountKey(props: Record<string, unknown>): string | undefined {
 function PackInstance({ node, pack, name }: { node: CanvasNode; pack: string; name: string }) {
   const { registry, subscribeRegistry, subscribe, getDocument } = useRenderer();
   const resolveBinding = useContext(BindingContext);
+  const attrs = useRootAttrs(node.id);
   const getEntry = () => registry.get({ pack, name });
   const entry = useSyncExternalStore(subscribeRegistry, getEntry, getEntry);
   const getTokens = () => getDocument().tokens;
@@ -146,16 +173,17 @@ function PackInstance({ node, pack, name }: { node: CanvasNode; pack: string; na
   }
   const key = remountKey(props);
   const wrapped = manifest.style.target !== 'className';
-  if (!wrapped) Object.assign(props, rootAttrs(node.id));
+  if (!wrapped) Object.assign(props, attrs);
   if (manifest.canHaveChildren && node.children.length > 0) props['children'] = childViews(node);
   const element = createElement(entry.component as ElementType, { ...props, key });
-  return wrapped ? <div {...rootAttrs(node.id)}>{element}</div> : element;
+  return wrapped ? <div {...attrs}>{element}</div> : element;
 }
 
 /** `src` and `alt` resolved like pack props; anything but a string becomes ''. */
 function ImageNode({ node }: { node: CanvasNode }) {
   const { subscribe, getDocument } = useRenderer();
   const resolveBinding = useContext(BindingContext);
+  const attrs = useRootAttrs(node.id);
   const getTokens = () => getDocument().tokens;
   const tokens = useSyncExternalStore(subscribe, getTokens, getTokens);
   const text = (key: string): string => {
@@ -165,30 +193,70 @@ function ImageNode({ node }: { node: CanvasNode }) {
   };
   const src = text('src');
   // React drops an empty src (with a warning), so leave it out instead.
-  return <img {...rootAttrs(node.id)} src={src === '' ? undefined : src} alt={text('alt')} />;
+  return <img {...attrs} src={src === '' ? undefined : src} alt={text('alt')} />;
 }
 
+/** The component nodes that carry a value an instance with `props` overrides. */
+function overriddenNodes(def: ComponentDef, props: CanvasNode['props']): Set<NodeId> {
+  const out = new Set<NodeId>();
+  for (const { name, target } of def.props) {
+    if (Object.hasOwn(props, name)) out.add(target.node);
+  }
+  return out;
+}
+
+/**
+ * The component tree in place, inside a div carrying the instance's id and
+ * style. Inner nodes take the instance's overrides (resolveInstance) and have
+ * no `data-lc-id`; a new component object or new instance props redraw them.
+ */
 function LocalInstance({ node, componentId }: { node: CanvasNode; componentId: string }) {
   const { subscribe, getDocument } = useRenderer();
   const stack = useContext(LocalStackContext);
+  const attrs = useRootAttrs(node.id);
   const getDef = () => lookup(getDocument().components, componentId);
   const def = useSyncExternalStore(subscribe, getDef, getDef);
   const inner = useMemo(() => [...stack, componentId], [stack, componentId]);
+  const { id, props } = node;
+  const scope = useMemo<InstanceScope | null>(
+    () => (def === undefined ? null : { instanceId: id, overridden: overriddenNodes(def, props) }),
+    [def, id, props],
+  );
   if (stack.includes(componentId)) {
     throw new Error(`local component ${componentId} contains itself`);
   }
   if (def === undefined) return <Missing id={node.id} label={`local/${componentId}`} />;
   return (
-    <div {...rootAttrs(node.id)}>
+    <div {...attrs}>
       <LocalStackContext.Provider value={inner}>
-        <NodeView id={def.root} />
+        <InstanceScopeContext.Provider value={scope}>
+          <NodeView id={def.root} />
+        </InstanceScopeContext.Provider>
       </LocalStackContext.Provider>
     </div>
   );
 }
 
+/**
+ * `node` with the overrides of the instance around it, or `node` itself when
+ * it carries none. A document that no longer has the instance (a render
+ * racing its removal) also gives `node`: the instance unmounts right after.
+ */
+function withOverrides(
+  node: CanvasNode | undefined,
+  scope: InstanceScope | null,
+  getDocument: () => CanvasDocument,
+): CanvasNode | undefined {
+  if (node === undefined || scope === null || !scope.overridden.has(node.id)) return node;
+  try {
+    return lookup(resolveInstance(getDocument(), scope.instanceId).nodes, node.id) ?? node;
+  } catch {
+    return node;
+  }
+}
+
 function NodeBody({ node }: { node: CanvasNode }): ReactNode {
-  const attrs = rootAttrs(node.id);
+  const attrs = useRootAttrs(node.id);
   switch (node.kind) {
     case 'frame':
     case 'element': {
@@ -231,8 +299,10 @@ function NodeBody({ node }: { node: CanvasNode }): ReactNode {
  */
 export const NodeView = memo(function NodeView({ id }: { id: NodeId }) {
   const { subscribe, getDocument, report } = useRenderer();
+  const scope = useContext(InstanceScopeContext);
   const getNode = () => lookup(getDocument().nodes, id);
-  const node = useSyncExternalStore(subscribe, getNode, getNode);
+  const own = useSyncExternalStore(subscribe, getNode, getNode);
+  const node = useMemo(() => withOverrides(own, scope, getDocument), [own, scope, getDocument]);
   renderProbe.onNodeRender?.(id);
   const missing = node === undefined;
   // The id last reported missing, so StrictMode's second effect run stays quiet.

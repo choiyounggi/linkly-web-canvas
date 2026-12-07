@@ -1,4 +1,11 @@
-import type { CanvasDocument, CanvasNode, Layout, NodeId } from '@linkly/ir';
+import {
+  resolveInstance,
+  type CanvasDocument,
+  type CanvasNode,
+  type ComponentDef,
+  type Layout,
+  type NodeId,
+} from '@linkly/ir';
 import { BASE_CSS, compileNodeCss, StyleError, tokensToCss } from '@linkly/style';
 import { lookup } from './values';
 
@@ -27,17 +34,88 @@ const isNameCollision = (entry: NodeError | undefined): boolean =>
 
 export const nodeClassName = (id: NodeId): string => `lc-${id}`;
 
+/** What @linkly/style accepts as a class name. */
+const CLASS_NAME = /^-?[_a-zA-Z][_a-zA-Z0-9-]*$/;
+
+/** Rules for a local instance's overridden styles; recompiled when any of `deps` changes. */
+interface OverrideEntry {
+  deps: readonly unknown[];
+  css: string;
+  error: NodeError | undefined;
+}
+
+const sameDeps = (a: readonly unknown[], b: readonly unknown[]): boolean =>
+  a.length === b.length && a.every((dep, i) => dep === b[i]);
+
+/** Ids of the component nodes whose style `instance` overrides, in `def.props` order, once each. */
+function styleTargets(def: ComponentDef, instance: CanvasNode): NodeId[] {
+  const out: NodeId[] = [];
+  for (const { name, target } of def.props) {
+    if (!target.field.startsWith('style.') || !Object.hasOwn(instance.props, name)) continue;
+    if (!out.includes(target.node)) out.push(target.node);
+  }
+  return out;
+}
+
+/**
+ * Puts `scope` (`.lc-<instance>`) in front of every `.cls` in the selector
+ * lines of `css`. Declaration values cannot hold `{` (@linkly/style refuses
+ * them), so a line ending in `{` is a selector or an at-rule.
+ */
+function scoped(css: string, cls: string, scope: string): string {
+  return css
+    .split('\n')
+    .map((line) =>
+      line.endsWith('{') && !line.trimStart().startsWith('@')
+        ? line.split(`.${cls}`).join(`${scope} .${cls}`)
+        : line,
+    )
+    .join('\n');
+}
+
+/**
+ * `.lc-<instance> .lc-<node>` rules for each component node whose style the
+ * instance overrides: the node's own rules (base, states, breakpoints)
+ * compiled with the overridden style in place of its base style, so within
+ * the instance they win over the node's own rules one for one.
+ */
+function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: NodeId[]): string {
+  const scope = nodeClassName(instance.id);
+  if (!CLASS_NAME.test(scope)) {
+    throw new StyleError(
+      'INVALID_CLASS_NAME',
+      `${JSON.stringify(scope)} is not a valid CSS class name`,
+    );
+  }
+  const resolved = resolveInstance(doc, instance.id);
+  const out: string[] = [];
+  for (const id of targets) {
+    const own = lookup(doc.nodes, id);
+    const style = lookup(resolved.nodes, id)?.style;
+    if (own === undefined || style === undefined || style === own.style) continue;
+    const nodes = { ...doc.nodes, [id]: { ...own, style } };
+    const cls = nodeClassName(id);
+    const css = compileNodeCss({ ...doc, nodes }, id, { className: cls });
+    if (css !== '') out.push(scoped(css, cls, `.${scope}`));
+  }
+  return out.join('\n');
+}
+
 /**
  * Builds the canvas stylesheet: BASE_CSS, extra CSS, token variables, then
  * each node reachable from the root in tree order (a local instance's
- * component subtree right after the instance). A node's CSS is reused while
- * its node object, its parent's layout object and the tokens object are the
- * same; entries for nodes no longer reached are dropped. When two token
+ * component subtree right after the instance), then the override rules of
+ * each local instance reached (an error there is the instance's). A node's
+ * CSS is reused while its node object, its parent's layout object and the
+ * tokens object are the same; an instance's overrides while it, its
+ * component and the targets' entries are; entries for nodes no longer
+ * reached are dropped. When two token
  * names collide, no node CSS is compiled at all and only that token error is
  * returned, since every node would fail with it.
  */
 export function createCssCache() {
   let entries = new Map<NodeId, Entry>();
+  let overrides = new Map<NodeId, OverrideEntry>();
   let tokenEntry: { tokens: CanvasDocument['tokens']; css: string; error: NodeError | undefined };
 
   const compileTokens = (tokens: CanvasDocument['tokens']) => {
@@ -72,10 +150,12 @@ export function createCssCache() {
       // compileNodeCss would throw the same collision for every node.
       if (isNameCollision(tokenEntry.error)) {
         entries = new Map();
+        overrides = new Map();
         return { css: parts.filter((part) => part !== '').join('\n'), errors };
       }
 
       const next = new Map<NodeId, Entry>();
+      const instances: { node: CanvasNode; def: ComponentDef }[] = [];
       const stack: { id: NodeId; parentLayout: Layout | undefined }[] = [
         { id: rootId, parentLayout: undefined },
       ];
@@ -105,10 +185,38 @@ export function createCssCache() {
         if (ref?.source === 'local') {
           const def = lookup(doc.components, ref.id);
           // A component root has no parent in the document, whatever renders it.
-          if (def !== undefined) stack.push({ id: def.root, parentLayout: undefined });
+          if (def !== undefined) {
+            stack.push({ id: def.root, parentLayout: undefined });
+            instances.push({ node, def });
+          }
         }
       }
       entries = next;
+
+      // After every node rule, so an override wins over its node's rules of equal specificity.
+      const nextOverrides = new Map<NodeId, OverrideEntry>();
+      for (const { node, def } of instances) {
+        const targets = styleTargets(def, node);
+        if (targets.length === 0) continue;
+        const deps = [
+          node,
+          def,
+          doc.tokens,
+          ...targets.flatMap((id) => [next.get(id)?.node, next.get(id)?.parentLayout]),
+        ];
+        let entry = overrides.get(node.id);
+        if (entry === undefined || !sameDeps(entry.deps, deps)) {
+          try {
+            entry = { deps, css: compileOverrides(doc, node, targets), error: undefined };
+          } catch (error) {
+            entry = { deps, css: '', error: { nodeId: node.id, error } };
+          }
+        }
+        nextOverrides.set(node.id, entry);
+        if (entry.error) errors.push(entry.error);
+        else parts.push(entry.css);
+      }
+      overrides = nextOverrides;
       return { css: parts.filter((part) => part !== '').join('\n'), errors };
     },
   };

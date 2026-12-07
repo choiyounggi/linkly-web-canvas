@@ -1,0 +1,6 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: fcb2a7108af5eb85
+declare const styles: {
+  readonly block: string;
+};
+export default styles;

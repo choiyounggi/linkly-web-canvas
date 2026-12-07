@@ -162,7 +162,7 @@ describe('stylesheet', () => {
       { components: { c: { id: 'c', name: 'C', root: 'c-root', props: [] } } },
     );
     const { view, styleText } = renderCanvas(doc);
-    expect(view.container.querySelectorAll('[data-lc-id="c-root"]')).toHaveLength(2);
+    expect(view.container.querySelectorAll('.lc-c-root')).toHaveLength(2);
     expect(styleText().match(/\.lc-c-root \{/g)).toHaveLength(1);
   });
 
