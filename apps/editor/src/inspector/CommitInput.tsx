@@ -24,11 +24,13 @@ interface Committer<T> {
   value: string;
   parse: (text: string) => Parsed<T>;
   onCommit: (value: T) => void;
+  /** Editing was blocked (project loading or reloading): nothing is sent. */
+  disabled: boolean;
 }
 
 /** Sends `text` through `to`; returns the parse error, or null when sent or equal to the shown value. */
 function send<T>(to: Committer<T>, text: string): string | null {
-  if (text === to.value) return null;
+  if (to.disabled || text === to.value) return null;
   const parsed = to.parse(text);
   if (!parsed.ok) return parsed.error;
   to.onCommit(parsed.value);
@@ -57,6 +59,15 @@ export function CommitInput<T>({
   const [error, setError] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
   const [seenValue, setSeenValue] = useState(value);
+  const [seenDisabled, setSeenDisabled] = useState(disabled);
+  if (seenDisabled !== disabled) {
+    setSeenDisabled(disabled);
+    if (disabled) {
+      // The project is (re)loading: a value typed into the old document must not reach the new one.
+      setDraft(null);
+      setError(null);
+    }
+  }
   if (seenValue !== value) {
     // The document changed elsewhere (undo, another panel): show it unless the user is typing here.
     setSeenValue(value);
@@ -67,17 +78,17 @@ export function CommitInput<T>({
   }
 
   /** The last render's props and draft: where a pending draft belongs once those props moved on. */
-  const last = useRef({ target, value, parse, onCommit, draft });
+  const last = useRef({ target, value, parse, onCommit, draft, disabled });
   useLayoutEffect(() => {
     const before = last.current;
-    last.current = { target, value, parse, onCommit, draft };
+    last.current = { target, value, parse, onCommit, draft, disabled };
     if (before.target === target || before.draft === null) return;
     last.current.draft = null;
     send(before, before.draft);
     // Show the new target's value; a draft that did not parse is dropped with its message.
     setDraft(null);
     setError(null);
-  }, [target, value, parse, onCommit, draft]);
+  }, [target, value, parse, onCommit, draft, disabled]);
   useLayoutEffect(
     () => () => {
       const pending = last.current.draft;
@@ -98,7 +109,7 @@ export function CommitInput<T>({
   const commit = () => {
     const pending = last.current.draft;
     if (pending === null) return;
-    const failure = send({ value, parse, onCommit }, pending);
+    const failure = send({ value, parse, onCommit, disabled }, pending);
     if (failure === null) discard();
     else setError(failure);
   };

@@ -437,6 +437,31 @@ describe('confirming', () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a value typed before the project starts reloading, even when its node then goes away', async () => {
+    const doc = makeDoc([frame('f2')]);
+    const store = createEditorStore({ doc });
+    const dispatch = vi.fn(store.getState().dispatch);
+    store.setState({ dispatch });
+    canvasStore.setState({ palette: [WIDGET] });
+    selectionStore.getState().select(['f']);
+    const tree = (allowed: boolean) => (
+      <EditorStoreProvider store={store}>
+        <EditingAllowedContext value={allowed}>
+          <InspectorPanel />
+        </EditingAllowedContext>
+      </EditorStoreProvider>
+    );
+    const { rerender } = render(tree(true));
+    const user = userEvent.setup();
+    await typeInto(user, 'style.width', '200');
+    rerender(tree(false));
+    expect(textbox('style.width').value).toBe('');
+    act(() => selectionStore.getState().select(['f2']));
+    rerender(tree(true));
+    await user.tab();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('drops a value that does not parse when the selection moves', async () => {
     const doc = makeDoc([frame('f2')]);
     const { dispatch, user } = setup({ doc, select: ['f'] });
