@@ -6,6 +6,7 @@ import {
   type ProviderSpec,
   type Registry,
 } from '@linkly/registry';
+import { BASE_CSS } from '@linkly/style';
 import { describe, expect, it } from 'vitest';
 import {
   CodegenError,
@@ -127,9 +128,8 @@ describe('generateProject: files', () => {
       expect(file.content, file.path).not.toContain('lc-hash');
     }
     expect(bodyOf(project, 'src/design/components/Button.tsx')).toBe(BUTTON_SOURCE);
-    expect(bodyOf(project, 'src/design/base.css')).toBe(
-      '*, *::before, *::after {\n  box-sizing: border-box;\n}\n',
-    );
+    expect(bodyOf(project, 'src/design/base.css')).toBe(BASE_CSS);
+    expect(bodyOf(project, 'src/design/base.css')).toContain('body {\n  margin: 0;');
   });
 
   it('writes the tokens as CSS variables', async () => {
