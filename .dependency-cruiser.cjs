@@ -9,6 +9,7 @@ const {
   APP_ALLOWED,
   APPS,
   CANVAS_RUNTIME_PROTOCOL,
+  UI_KIT_DATA,
 } = require('./module-boundaries.cjs');
 
 const escapeRe = (name) => name.replace(/[-]/g, '\\-');
@@ -83,6 +84,28 @@ module.exports = {
       to: {
         path: packageTarget(['canvas-runtime']),
         pathNot: `^(${escapePath(CANVAS_RUNTIME_PROTOCOL.file)}|${escapePath(CANVAS_RUNTIME_PROTOCOL.specifier)})$`,
+      },
+    },
+    {
+      name: 'editor-ui-kit-data-only',
+      severity: 'error',
+      comment:
+        'apps/editor may import only @linkly/ui-kit/data from ui-kit: the React components run inside the iframe.',
+      from: { path: '^apps/editor/' },
+      to: {
+        path: packageTarget(['ui-kit']),
+        pathNot: `^(${escapePath(UI_KIT_DATA.file)}|${escapePath(UI_KIT_DATA.specifier)})$`,
+      },
+    },
+    {
+      name: 'ui-kit-data-no-components',
+      severity: 'error',
+      comment:
+        'packages/ui-kit/src/data.ts is imported by the editor: neither it nor anything it imports may reach react or ui-kit components.',
+      from: { path: `^${escapePath(UI_KIT_DATA.file)}$` },
+      to: {
+        path: '(^|/)node_modules/react(-dom)?/|^packages/ui-kit/src/components/',
+        reachable: true,
       },
     },
     {
