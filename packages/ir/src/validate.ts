@@ -51,6 +51,35 @@ export function isValidHandlerName(name: string): boolean {
 }
 
 /**
+ * Names a component prop cannot take on top of the handler rules: React keeps
+ * `key` and `ref` for itself, and generated code reads `props.<name>`, which
+ * for an `Object.prototype` member gives the inherited value when the prop is
+ * not passed. A literal list, so browser and server agree.
+ */
+const RESERVED_PROP_NAMES = new Set([
+  'key',
+  'ref',
+  '__proto__',
+  'prototype',
+  'constructor',
+  'toString',
+  'toLocaleString',
+  'valueOf',
+  'hasOwnProperty',
+  'isPrototypeOf',
+  'propertyIsEnumerable',
+  '__defineGetter__',
+  '__defineSetter__',
+  '__lookupGetter__',
+  '__lookupSetter__',
+]);
+
+/** A name a component can expose a value under (`title`). */
+export function isValidPropName(name: string): boolean {
+  return isValidHandlerName(name) && !RESERVED_PROP_NAMES.has(name);
+}
+
+/**
  * Structural and reference checks on a schema-valid document. Returns an
  * empty array when the document is consistent.
  */
@@ -214,7 +243,7 @@ function validateComponents(
       const node = tree.get(target.node);
       const targetKey = JSON.stringify([target.node, target.field]);
       let problem: string | undefined;
-      if (!isValidHandlerName(name)) problem = `prop name ${JSON.stringify(name)} is not valid`;
+      if (!isValidPropName(name)) problem = `prop name ${JSON.stringify(name)} is not valid`;
       else if (names.has(name)) problem = `prop ${name} appears twice`;
       else if (node === undefined) problem = `prop ${name} targets ${target.node} outside the tree`;
       else if (!fieldFits(node, target.field)) {
