@@ -124,7 +124,7 @@ describe('node kinds', () => {
         node('card-root', { children: ['card-text'] }),
         node('card-text', { kind: 'text', text: '카드' }),
       ],
-      { components: { card: { id: 'card', name: 'Card', root: 'card-root' } } },
+      { components: { card: { id: 'card', name: 'Card', root: 'card-root', props: [] } } },
     );
     const { el } = renderCanvas(doc);
     expect(el('inst')?.className).toBe('lc-inst');
@@ -155,7 +155,7 @@ describe('node kinds', () => {
         node('c', { kind: 'code-island' }),
         node('cmp-root'),
       ],
-      { components: { cmp: { id: 'cmp', name: 'Cmp', root: 'cmp-root' } } },
+      { components: { cmp: { id: 'cmp', name: 'Cmp', root: 'cmp-root', props: [] } } },
     );
     const { view } = renderCanvas(doc);
     for (const id of ['root', 'f', 't', 'i', 'e', 'p', 'l', 'c']) {
@@ -476,7 +476,7 @@ describe('errors', () => {
         node('loop-root', { children: ['inner'] }),
         node('inner', { kind: 'instance', component: { source: 'local', id: 'loop' } }),
       ],
-      { components: { loop: { id: 'loop', name: 'Loop', root: 'loop-root' } } },
+      { components: { loop: { id: 'loop', name: 'Loop', root: 'loop-root', props: [] } } },
     );
     const { el, view } = renderCanvas(doc, { onNodeError });
     expect(el('outer')?.hasAttribute('data-lc-error')).toBe(false);

@@ -32,7 +32,7 @@ describe('validateDocument', () => {
       node('c_root'),
       node('inst', { kind: 'instance', component: { source: 'local', id: 'c1' } }),
     );
-    doc.components = { c1: { id: 'c1', name: 'Card', root: 'c_root' } };
+    doc.components = { c1: { id: 'c1', name: 'Card', root: 'c_root', props: [] } };
     doc.nodes['free'] = node('free', { layout: { mode: 'free' }, children: ['inst'] });
     expect(validateDocument(doc)).toEqual([]);
   });
@@ -87,7 +87,7 @@ describe('validateDocument', () => {
   it('reports a missing page root and a missing component root', () => {
     const doc = sampleDocument();
     doc.pages['p2'] = { id: 'p2', name: 'P2', route: '/p2', root: 'ghost' };
-    doc.components = { c1: { id: 'c1', name: 'C', root: 'ghost2' } };
+    doc.components = { c1: { id: 'c1', name: 'C', root: 'ghost2', props: [] } };
     expect(validateDocument(doc).map((i) => [i.code, i.path])).toEqual([
       ['MISSING_PAGE_ROOT', ['pages', 'p2', 'root']],
       ['MISSING_COMPONENT_ROOT', ['components', 'c1', 'root']],

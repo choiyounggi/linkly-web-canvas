@@ -34,7 +34,7 @@ describe('IR types', () => {
     expect(nodeSchema.safeParse(minimal).success).toBe(true);
   });
 
-  it('Op is discriminated by t and has no extractComponent in M1', () => {
+  it('Op is discriminated by t; extraction is a plan of small ops, not an op', () => {
     expectTypeOf<Op['t']>().toEqualTypeOf<
       | 'insert'
       | 'remove'
@@ -48,6 +48,9 @@ describe('IR types', () => {
       | 'setToken'
       | 'addPage'
       | 'removePage'
+      | 'addComponent'
+      | 'removeComponent'
+      | 'setComponent'
     >();
     expect(nodeSchema.safeParse({}).success).toBe(false);
   });

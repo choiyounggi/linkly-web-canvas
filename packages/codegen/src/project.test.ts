@@ -205,7 +205,7 @@ describe('generateProject: files', () => {
         pack('card', 'Card', {}, 'kit'),
       ],
     );
-    doc.components = { c1: { id: 'c1', name: 'Box', root: 'c1_root' } };
+    doc.components = { c1: { id: 'c1', name: 'Box', root: 'c1_root', props: [] } };
     const project = await generateProject(doc, { registry: registryOf(kitPack()) });
     expect(paths(project)).toContain('src/design/components/Card.tsx');
     expect(paths(project)).not.toContain('src/design/components/Button.tsx');

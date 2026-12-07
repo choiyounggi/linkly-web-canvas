@@ -15,13 +15,15 @@ export function buildParentIndex(doc: CanvasDocument): ParentIndex {
 
 /**
  * Updates `index` for one applied op. `inverse` is the op applyOp returned
- * for it: a remove's inverse carries the removed subtree, a removePage's the
- * page's nodes, so the index never needs the document from before the op.
+ * for it: a remove's inverse carries the removed subtree, a removePage's or
+ * removeComponent's the tree's nodes, so the index never needs the document
+ * from before the op.
  */
 export function updateParentIndex(index: ParentIndex, op: Op, inverse: Op): void {
   switch (op.t) {
     case 'insert':
-    case 'addPage': {
+    case 'addPage':
+    case 'addComponent': {
       for (const node of op.nodes) {
         for (const child of node.children) index.set(child, node.id);
       }
@@ -31,7 +33,8 @@ export function updateParentIndex(index: ParentIndex, op: Op, inverse: Op): void
     }
     case 'remove':
     case 'removePage':
-      if (inverse.t === 'insert' || inverse.t === 'addPage') {
+    case 'removeComponent':
+      if (inverse.t === 'insert' || inverse.t === 'addPage' || inverse.t === 'addComponent') {
         for (const node of inverse.nodes) index.delete(node.id);
       }
       return;

@@ -189,7 +189,7 @@ describe('generatePage: nodes', () => {
         node('i2', { kind: 'instance', layout: NONE, component: { source: 'local', id: 'c1' } }),
         node('cr', { kind: 'text', text: 'Row', layout: NONE, style: RED }),
       ],
-      { components: { c1: { id: 'c1', name: 'User Row */', root: 'cr' } } },
+      { components: { c1: { id: 'c1', name: 'User Row */', root: 'cr', props: [] } } },
     );
     const page = await generate(doc);
     expect(view(page)).toContain(
@@ -220,7 +220,7 @@ describe('generatePage: nodes', () => {
         }),
         text('cr', 'Card'),
       ],
-      { components: { c1: { id: 'c1', name: '3D Card', root: 'cr' } } },
+      { components: { c1: { id: 'c1', name: '3D Card', root: 'cr', props: [] } } },
     );
     const page = await generate(doc);
     expect(view(page)).toContain('<div className={styles.component1}>');
@@ -718,7 +718,7 @@ describe('generatePage: errors', () => {
         node('cr', { children: ['inner'] }),
         node('inner', { kind: 'instance', layout: NONE, component: { source: 'local', id: 'c' } }),
       ],
-      { components: { c: { id: 'c', name: 'Loop', root: 'cr' } } },
+      { components: { c: { id: 'c', name: 'Loop', root: 'cr', props: [] } } },
     );
     const error = await failure(doc);
     expect(error.code).toBe('COMPONENT_CYCLE');

@@ -1,3 +1,10 @@
+import {
+  fieldFits,
+  findComponentCycles,
+  isComponentName,
+  localComponentOf,
+  walk,
+} from './components';
 import { lookup, nodeTokenRefs } from './document';
 import { documentSchema } from './schema';
 import type { CanvasDocument, CanvasNode, NodeId } from './types';
@@ -14,7 +21,12 @@ export type ValidationCode =
   | 'INSTANCE_WITHOUT_COMPONENT'
   | 'MISSING_COMPONENT'
   | 'MISSING_TOKEN'
-  | 'INVALID_EVENT_HANDLER';
+  | 'INVALID_EVENT_HANDLER'
+  | 'COMPONENT_CYCLE'
+  | 'UNKNOWN_INSTANCE_PROP'
+  | 'INVALID_COMPONENT_PROP'
+  | 'INVALID_COMPONENT_NAME'
+  | 'DUPLICATE_COMPONENT_NAME';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -172,7 +184,73 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
     }
   }
 
+  validateComponents(doc, add);
   return issues;
+}
+
+/** Local component checks: props, overrides on instances, and cycles. */
+function validateComponents(
+  doc: CanvasDocument,
+  add: (code: ValidationCode, path: (string | number)[], message: string) => void,
+): void {
+  const namedBy = new Map<string, string>();
+  for (const [key, component] of Object.entries(doc.components)) {
+    const at = ['components', key, 'name'];
+    if (!isComponentName(component.name)) {
+      add('INVALID_COMPONENT_NAME', at, `${JSON.stringify(component.name)} is not PascalCase`);
+    }
+    const first = namedBy.get(component.name);
+    if (first === undefined) namedBy.set(component.name, key);
+    else
+      add('DUPLICATE_COMPONENT_NAME', at, `component ${first} is already named ${component.name}`);
+  }
+
+  for (const [key, component] of Object.entries(doc.components)) {
+    const tree = new Map(walk(doc.nodes, component.root).map((node) => [node.id, node]));
+    const names = new Set<string>();
+    const targets = new Set<string>();
+    component.props.forEach(({ name, target }, i) => {
+      const at = ['components', key, 'props', i];
+      const node = tree.get(target.node);
+      const targetKey = JSON.stringify([target.node, target.field]);
+      let problem: string | undefined;
+      if (!isValidHandlerName(name)) problem = `prop name ${JSON.stringify(name)} is not valid`;
+      else if (names.has(name)) problem = `prop ${name} appears twice`;
+      else if (node === undefined) problem = `prop ${name} targets ${target.node} outside the tree`;
+      else if (!fieldFits(node, target.field)) {
+        problem = `prop ${name}: ${target.node} (${node.kind}) has no ${target.field}`;
+      } else if (targets.has(targetKey)) {
+        problem = `prop ${name} shares its target ${target.node} ${target.field}`;
+      }
+      names.add(name);
+      targets.add(targetKey);
+      if (problem !== undefined) add('INVALID_COMPONENT_PROP', at, problem);
+    });
+  }
+
+  for (const [key, node] of Object.entries(doc.nodes)) {
+    const componentId = localComponentOf(node);
+    const component = componentId === undefined ? undefined : lookup(doc.components, componentId);
+    if (component === undefined) continue;
+    const exposed = new Set(component.props.map((prop) => prop.name));
+    for (const prop of Object.keys(node.props)) {
+      if (!exposed.has(prop)) {
+        add(
+          'UNKNOWN_INSTANCE_PROP',
+          ['nodes', key, 'props', prop],
+          `component ${component.id} does not expose ${prop}`,
+        );
+      }
+    }
+  }
+
+  for (const cycle of findComponentCycles(doc)) {
+    add(
+      'COMPONENT_CYCLE',
+      ['components', cycle[0] as string],
+      `component cycle: ${cycle.join(' → ')}`,
+    );
+  }
 }
 
 export type ParseResult =
