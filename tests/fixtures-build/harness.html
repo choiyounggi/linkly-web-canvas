@@ -1,0 +1,87 @@
+<!doctype html>
+<!--
+  Stands in for the editor around the canvas runtime iframe: the same sandbox,
+  the same URL parameters (editorOrigin, nonce) and the same message checks as
+  apps/editor/src/canvas/runtimeBridge.ts, but no overlay, no selection and no
+  zoom, so a screenshot of the iframe is the document alone. run.ts serves it
+  (page.route) and calls window.loadCanvas with a `load` message it built with
+  the protocol's own message() and checked against loadMessageSchema.
+-->
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>fixtures-build canvas harness</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #fff;
+      }
+      iframe {
+        display: block;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="canvas" title="canvas" sandbox="allow-scripts"></iframe>
+    <script>
+      // How long the canvas may go without a new `rects` before its height counts as settled.
+      const SETTLE_MS = 400;
+      const TIMEOUT_MS = 15000;
+
+      /**
+       * Loads `load` into a fresh runtime at `runtimeUrl`, `width` CSS px wide,
+       * and resolves with the frame height once the iframe is that tall and the
+       * runtime has stopped reporting changes: max(minHeight, contentHeight), as
+       * the editor sizes its frame (CANVAS_MIN_HEIGHT). Rejects on a runtime error.
+       */
+      window.loadCanvas = (runtimeUrl, nonce, width, minHeight, load) =>
+        new Promise((resolve, reject) => {
+          const iframe = document.getElementById('canvas');
+          let height = 0;
+          let settleTimer = 0;
+          const finish = (fn, value) => {
+            clearTimeout(timeout);
+            clearTimeout(settleTimer);
+            window.removeEventListener('message', onMessage);
+            fn(value);
+          };
+          const timeout = setTimeout(
+            () => finish(reject, new Error(`no settled rects after ${TIMEOUT_MS} ms`)),
+            TIMEOUT_MS,
+          );
+          const settle = (contentHeight) => {
+            const next = Math.max(minHeight, contentHeight);
+            if (next !== height) {
+              height = next;
+              iframe.style.height = `${height}px`;
+            }
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(() => finish(resolve, height), SETTLE_MS);
+          };
+          const onMessage = (event) => {
+            if (event.source !== iframe.contentWindow || event.origin !== 'null') return;
+            const data = event.data;
+            if (data === null || typeof data !== 'object' || data.channel !== load.channel) return;
+            if (data.v !== load.v || data.nonce !== nonce) return;
+            if (data.type === 'ready') {
+              iframe.contentWindow.postMessage(load, '*');
+            } else if (data.type === 'rects' && data.loadId === load.loadId) {
+              settle(data.contentHeight);
+            } else if (data.type === 'error') {
+              finish(reject, new Error(`runtime ${data.scope} error: ${data.message}`));
+            }
+          };
+          window.addEventListener('message', onMessage);
+          iframe.style.width = `${width}px`;
+          iframe.style.height = `${minHeight}px`;
+          const url = new URL(runtimeUrl);
+          url.searchParams.set('editorOrigin', window.location.origin);
+          url.searchParams.set('nonce', nonce);
+          iframe.src = url.toString();
+        });
+    </script>
+  </body>
+</html>

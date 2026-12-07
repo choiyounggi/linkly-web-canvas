@@ -88,3 +88,24 @@ jobs:
             packages/style/playwright-report/
             packages/style/test-results/
           retention-days: 7
+
+  fixtures:
+    name: fixtures (generate · install · tsc · build · pixel match)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The root has no Playwright of its own: verify:fixtures uses the editor's copy.
+      - run: pnpm --filter @linkly/editor exec playwright install --with-deps chromium
+      - run: pnpm verify:fixtures
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fixtures-screenshots
+          path: fixtures/out/**/*.png
+          retention-days: 7
