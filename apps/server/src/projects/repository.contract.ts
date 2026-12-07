@@ -2,7 +2,7 @@
 // describeRepositoryContract; the checks go through the HTTP routes (inject)
 // plus the repository directly, so both stores must answer identically.
 import { randomUUID } from 'node:crypto';
-import { applyOps, type CanvasDocument, type Op } from '@linkly/ir';
+import { applyOp, applyOps, type CanvasDocument, type Op } from '@linkly/ir';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
@@ -124,6 +124,120 @@ export function describeRepositoryContract(
       expect(project.version).toBe(5);
       expect(project.document).toEqual(expected);
       expect(JSON.stringify(project.document)).toBe(JSON.stringify(expected));
+    });
+
+    it('stores the component ops (addComponent, setComponent, removeComponent) and reads back the same document', async () => {
+      const { id, doc } = await createProject();
+      const root = Object.values(doc.pages)[0]?.root as string;
+      /** Each op paired with its inverse, applied in order from `start`. */
+      const withInverses = (start: CanvasDocument, ops: Op[]) => {
+        let current = start;
+        const inverses = ops.map((op) => {
+          const result = applyOp(current, op);
+          current = result.doc;
+          return result.inverse;
+        });
+        return { ops, inverses, doc: current };
+      };
+      const text = (nodeId: string, value: string) => ({
+        id: nodeId,
+        kind: 'text' as const,
+        text: value,
+        props: {},
+        layout: { mode: 'none' as const },
+        style: {},
+        children: [],
+      });
+      const first = withInverses(doc, [
+        {
+          t: 'addComponent',
+          component: { id: 'card', name: 'Card', root: 'card_root', props: [] },
+          nodes: [
+            { ...text('card_root', ''), kind: 'frame', layout: { mode: 'free' }, children: ['t'] },
+            text('t', 'Title'),
+          ],
+        },
+        {
+          t: 'setComponent',
+          id: 'card',
+          patch: { name: 'Tile', props: [{ name: 'title', target: { node: 't', field: 'text' } }] },
+        },
+        {
+          t: 'insert',
+          parent: root,
+          index: 0,
+          nodes: [
+            {
+              id: 'inst',
+              kind: 'instance',
+              component: { source: 'local', id: 'card' },
+              props: { title: 'Hello' },
+              layout: { mode: 'none' },
+              style: {},
+              children: [],
+            },
+          ],
+        },
+      ]);
+      const res1 = await append(id, { baseVersion: 0, ops: first.ops, inverses: first.inverses });
+      expect(res1.json()).toEqual({ version: 3 });
+      const afterFirst = await getProject(id);
+      expect(afterFirst.document).toEqual(first.doc);
+      expect(afterFirst.document.components['card']?.props).toHaveLength(1);
+
+      const second = withInverses(first.doc, [
+        { t: 'remove', id: 'inst' },
+        { t: 'removeComponent', id: 'card' },
+      ]);
+      const res2 = await append(id, { baseVersion: 3, ops: second.ops, inverses: second.inverses });
+      expect(res2.json()).toEqual({ version: 5 });
+      const afterSecond = await getProject(id);
+      expect(afterSecond.document).toEqual(second.doc);
+      expect(afterSecond.document).toEqual(doc);
+    });
+
+    it('rejects removeComponent while an instance exists with 422 COMPONENT_IN_USE', async () => {
+      const { id, doc } = await createProject();
+      const root = Object.values(doc.pages)[0]?.root as string;
+      const addC: Op = {
+        t: 'addComponent',
+        component: { id: 'c', name: 'C', root: 'c_root', props: [] },
+        nodes: [
+          {
+            id: 'c_root',
+            kind: 'frame',
+            props: {},
+            layout: { mode: 'free' },
+            style: {},
+            children: [],
+          },
+        ],
+      };
+      const ops: Op[] = [
+        addC,
+        {
+          t: 'insert',
+          parent: root,
+          index: 0,
+          nodes: [
+            {
+              id: 'i',
+              kind: 'instance',
+              component: { source: 'local', id: 'c' },
+              props: {},
+              layout: { mode: 'none' },
+              style: {},
+              children: [],
+            },
+          ],
+        },
+        { t: 'removeComponent', id: 'c' },
+      ];
+      const inverses: Op[] = [{ t: 'removeComponent', id: 'c' }, { t: 'remove', id: 'i' }, addC];
+      const res = await append(id, { baseVersion: 0, ops, inverses });
+      expect(res.statusCode).toBe(422);
+      expect(res.json()).toEqual({ error: 'INVALID_OP', code: 'COMPONENT_IN_USE' });
+      expect((await getProject(id)).version).toBe(0);
     });
 
     it('answers 409 with the current version for a stale baseVersion and stores nothing', async () => {

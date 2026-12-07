@@ -1,4 +1,10 @@
-import { findParent, type CanvasNode, type Op } from '@linkly/ir';
+import {
+  createSequentialIdGenerator,
+  findParent,
+  planExtractComponent,
+  type CanvasNode,
+  type Op,
+} from '@linkly/ir';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createEditorStore, type EditorState } from './editorStore';
@@ -23,6 +29,35 @@ describe('updateParentIndexForOps', () => {
     expect(() => updateParentIndexForOps(new Map(), [{ t: 'remove', id: 'a' }], [])).toThrow(
       '1 ops but 0 inverses',
     );
+  });
+
+  it('follows a component extract (addComponent, removes, insert) and its undo', () => {
+    const store = createEditorStore({ doc: smallDocument() });
+    const ops = planExtractComponent(store.getState().doc, {
+      ids: ['a', 'b'],
+      name: 'Pair',
+      expose: [],
+      newId: createSequentialIdGenerator(),
+    });
+    expect(store.getState().dispatch(ops)).toEqual({ ok: true });
+    const expectIndexMatchesDoc = (ids: readonly string[]) => {
+      const { doc, getParent } = store.getState();
+      for (const id of ids) {
+        const expected = Object.hasOwn(doc.nodes, id) ? findParent(doc, id) : undefined;
+        expect(getParent(id), `parent of ${id}`).toBe(expected);
+      }
+    };
+    const afterExtract = Object.keys(store.getState().doc.nodes);
+    // Ids: c_1 component; n_1 copy of a, n_2 copy of a1, n_3 copy of b, n_4 root, n_5 instance.
+    expect(store.getState().getParent('n_1')).toBe('n_4');
+    expect(store.getState().getParent('n_2')).toBe('n_1');
+    expect(store.getState().getParent('n_4')).toBeUndefined();
+    expect(store.getState().getParent('n_5')).toBe('root');
+    expectIndexMatchesDoc([...afterExtract, 'a', 'a1', 'b']);
+    store.getState().undo();
+    expectIndexMatchesDoc([...afterExtract, 'a', 'a1', 'b']);
+    expect(store.getState().getParent('n_1')).toBeUndefined();
+    expect(store.getState().getParent('a1')).toBe('a');
   });
 });
 
