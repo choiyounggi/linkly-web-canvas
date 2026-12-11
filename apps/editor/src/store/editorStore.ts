@@ -34,6 +34,38 @@ export const surfaceIn = (doc: CanvasDocument, surface: Surface): Surface =>
     ? PAGE_SURFACE
     : surface;
 
+/** Axis name → option: the variant of the shown original the inspector edits and the canvas shows. */
+export type VariantTarget = Readonly<Record<string, string>>;
+
+/**
+ * What is left of `target` on `surface` of `doc`: only the axes the shown
+ * component still has with options it still has; null when nothing is left
+ * or a page is shown. `writeAxis` stays when it is left, else it becomes the
+ * last axis left (the one chosen most recently). The same objects when
+ * nothing changed.
+ */
+export function keptVariantTarget(
+  doc: CanvasDocument,
+  surface: Surface,
+  target: VariantTarget | null,
+  writeAxis: string | null,
+): { variantTarget: VariantTarget | null; variantWriteAxis: string | null } {
+  if (target === null) return { variantTarget: null, variantWriteAxis: null };
+  const shown = surfaceIn(doc, surface);
+  const axes = shown.kind === 'component' ? (doc.components[shown.id]?.variants ?? []) : [];
+  const kept = Object.entries(target).filter(([axis, option]) =>
+    axes.some((def) => def.name === axis && def.options.includes(option)),
+  );
+  if (kept.length === 0) return { variantTarget: null, variantWriteAxis: null };
+  const variantTarget =
+    kept.length === Object.keys(target).length ? target : Object.fromEntries(kept);
+  const variantWriteAxis =
+    writeAxis !== null && Object.hasOwn(variantTarget, writeAxis)
+      ? writeAxis
+      : (kept.at(-1) as [string, string])[0];
+  return { variantTarget, variantWriteAxis };
+}
+
 /** The root node `surface` shows: the component's root, else the first page's. Null with no page. */
 export function surfaceRootId(doc: CanvasDocument, surface: Surface): NodeId | null {
   const shown = surfaceIn(doc, surface);
@@ -99,6 +131,17 @@ export interface EditorState {
    * bindInteractionStateToSelection, when the primary selection changes).
    */
   interactionState: InteractionState | null;
+  /**
+   * While a component's original is shown: the option chosen per axis (in
+   * the order they were chosen) that the canvas previews and the inspector's
+   * style section edits; null: every variant (the base style). Not in the
+   * history. Back to null when the surface changes or the breakpoint leaves
+   * desktop; an axis or option the component no longer has drops out of it.
+   * Never set together with `interactionState` (the IR cannot combine them).
+   */
+  variantTarget: VariantTarget | null;
+  /** The axis of `variantTarget` style edits go into; null exactly when it is null. */
+  variantWriteAxis: string | null;
 
   dispatch: (opOrOps: Op | readonly Op[], options?: DispatchOptions) => StoreResult;
   beginTransaction: (label: string) => StoreResult;
@@ -109,8 +152,20 @@ export interface EditorState {
   /** Replaces the document, clears history and any transaction, resets docVersion to 0. */
   loadDocument: (doc: CanvasDocument) => void;
   setBreakpoint: (breakpoint: Breakpoint) => void;
-  /** False (and no change) for a state while the breakpoint is not desktop: states are desktop-only. */
+  /**
+   * False (and no change) for a state while the breakpoint is not desktop
+   * (states are desktop-only) or a variant is targeted.
+   */
   setInteractionState: (state: InteractionState | null) => boolean;
+  /**
+   * Chooses `option` on `axis` of the shown component (it becomes the axis
+   * style edits go into), or with null leaves that axis to every variant.
+   * Choosing clears `interactionState`. False (and no change) on a page, off
+   * desktop, or for an axis or option the component lacks.
+   */
+  setVariantTarget: (axis: string, option: string | null) => boolean;
+  /** Makes `axis`, already in `variantTarget`, the one style edits go into; false otherwise. */
+  setVariantWriteAxis: (axis: string) => boolean;
   /** Shows `surface`; false (and no change) for a component the doc lacks or during a transaction. */
   setSurface: (surface: Surface) => boolean;
   /** O(1). Undefined for page and component roots and for unknown ids. */
@@ -163,9 +218,23 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       }
     };
 
-    /** `surface`, and the base style again when it is another surface. */
+    /** `surface`, and the base style of every variant again when it is another surface. */
     const surfaceChange = (surface: Surface): Partial<EditorState> =>
-      sameSurface(surface, get().surface) ? { surface } : { surface, interactionState: null };
+      sameSurface(surface, get().surface)
+        ? { surface }
+        : { surface, interactionState: null, variantTarget: null, variantWriteAxis: null };
+
+    /** `change` for `doc`, with the variant target it leaves valid (keptVariantTarget). */
+    const withKeptTarget = (
+      doc: CanvasDocument,
+      change: Partial<EditorState>,
+    ): Partial<EditorState> => {
+      const after = { ...get(), ...change };
+      return {
+        ...change,
+        ...keptVariantTarget(doc, after.surface, after.variantTarget, after.variantWriteAxis),
+      };
+    };
 
     /**
      * Applies `ops` to the current doc. On success the doc, docVersion and
@@ -195,8 +264,14 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       updateParentIndexForOps(parentIndex, ops, result.inverses);
       const nextVersion = docVersion + 1;
       const next = { ...extra(result.inverses, true), doc: result.doc, docVersion: nextVersion };
-      // The shown component may be gone (removeComponent, an undone extract).
-      set({ ...next, ...surfaceChange(surfaceIn(result.doc, next.surface ?? get().surface)) });
+      // The shown component may be gone (removeComponent, an undone extract), or the axis
+      // or option the variant target names (an axis removed, an option renamed).
+      set(
+        withKeptTarget(result.doc, {
+          ...next,
+          ...surfaceChange(surfaceIn(result.doc, next.surface ?? get().surface)),
+        }),
+      );
       // Copies, so a listener that mutates its event cannot corrupt the history.
       notify({ ops: [...ops], inverses: [...result.inverses], source, docVersion: nextVersion });
       return ok;
@@ -211,6 +286,8 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       breakpoint: 'desktop',
       surface: PAGE_SURFACE,
       interactionState: null,
+      variantTarget: null,
+      variantWriteAxis: null,
 
       dispatch: (opOrOps, dispatchOptions = {}) => {
         const ops: Op[] = Array.isArray(opOrOps) ? [...opOrOps] : [opOrOps as Op];
@@ -288,23 +365,60 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
 
       loadDocument: (doc) => {
         parentIndex = buildParentIndex(doc);
-        set({
-          doc,
-          docVersion: 0,
-          undoStack: [],
-          redoStack: [],
-          transaction: null,
-          ...surfaceChange(surfaceIn(doc, get().surface)),
-        });
+        set(
+          withKeptTarget(doc, {
+            doc,
+            docVersion: 0,
+            undoStack: [],
+            redoStack: [],
+            transaction: null,
+            ...surfaceChange(surfaceIn(doc, get().surface)),
+          }),
+        );
       },
 
       setBreakpoint: (breakpoint) => {
-        set(breakpoint === 'desktop' ? { breakpoint } : { breakpoint, interactionState: null });
+        set(
+          breakpoint === 'desktop'
+            ? { breakpoint }
+            : { breakpoint, interactionState: null, variantTarget: null, variantWriteAxis: null },
+        );
       },
 
       setInteractionState: (interactionState) => {
-        if (interactionState !== null && get().breakpoint !== 'desktop') return false;
+        if (interactionState !== null) {
+          if (get().breakpoint !== 'desktop' || get().variantTarget !== null) return false;
+        }
         if (get().interactionState !== interactionState) set({ interactionState });
+        return true;
+      },
+
+      setVariantTarget: (axis, option) => {
+        const { doc, surface, breakpoint, variantTarget, variantWriteAxis } = get();
+        if (surface.kind !== 'component') return false;
+        const def = doc.components[surface.id]?.variants?.find((each) => each.name === axis);
+        if (def === undefined) return false;
+        const rest = Object.fromEntries(
+          Object.entries(variantTarget ?? {}).filter(([name]) => name !== axis),
+        );
+        if (option === null) {
+          set(withKeptTarget(doc, { variantTarget: rest, variantWriteAxis }));
+          return true;
+        }
+        if (breakpoint !== 'desktop' || !def.options.includes(option)) return false;
+        // Last in the record: the axis chosen most recently.
+        set({
+          variantTarget: { ...rest, [axis]: option },
+          variantWriteAxis: axis,
+          interactionState: null,
+        });
+        return true;
+      },
+
+      setVariantWriteAxis: (axis) => {
+        const { variantTarget } = get();
+        if (variantTarget === null || !Object.hasOwn(variantTarget, axis)) return false;
+        set({ variantWriteAxis: axis });
         return true;
       },
 

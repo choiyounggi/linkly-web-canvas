@@ -4,6 +4,7 @@ import {
   CanvasRenderer,
   createDocumentSource,
   type ForcedState,
+  type VariantChoice,
   type WritableDocumentSource,
 } from '@linkly/renderer';
 import { flushSync } from 'react-dom';
@@ -100,6 +101,8 @@ export function startRuntime({
   let rootId: NodeId | null = null;
   /** The state preview the editor asked for; the renderer marks that node while it draws it. */
   let forcedState: ForcedState | null = null;
+  /** The variant preview the editor asked for; the renderer applies it to a component original. */
+  let variantPreview: VariantChoice | null = null;
   let docVersion = 0;
   /** The loadId of the last load (0 before any). */
   let loadId = 0;
@@ -157,6 +160,7 @@ export function startRuntime({
             rootId={rootId}
             extraCss={extraCss}
             forcedState={forcedState}
+            variantPreview={variantPreview}
             onNodeError={({ nodeId, error }) => {
               post({
                 type: 'error',
@@ -247,6 +251,12 @@ export function startRuntime({
         forcedState =
           msg.id === null || msg.state === null ? null : { id: msg.id, state: msg.state };
         render();
+        return;
+      case 'previewVariant':
+        variantPreview = msg.choice;
+        render();
+        // Another option can change sizes (padding, width): the overlay needs the new boxes.
+        reporter.requestFull();
         return;
     }
   };

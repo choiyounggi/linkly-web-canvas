@@ -8,13 +8,15 @@ import type {
   ComponentPropDef,
   Op,
   StyleKey,
+  VariantDef,
 } from '@linkly/ir';
-import { findInstances } from '@linkly/ir';
+import { findInstances, isVariantValue } from '@linkly/ir';
 import { useId } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { detachErrorStore, detachInstance } from '../components/componentActions';
 import { detachBlockReason } from '../components/componentModel';
+import { isEffectivelyLocked } from '../model/nodeModel';
 import { selectionStore } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStore, useEditorStoreApi } from '../store';
@@ -67,6 +69,18 @@ export function LocalInstanceSection({
           원본 편집
         </button>
       </div>
+      {(component.variants ?? []).length > 0 && (
+        <div
+          className={styles.field}
+          role="group"
+          aria-label="변형"
+          data-testid="instance-variants"
+        >
+          {(component.variants ?? []).map((axis) => (
+            <VariantValueField key={axis.name} node={node} axis={axis} dispatch={dispatch} />
+          ))}
+        </div>
+      )}
       {component.props.length === 0 ? (
         <p className={styles.hint}>밖에서 바꿀 수 있는 값이 없습니다</p>
       ) : (
@@ -76,6 +90,54 @@ export function LocalInstanceSection({
       )}
       <DetachButton node={node} />
     </section>
+  );
+}
+
+/**
+ * The option this instance uses on `axis`: 기본(<default>) when it has no
+ * value of its own (choosing it removes the value), else the value.
+ */
+function VariantValueField({
+  node,
+  axis,
+  dispatch,
+}: {
+  node: CanvasNode;
+  axis: VariantDef;
+  dispatch: (op: Op) => void;
+}) {
+  const id = useId();
+  const allowed = useEditingAllowed();
+  const locked = useEditorStore((state) =>
+    isEffectivelyLocked(state.doc.nodes, state.getParent, node.id),
+  );
+  const value = Object.hasOwn(node.props, axis.name) ? node.props[axis.name] : undefined;
+  const current = isVariantValue(axis, value) ? value : '';
+  return (
+    <Field field={`variant.${axis.name}`} label={axis.name} htmlFor={id}>
+      <select
+        id={id}
+        className={styles.input}
+        value={current}
+        disabled={!allowed || locked}
+        title={locked ? '잠긴 인스턴스입니다' : undefined}
+        onChange={(event) => {
+          const option = event.target.value;
+          dispatch({
+            t: 'setProps',
+            id: node.id,
+            patch: { [axis.name]: option === '' ? null : option },
+          });
+        }}
+      >
+        <option value="">{`기본(${axis.default})`}</option>
+        {axis.options.map((option) => (
+          <option key={option} value={option}>
+            {option}
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }
 

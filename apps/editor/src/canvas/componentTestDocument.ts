@@ -73,3 +73,29 @@ export function nestedDocument(): CanvasDocument {
   doc.components['cmp_leaf'] = { id: 'cmp_leaf', name: 'Leaf', root: 'leaf', props: [] };
   return doc;
 }
+
+/**
+ * componentDocument with UserRow's axes size (sm, md, lg; default md) and
+ * tone (light, dark; default light). `row` has a background on size lg and
+ * on tone dark; inst2 chooses size lg.
+ */
+export function variantDocument(): CanvasDocument {
+  const doc = componentDocument();
+  doc.components['cmp_row'] = {
+    ...doc.components['cmp_row']!,
+    variants: [
+      { name: 'size', options: ['sm', 'md', 'lg'], default: 'md' },
+      { name: 'tone', options: ['light', 'dark'], default: 'light' },
+    ],
+  };
+  doc.nodes['row'] = {
+    ...doc.nodes['row']!,
+    style: { background: '#ffffff', color: '#111111' },
+    variantStyles: {
+      size: { lg: { background: '#00ff00' } },
+      tone: { dark: { background: '#000000', color: '#eeeeee' } },
+    },
+  };
+  doc.nodes['inst2'] = { ...doc.nodes['inst2']!, props: { title: 'Bob', size: 'lg' } };
+  return doc;
+}

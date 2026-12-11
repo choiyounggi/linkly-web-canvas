@@ -1,10 +1,13 @@
 import {
+  isVariantValue,
   resolveInstance,
+  variantStyleOf,
   type CanvasDocument,
   type CanvasNode,
   type ComponentDef,
   type Layout,
   type NodeId,
+  type Style,
 } from '@linkly/ir';
 import { BASE_CSS, compileNodeCss, StyleError, tokensToCss } from '@linkly/style';
 import { lookup } from './values';
@@ -100,12 +103,22 @@ function scoped(css: string, cls: string, scope: string): string {
 }
 
 /**
+ * `own`'s rules (base, states, breakpoints) compiled with `style` in place of
+ * its base style, under its own class: placed after its own rules (or scoped
+ * by an instance) they win over them one for one.
+ */
+const compileWithStyle = (doc: CanvasDocument, own: CanvasNode, style: Style): string =>
+  compileNodeCss({ ...doc, nodes: { ...doc.nodes, [own.id]: { ...own, style } } }, own.id, {
+    className: nodeClassName(own.id),
+    forceStateAttribute: true,
+  });
+
+/**
  * `.lc-<instance> .lc-<node>` rules for each component node whose style the
  * instance changes (overrides, or the variant styles of its chosen options):
- * the node's own rules (base, states, breakpoints) compiled with the
- * resolved style in place of its base style, so within the instance they
- * win over the node's own rules one for one. A target whose resolved style
- * is its own style gets no rule.
+ * the node's rules compiled with the resolved style (compileWithStyle), so
+ * within the instance they win over the node's own rules one for one. A
+ * target whose resolved style is its own style gets no rule.
  */
 function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: NodeId[]): string {
   const scope = nodeClassName(instance.id);
@@ -121,22 +134,44 @@ function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: No
     const own = lookup(doc.nodes, id);
     const style = lookup(resolved.nodes, id)?.style;
     if (own === undefined || style === undefined || style === own.style) continue;
-    const nodes = { ...doc.nodes, [id]: { ...own, style } };
-    const cls = nodeClassName(id);
-    const css = compileNodeCss({ ...doc, nodes }, id, {
-      className: cls,
-      forceStateAttribute: true,
-    });
-    if (css !== '') out.push(scoped(css, cls, `.${scope}`));
+    const css = compileWithStyle(doc, own, style);
+    if (css !== '') out.push(scoped(css, nodeClassName(id), `.${scope}`));
   }
   return out.join('\n');
 }
+
+/** Axis name → option: the variant a component original is previewed in. */
+export type VariantChoice = Readonly<Record<string, string>>;
+
+/** Rules for one node of a previewed original; recompiled when any of `deps` changes. */
+type PreviewEntry = OverrideEntry;
+
+/**
+ * The option `choice` gives each of `def`'s axes, in axis order: its value
+ * when it is one of the axis's options, else the default, as resolveInstance
+ * does for an instance's values.
+ */
+const choiceOf = (def: ComponentDef, choice: VariantChoice): Map<string, string> =>
+  new Map(
+    (def.variants ?? []).map((axis) => {
+      const value = Object.hasOwn(choice, axis.name) ? choice[axis.name] : undefined;
+      return [axis.name, isVariantValue(axis, value) ? value : axis.default];
+    }),
+  );
+
+/** The component whose original `rootId` is, if any. */
+const componentAt = (doc: CanvasDocument, rootId: NodeId): ComponentDef | undefined =>
+  Object.values(doc.components).find((def) => def.root === rootId);
 
 /**
  * Builds the canvas stylesheet: BASE_CSS, extra CSS, token variables, then
  * each node reachable from the root in tree order (a local instance's
  * component subtree right after the instance), then the override rules of
- * each local instance reached (an error there is the instance's). A node's
+ * each local instance reached (an error there is the instance's), then, when
+ * `preview` is given and `rootId` is a component's root, the rules of that
+ * original's variant-styled nodes in the previewed options (an error there is
+ * the node's; reused while the node, its parent's layout, the component, the
+ * tokens and the options are the same). A node's
  * CSS is reused while its node object, its parent's layout object and the
  * tokens object are the same; an instance's overrides while it (its values),
  * its component (its axes) and the targets' entries (their variant styles)
@@ -148,6 +183,7 @@ function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: No
 export function createCssCache() {
   let entries = new Map<NodeId, Entry>();
   let overrides = new Map<NodeId, OverrideEntry>();
+  let previews = new Map<NodeId, PreviewEntry>();
   let tokenEntry: { tokens: CanvasDocument['tokens']; css: string; error: NodeError | undefined };
 
   const compileTokens = (tokens: CanvasDocument['tokens']) => {
@@ -176,7 +212,12 @@ export function createCssCache() {
   };
 
   return {
-    build(doc: CanvasDocument, rootId: NodeId, extraCss: string): CssBuild {
+    build(
+      doc: CanvasDocument,
+      rootId: NodeId,
+      extraCss: string,
+      preview: VariantChoice | null = null,
+    ): CssBuild {
       if (tokenEntry === undefined || tokenEntry.tokens !== doc.tokens) {
         tokenEntry = compileTokens(doc.tokens);
       }
@@ -186,6 +227,7 @@ export function createCssCache() {
       if (isNameCollision(tokenEntry.error)) {
         entries = new Map();
         overrides = new Map();
+        previews = new Map();
         return { css: parts.filter((part) => part !== '').join('\n'), errors };
       }
 
@@ -258,6 +300,39 @@ export function createCssCache() {
         else parts.push(entry.css);
       }
       overrides = nextOverrides;
+
+      // Last, so a previewed node's rules win over its own of equal specificity.
+      const nextPreviews = new Map<NodeId, PreviewEntry>();
+      const def = preview === null ? undefined : componentAt(doc, rootId);
+      if (preview !== null && def !== undefined) {
+        const chosen = choiceOf(def, preview);
+        for (const id of variantStyled(doc, def)) {
+          const own = next.get(id)?.node;
+          if (own === undefined) continue;
+          const deps = [own, next.get(id)?.parentLayout, def, doc.tokens, ...chosen.values()];
+          let entry = previews.get(id);
+          if (entry === undefined || !sameDeps(entry.deps, deps)) {
+            try {
+              const style = variantStyleOf(
+                own,
+                def.variants ?? [],
+                (axis) => chosen.get(axis.name) ?? axis.default,
+              );
+              entry = {
+                deps,
+                css: style === own.style ? '' : compileWithStyle(doc, own, style),
+                error: undefined,
+              };
+            } catch (error) {
+              entry = { deps, css: '', error: { nodeId: id, error } };
+            }
+          }
+          nextPreviews.set(id, entry);
+          if (entry.error) errors.push(entry.error);
+          else parts.push(entry.css);
+        }
+      }
+      previews = nextPreviews;
       return { css: parts.filter((part) => part !== '').join('\n'), errors };
     },
   };

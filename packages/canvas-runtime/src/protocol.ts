@@ -172,6 +172,18 @@ export const forceStateMessageSchema = z.strictObject({
   state: interactionStateSchema.nullable(),
 });
 
+/**
+ * Draws the component original being shown with these options (axis name →
+ * option), as an instance choosing them would look; an axis left out uses
+ * its default. null draws the base style. Kept across document changes until
+ * the next previewVariant; ignored while the root is not a component's.
+ */
+export const previewVariantMessageSchema = z.strictObject({
+  ...envelope,
+  type: z.literal('previewVariant'),
+  choice: z.record(z.string().min(1), z.string().min(1)).nullable(),
+});
+
 export const editorMessageSchema = z.discriminatedUnion('type', [
   loadMessageSchema,
   applyOpsMessageSchema,
@@ -180,6 +192,7 @@ export const editorMessageSchema = z.discriminatedUnion('type', [
   startTextEditMessageSchema,
   cancelTextEditMessageSchema,
   forceStateMessageSchema,
+  previewVariantMessageSchema,
 ]);
 export type EditorMessage = z.infer<typeof editorMessageSchema>;
 

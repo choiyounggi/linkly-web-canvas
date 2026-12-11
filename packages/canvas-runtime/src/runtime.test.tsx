@@ -536,6 +536,73 @@ describe('forceState', () => {
   });
 });
 
+describe('previewVariant', () => {
+  /** Component Tag (t-root with a size axis: lg is 300 wide) shown as the root. */
+  const loadedOriginal = () => {
+    const ctx = setup();
+    const doc = {
+      ...docOf([
+        frame('root'),
+        {
+          ...frame('t-root'),
+          style: { width: 100 },
+          variantStyles: { size: { lg: { width: 300 } } },
+        },
+      ]),
+      components: {
+        tag: {
+          id: 'tag',
+          name: 'Tag',
+          root: 't-root',
+          props: [],
+          variants: [{ name: 'size', options: ['sm', 'lg'], default: 'sm' }],
+        },
+      },
+    };
+    ctx.send({ type: 'load', doc, rootId: 't-root', docVersion: 0, loadId: 1 });
+    const width = () =>
+      getComputedStyle(ctx.container.querySelector<HTMLElement>('[data-lc-id="t-root"]')!).width;
+    return { ...ctx, width };
+  };
+
+  it('draws the original in the chosen option until null', () => {
+    const { send, width } = loadedOriginal();
+    expect(width()).toBe('100px');
+    send({ type: 'previewVariant', choice: { size: 'lg' } });
+    expect(width()).toBe('300px');
+    send({ type: 'previewVariant', choice: null });
+    expect(width()).toBe('100px');
+  });
+
+  it('keeps the preview through applyOps', () => {
+    const { send, width } = loadedOriginal();
+    send({ type: 'previewVariant', choice: { size: 'lg' } });
+    send({
+      type: 'applyOps',
+      ops: [
+        {
+          t: 'setStyle',
+          id: 't-root',
+          variant: { axis: 'size', option: 'lg' },
+          patch: { width: 250 },
+        },
+      ],
+      docVersion: 1,
+    });
+    expect(width()).toBe('250px');
+  });
+
+  it('refuses a choice that is not a record of names, keeping the previous preview', () => {
+    const { deliver, send, width, ofType } = loadedOriginal();
+    send({ type: 'previewVariant', choice: { size: 'lg' } });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    deliver(message({ type: 'previewVariant', choice: { size: 3 } } as never));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(ofType('error')).toEqual([expect.objectContaining({ scope: 'message' })]);
+    expect(width()).toBe('300px');
+  });
+});
+
 describe('local instances', () => {
   const text = (id: string, value: string): CanvasNode => ({
     id,

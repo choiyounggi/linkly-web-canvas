@@ -82,6 +82,8 @@ export function createRuntimeBridge({
   const pendingHits = new Map<number, (nodeIds: NodeId[]) => void>();
   /** The state preview the runtime has (none when it starts). */
   let sentForce: { id: NodeId; state: InteractionState } | null = null;
+  /** The variant preview the runtime has, as JSON ('null' when it starts: the base style). */
+  let sentPreview = 'null';
 
   canvasStore.setState(initialCanvasState());
 
@@ -111,6 +113,20 @@ export function createRuntimeBridge({
     if (next?.id === sentForce?.id && next?.state === sentForce?.state) return;
     sentForce = next;
     post({ type: 'forceState', id: next?.id ?? null, state: next?.state ?? null });
+  };
+
+  /**
+   * Tells the runtime which variant of the shown original to draw, once per
+   * change: the store's variantTarget on a component surface (an axis it
+   * leaves out is drawn in its default), null (the base style) on a page.
+   */
+  const syncPreview = (): void => {
+    const { surface, variantTarget } = store.getState();
+    const choice = surface.kind === 'component' ? variantTarget : null;
+    const json = JSON.stringify(choice);
+    if (json === sentPreview) return;
+    sentPreview = json;
+    post({ type: 'previewVariant', choice: choice === null ? null : { ...choice } });
   };
 
   const readyTimer = win.setTimeout(() => {
@@ -149,6 +165,8 @@ export function createRuntimeBridge({
         // A runtime that (re)starts has no preview, whatever went to the one before.
         sentForce = null;
         syncForce();
+        sentPreview = 'null';
+        syncPreview();
         return;
       case 'needLoad':
         if (ready) load();
@@ -223,6 +241,7 @@ export function createRuntimeBridge({
     post({ type: 'applyOps', ops: event.ops, docVersion: event.docVersion });
     sentDoc = store.getState().doc;
     syncRoot();
+    syncPreview();
   });
 
   const stopStore = store.subscribe((state, previous) => {
@@ -232,12 +251,15 @@ export function createRuntimeBridge({
     // event and resets docVersion to 0: send the new one whole.
     if (state.docVersion === 0 && state.doc !== sentDoc) {
       load();
+      syncPreview();
       return;
     }
     // Another surface over the doc the runtime has (setSurface, an undo that
     // changes nothing). When ops changed the doc too, their event comes right
     // after this and sends the root after them, so the runtime has the nodes first.
     if (state.surface !== previous.surface && state.doc === sentDoc) syncRoot();
+    // Likewise the preview: after the ops that renamed or removed what it names.
+    if (state.doc === sentDoc) syncPreview();
   });
 
   return {
