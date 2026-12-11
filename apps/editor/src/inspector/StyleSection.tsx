@@ -138,6 +138,8 @@ export function StyleSection({
       tokens={tokens}
       onChange={(value) => set(spec.key, value)}
       target={state ?? breakpoint}
+      // On a state tab a binding shown from the base style cannot be removed from here.
+      bindReadOnly={state !== null && layer?.[spec.key] === undefined}
       {...(spec.tokenKind !== undefined && { tokenKind: spec.tokenKind })}
       {...override(spec.key)}
     />

@@ -785,6 +785,29 @@ describe('state tabs', () => {
     expect(fieldEl('style.background').dataset['overridden']).toBeUndefined();
   });
 
+  it('shows a base-style data binding read-only on a state tab, removable on 기본', async () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ style: { background: { bind: 'theme.bg' } } });
+    const { store, dispatch, user } = setup({ doc });
+    act(() => {
+      store.getState().setInteractionState('hover');
+    });
+    const background = fieldEl('style.background');
+    expect(within(background).getByTestId('inspector-chip').textContent).toBe('데이터: theme.bg');
+    expect(within(background).queryByRole('button', { name: /연결 해제/ })).toBeNull();
+    // Other fields still write the state layer.
+    await typeInto(user, 'style.color', '#00ff00{Enter}');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setStyle', id: 'w', state: 'hover', patch: { color: '#00ff00' } },
+    ]);
+    act(() => {
+      store.getState().setInteractionState(null);
+    });
+    expect(
+      within(fieldEl('style.background')).getByRole('button', { name: /연결 해제/ }),
+    ).toBeTruthy();
+  });
+
   it('기본값으로 removes the key from the state layer only', async () => {
     const { store, dispatch, user } = setup({ doc: hoverDoc() });
     act(() => {

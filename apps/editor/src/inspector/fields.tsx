@@ -139,7 +139,10 @@ export function CheckboxField({
   );
 }
 
-/** A value shown as a chip (a token or a data binding) with the button that removes it. */
+/**
+ * A value shown as a chip (a token or a data binding) with the button that
+ * removes it; without `onAction` the chip is read-only and has no button.
+ */
 export function Chip({
   text,
   warning,
@@ -151,7 +154,7 @@ export function Chip({
   warning?: string | undefined;
   action: string;
   actionLabel: string;
-  onAction: () => void;
+  onAction?: (() => void) | undefined;
 }) {
   const disabled = !useEditingAllowed();
   return (
@@ -160,15 +163,17 @@ export function Chip({
         {text}
         {warning !== undefined && <span className={styles.warning}> · {warning}</span>}
       </span>
-      <button
-        type="button"
-        className={styles.smallButton}
-        disabled={disabled}
-        aria-label={actionLabel}
-        onClick={onAction}
-      >
-        {action}
-      </button>
+      {onAction !== undefined && (
+        <button
+          type="button"
+          className={styles.smallButton}
+          disabled={disabled}
+          aria-label={actionLabel}
+          onClick={onAction}
+        >
+          {action}
+        </button>
+      )}
     </div>
   );
 }
@@ -297,6 +302,8 @@ interface ValueFieldProps<T> {
   overrideNote?: string;
   /** Where `onChange` writes beyond the node; see CommitInput. */
   target?: string;
+  /** A data binding is shown without 연결 해제 (it lives in a layer this field does not edit). */
+  bindReadOnly?: boolean;
 }
 
 /**
@@ -316,6 +323,7 @@ export function ValueField<T>({
   onReset,
   overrideNote,
   target,
+  bindReadOnly = false,
 }: ValueFieldProps<T>) {
   const id = useId();
   const resetProps = {
@@ -331,7 +339,7 @@ export function ValueField<T>({
           text={`데이터: ${value.bind}`}
           action="연결 해제"
           actionLabel={`${label} 데이터 연결 해제`}
-          onAction={() => onChange(null)}
+          onAction={bindReadOnly ? undefined : () => onChange(null)}
         />
       </Field>
     );

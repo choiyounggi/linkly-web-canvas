@@ -418,6 +418,23 @@ describe('surface', () => {
     expect(state().interactionState).toBeNull();
   });
 
+  it('goes back to the base style when one component original gives way to another', () => {
+    const { state, id } = withLabelComponent();
+    const ops = planExtractComponent(state().doc, {
+      ids: ['b'],
+      name: 'Box',
+      expose: [],
+      newId: createId,
+    });
+    expect(state().dispatch(ops)).toEqual({ ok: true });
+    const other = Object.keys(state().doc.components).find((key) => key !== id)!;
+    expect(other).toBeDefined();
+    expect(state().setSurface({ kind: 'component', id })).toBe(true);
+    state().setInteractionState('hover');
+    expect(state().setSurface({ kind: 'component', id: other })).toBe(true);
+    expect(state().interactionState).toBeNull();
+  });
+
   it('resets the state on a loadDocument that leaves the shown component, not on one that keeps it', () => {
     const { state, id } = withLabelComponent();
     state().setSurface({ kind: 'component', id });

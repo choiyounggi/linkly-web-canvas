@@ -437,6 +437,27 @@ describe('state preview (forceState)', () => {
     ]);
   });
 
+  it('clears the preview when another node joins the selection with the same primary', () => {
+    ready();
+    store.getState().setInteractionState('hover');
+    selection.getState().select(['b', 'a']);
+    expect(forces()).toEqual([
+      ['a', 'hover'],
+      [null, null],
+    ]);
+  });
+
+  it('sends the preview again to a runtime that sends ready again', () => {
+    ready();
+    store.getState().setInteractionState('hover');
+    ready();
+    expect(types()).toEqual(['load', 'forceState', 'load', 'forceState']);
+    expect(forces()).toEqual([
+      ['a', 'hover'],
+      ['a', 'hover'],
+    ]);
+  });
+
   it('sends nothing before ready, nothing without a selection, and the state on ready', () => {
     store.getState().setInteractionState('disabled');
     expect(forces()).toEqual([]);

@@ -126,15 +126,16 @@ export function bindSelectionToDocument(
 
 /**
  * Puts `editor` back on the base style whenever the primary selection (the
- * last selected id) changes, so a state tab never carries over to another
- * node. Returns the function that stops it.
+ * last selected id) changes or the selection is no longer exactly one node,
+ * so a state tab never carries over to another node and never outlives the
+ * tabs (which only a single selection shows). Returns the function that stops it.
  */
 export function bindInteractionStateToSelection(
   selection: SelectionStore,
   editor: EditorStore,
 ): () => void {
   return selection.subscribe((state, previous) => {
-    if (state.selected.at(-1) !== previous.selected.at(-1)) {
+    if (state.selected.length !== 1 || state.selected.at(-1) !== previous.selected.at(-1)) {
       editor.getState().setInteractionState(null);
     }
   });

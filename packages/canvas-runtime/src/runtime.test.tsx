@@ -502,6 +502,16 @@ describe('forceState', () => {
     expect(forced()).toEqual([['b1', 'active']]);
   });
 
+  it('clears when either the id or the state is null', () => {
+    const { send, forced } = loaded();
+    send({ type: 'forceState', id: 'b1', state: 'hover' });
+    send({ type: 'forceState', id: 'b1', state: null });
+    expect(forced()).toEqual([]);
+    send({ type: 'forceState', id: 'b2', state: 'focus' });
+    send({ type: 'forceState', id: null, state: 'hover' });
+    expect(forced()).toEqual([]);
+  });
+
   it('clears with null and ignores an id it does not draw, without an error', () => {
     const { send, forced, ofType } = loaded();
     send({ type: 'forceState', id: 'b2', state: 'focus' });

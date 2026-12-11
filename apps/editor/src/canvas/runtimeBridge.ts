@@ -146,6 +146,8 @@ export function createRuntimeBridge({
         win.clearTimeout(readyTimer);
         canvasStore.setState({ status: 'ready', failure: null, palette: msg.palette });
         load();
+        // A runtime that (re)starts has no preview, whatever went to the one before.
+        sentForce = null;
         syncForce();
         return;
       case 'needLoad':

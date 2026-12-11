@@ -140,12 +140,20 @@ describe('bindInteractionStateToSelection', () => {
     stop();
   });
 
-  it('keeps the state while the primary selection stays, also on hover changes', () => {
+  it('keeps the state while the same single node stays selected, also on hover changes', () => {
     const { editor, selection, stop } = setup();
     selection.getState().setHovered('b');
     selection.getState().select(['a']);
-    selection.getState().select(['b', 'a']);
     expect(editor.getState().interactionState).toBe('hover');
+    stop();
+  });
+
+  it('goes back to the base style when another node joins, even with the same primary', () => {
+    const { editor, selection, stop } = setup();
+    // A marquee or Shift-click that keeps `a` last: two nodes, no state tabs.
+    selection.getState().select(['b', 'a']);
+    expect(selection.getState().selected.at(-1)).toBe('a');
+    expect(editor.getState().interactionState).toBeNull();
     stop();
   });
 

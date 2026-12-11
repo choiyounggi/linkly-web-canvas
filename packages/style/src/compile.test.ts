@@ -515,6 +515,19 @@ describe('responsive', () => {
     expect(css).toBe('.c {\n  background: #fff;\n}');
   });
 
+  it('writes no base-equal state value inside a breakpoint that leaves that property alone', () => {
+    const css = childCss({ background: '#fff' }, undefined, {
+      responsive: { tablet: { paddingTop: 4 } },
+      states: { hover: { background: '#fff' } },
+    });
+    expect(css).toBe(
+      [
+        '.c {\n  background: #fff;\n}',
+        '@media (max-width: 1023px) {\n  .c {\n    padding-top: 4px;\n  }\n}',
+      ].join('\n\n'),
+    );
+  });
+
   it('writes a base-equal state value inside a breakpoint that changes the base', () => {
     // No desktop hover rule, so at tablet hover must restore #fff over blue.
     const css = childCss({ background: '#fff' }, undefined, {

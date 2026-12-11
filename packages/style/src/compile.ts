@@ -279,20 +279,25 @@ function nodeCss(ctx: Context, className: string, force = false): string {
   const { node } = ctx;
   const baseDecls = declarations(node.style, ctx);
   const blocks = [rule(`.${cls}`, baseDecls)];
-  const states: [InteractionState, Style, Decls][] = [];
+  /** Each state: its layer, its base rule's declarations, and what that rule left out as base-equal. */
+  const states: [InteractionState, Style, Decls, Set<Property>][] = [];
   // Properties a state rule before this one sets.
   const setBefore = new Set<Property>();
   for (const state of STATE_ORDER) {
     const layer = node.states?.[state];
     if (layer === undefined) continue;
     const decls = layerDeclarations(node.style, layer, ctx);
+    const dropped = new Set<Property>();
     // A value the base rule already gives changes nothing, unless an earlier
     // state rule set the property: then it must win back over that rule.
     for (const [prop, value] of decls) {
-      if (baseDecls.get(prop) === value && !setBefore.has(prop)) decls.delete(prop);
+      if (baseDecls.get(prop) === value && !setBefore.has(prop)) {
+        decls.delete(prop);
+        dropped.add(prop);
+      }
     }
     for (const prop of decls.keys()) setBefore.add(prop);
-    states.push([state, layer, decls]);
+    states.push([state, layer, decls, dropped]);
     blocks.push(rule(stateSelector(state, cls, force), decls));
   }
   // Properties a state rule inside an earlier @media rule set. A later state
@@ -304,12 +309,18 @@ function nodeCss(ctx: Context, className: string, force = false): string {
     if (layer === undefined) continue;
     const rules = [rule(`.${cls}`, layerDeclarations(lower, layer, ctx), '  ')];
     lower = { ...lower, ...layer };
+    const lowerDecls = declarations(lower, ctx);
     // The base state rules were computed over the desktop style; redo each state
-    // over the style up to this breakpoint and keep what differs.
-    for (const [state, stateLayer, base] of states) {
+    // over the style up to this breakpoint and keep what differs. A property the
+    // base state rule left out (base-equal) is needed only where this
+    // breakpoint's base value moved away from the desktop one.
+    for (const [state, stateLayer, base, dropped] of states) {
       const decls: Decls = new Map();
       for (const [prop, value] of layerDeclarations(lower, stateLayer, ctx)) {
-        if (base.get(prop) !== value || restated.has(prop)) decls.set(prop, value);
+        const differs = dropped.has(prop)
+          ? lowerDecls.get(prop) !== baseDecls.get(prop)
+          : base.get(prop) !== value;
+        if (differs || restated.has(prop)) decls.set(prop, value);
       }
       for (const prop of decls.keys()) restated.add(prop);
       rules.push(rule(stateSelector(state, cls, force), decls, '  '));
