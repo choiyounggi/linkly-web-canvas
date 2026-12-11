@@ -1,16 +1,20 @@
 // Reading nodes the way the editor panels need them. The canvas overlay
 // (T1.9), the property panel (T1.10) and the layer panel (T1.11) share these so
 // they agree on what is locked, what a node is called and where a style edit goes.
-import type {
-  Breakpoint,
-  CanvasDocument,
-  CanvasNode,
-  InteractionState,
-  NodeId,
-  Patch,
-  SetStyleOp,
-  Style,
+import {
+  layoutAt,
+  type Breakpoint,
+  type CanvasDocument,
+  type CanvasNode,
+  type InteractionState,
+  type Layout,
+  type NodeId,
+  type Patch,
+  type SetLayoutOp,
+  type SetStyleOp,
+  type Style,
 } from '@linkly/ir';
+import { sameValue } from '../inspector/parse';
 
 type Nodes = Readonly<Record<NodeId, CanvasNode>>;
 type GetParent = (id: NodeId) => NodeId | undefined;
@@ -57,6 +61,75 @@ export function styleOpAt(id: NodeId, breakpoint: Breakpoint, patch: Patch<Style
   return breakpoint === 'desktop'
     ? { t: 'setStyle', id, patch }
     : { t: 'setStyle', id, bp: breakpoint, patch };
+}
+
+/** The layout the node uses at `breakpoint`: mobile falls back to tablet, tablet to the base. */
+export const effectiveLayout = (node: CanvasNode, breakpoint: Breakpoint): Layout =>
+  layoutAt(node, breakpoint);
+
+/**
+ * What `breakpoint` shows without a layout layer of its own: the base layout
+ * on desktop and tablet, the tablet layer (else the base) on mobile.
+ */
+export const lowerLayout = (node: CanvasNode, breakpoint: Breakpoint): Layout =>
+  breakpoint === 'mobile' ? (node.responsiveLayout?.tablet ?? node.layout) : node.layout;
+
+/**
+ * A layout edit made while viewing `breakpoint`: desktop sets the base layout;
+ * tablet and mobile set their layer, or remove it when `layout` equals what
+ * the breakpoint would show without it.
+ */
+export function layoutOpAt(
+  id: NodeId,
+  breakpoint: Breakpoint,
+  layout: Layout,
+  node: CanvasNode,
+): SetLayoutOp {
+  if (breakpoint === 'desktop') return { t: 'setLayout', id, layout };
+  const same = sameValue(layout, lowerLayout(node, breakpoint));
+  return { t: 'setLayout', id, bp: breakpoint, layout: same ? null : layout };
+}
+
+/** The layout of `id`'s parent at `breakpoint`; undefined for a root or an unknown id. */
+export function parentLayoutAt(
+  nodes: Nodes,
+  getParent: GetParent,
+  id: NodeId,
+  breakpoint: Breakpoint,
+): Layout | undefined {
+  const parentId = getParent(id);
+  const parent = parentId === undefined ? undefined : nodes[parentId];
+  return parent === undefined ? undefined : layoutAt(parent, breakpoint);
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+/** How far (CSS px) a node may stick out of its parent before it counts as outside. */
+const OUTSIDE_TOLERANCE = 0.5;
+
+/**
+ * True when `id`'s parent places it freely at `breakpoint` and the drawn box
+ * of `id` reaches more than half a pixel outside the parent's. False while
+ * either box is not drawn yet or the parent is not free there.
+ */
+export function isOutsideFreeParent(
+  nodes: Nodes,
+  getParent: GetParent,
+  rects: Readonly<Record<NodeId, Box>>,
+  id: NodeId,
+  breakpoint: Breakpoint,
+): boolean {
+  if (parentLayoutAt(nodes, getParent, id, breakpoint)?.mode !== 'free') return false;
+  const parentId = getParent(id) as NodeId;
+  const box = rects[id];
+  const frame = rects[parentId];
+  if (box === undefined || frame === undefined) return false;
+  return (
+    box.x < frame.x - OUTSIDE_TOLERANCE ||
+    box.y < frame.y - OUTSIDE_TOLERANCE ||
+    box.x + box.width > frame.x + frame.width + OUTSIDE_TOLERANCE ||
+    box.y + box.height > frame.y + frame.height + OUTSIDE_TOLERANCE
+  );
 }
 
 /**

@@ -127,12 +127,19 @@ textarea.input {
   color: var(--color-text-muted);
 }
 
-.note {
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-weak);
+/* A section title with a button beside it (레이아웃 + "Mobile 레이아웃 해제"). */
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* A node drawn outside its free parent. Same red as .warning and .styleError. */
+.outsideWarning {
+  margin: 0;
   font-size: var(--font-size-sm);
-  color: var(--color-text);
+  color: #b42318;
 }
 
 .smallButton {

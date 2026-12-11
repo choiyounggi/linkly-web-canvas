@@ -142,6 +142,33 @@ describe('canvas commands', () => {
     expect(editor.getState().undoStack).toHaveLength(3);
   });
 
+  it('puts a dropped position in the base style when the frame is free on desktop', () => {
+    const { editor, commands } = setup({ free: true });
+    editor.setState({ breakpoint: 'mobile' });
+    commands.insertFromPalette('frame', { parent: 'b', index: 1, x: 30, y: 40 });
+    const node = editor.getState().doc.nodes['n_1']!;
+    expect(node.style).toMatchObject({ x: 30, y: 40 });
+    expect(node.responsive).toBeUndefined();
+  });
+
+  it('puts it in the first breakpoint layer where a frame that is a stack on desktop is free', () => {
+    const { editor, commands } = setup();
+    editor.getState().dispatch({ t: 'setLayout', id: 'b', bp: 'mobile', layout: { mode: 'free' } });
+    editor.setState({ breakpoint: 'mobile' });
+    commands.insertFromPalette('frame', { parent: 'b', index: 0, x: 30, y: 40 });
+    const node = editor.getState().doc.nodes['n_1']!;
+    expect(node.style.x).toBeUndefined();
+    expect(node.responsive).toEqual({ mobile: { x: 30, y: 40 } });
+
+    editor.getState().dispatch([
+      { t: 'setLayout', id: 'b', bp: 'mobile', layout: null },
+      { t: 'setLayout', id: 'b', bp: 'tablet', layout: { mode: 'free' } },
+    ]);
+    commands.insertFromPalette('frame', { parent: 'b', index: 0, x: 1, y: 2 });
+    // Free from tablet down: the tablet layer, so tablet shows it there too.
+    expect(editor.getState().doc.nodes['n_2']?.responsive).toEqual({ tablet: { x: 1, y: 2 } });
+  });
+
   it("inserts an instance of one of the document's local components", () => {
     const { editor, selection, commands } = setup();
     // `b` becomes the tree of component Card; the page keeps a and label.

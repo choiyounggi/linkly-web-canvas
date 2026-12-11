@@ -207,6 +207,12 @@ export function usageFieldLabel(path: readonly string[]): string {
       return Object.hasOwn(LAYOUT_TOKEN_LABELS, key)
         ? LAYOUT_TOKEN_LABELS[key as keyof typeof LAYOUT_TOKEN_LABELS]
         : raw;
+    case 'responsiveLayout': {
+      if (!Object.hasOwn(LAYOUT_TOKEN_LABELS, key)) return raw;
+      const layer = rest[0] ?? '';
+      const label = LAYOUT_TOKEN_LABELS[key as keyof typeof LAYOUT_TOKEN_LABELS];
+      return `${label} (${LAYER_LABELS[layer] ?? layer})`;
+    }
     case 'props':
       return key;
     default:

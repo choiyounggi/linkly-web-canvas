@@ -6,7 +6,12 @@ import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { extractDialogStore } from '../components/componentActions';
 import { errorText, extractBlockReason, type ErrorText } from '../components/componentModel';
-import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
+import {
+  isEffectivelyLocked,
+  isOutsideFreeParent,
+  nodeLabel,
+  parentLayoutAt,
+} from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
@@ -148,10 +153,16 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
     if (locked && interactionState !== null) setInteractionState(null);
   }, [locked, interactionState, setInteractionState]);
   const tokens = useEditorStore((state) => state.doc.tokens);
-  const inFreeParent = useEditorStore((state) => {
-    const parent = state.getParent(node.id);
-    return parent !== undefined && state.doc.nodes[parent]?.layout.mode === 'free';
-  });
+  const inFreeParent = useEditorStore(
+    (state) =>
+      parentLayoutAt(state.doc.nodes, state.getParent, node.id, state.breakpoint)?.mode === 'free',
+  );
+  const rects = useStore(canvasStore, (state) => state.rects);
+  const outside = useEditorStore(
+    (state) =>
+      selected.length === 1 &&
+      isOutsideFreeParent(state.doc.nodes, state.getParent, rects, node.id, state.breakpoint),
+  );
   const palette = useStore(canvasStore, (state) => state.palette);
   const components = useEditorStore((state) => state.doc.components);
   const local = node.component?.source === 'local' ? components[node.component.id] : undefined;
@@ -182,6 +193,7 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
         state={styleState}
         variant={variant}
         inFreeParent={inFreeParent}
+        outside={outside}
         tokens={tokens}
         dispatch={styleDispatch}
       />

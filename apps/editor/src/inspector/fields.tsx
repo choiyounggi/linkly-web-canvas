@@ -131,6 +131,7 @@ export function CheckboxField({
   onChange: (checked: boolean) => void;
   overridden?: boolean;
   onReset?: () => void;
+  overrideNote?: string;
 }) {
   const id = useId();
   const disabled = !useEditingAllowed();
