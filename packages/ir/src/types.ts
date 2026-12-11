@@ -89,6 +89,11 @@ export interface CanvasNode {
   style: Style;
   responsive?: Partial<Record<ResponsiveBreakpoint, Style>>;
   states?: Partial<Record<InteractionState, Style>>;
+  /**
+   * Only on a node inside a local component's tree: axis name → option →
+   * the style that option adds over `style` (see ComponentDef.variants).
+   */
+  variantStyles?: VariantStyles;
   /** Event name → JS identifier, e.g. { onClick: 'onCreate' }. */
   events?: Record<string, string>;
   children: NodeId[];
@@ -123,16 +128,34 @@ export interface ComponentPropDef {
 }
 
 /**
+ * One variant axis of a component, e.g. { name: 'size', options: ['sm', 'md'],
+ * default: 'md' }. `name` is a prop name no other axis or exposed prop of the
+ * component has (case ignored); 2 to 8 options, each a letter then up to 31
+ * letters or digits, unique ignoring case; `default` is one of them.
+ */
+export interface VariantDef {
+  name: string;
+  options: string[];
+  default: string;
+}
+
+/** Axis name → option → the style that option adds. */
+export type VariantStyles = Record<string, Record<string, Style>>;
+
+/**
  * A local component. Its tree lives in `doc.nodes` as a separate root. An
  * instance is a node with kind 'instance', component { source: 'local', id },
- * no children, and only the overridden values in `props[name]`; its `style`
- * places it where it sits (x, y, width, height, …).
+ * no children, and only the overridden values in `props[name]` (an axis
+ * name holds the chosen option); its `style` places it where it sits (x, y,
+ * width, height, …).
  */
 export interface ComponentDef {
   id: string;
   name: string;
   root: NodeId;
   props: ComponentPropDef[];
+  /** At most 3 axes; absent rather than empty. */
+  variants?: VariantDef[];
 }
 
 export interface CanvasDocument {
@@ -156,6 +179,8 @@ export type SetStyleOp = {
   id: NodeId;
   bp?: ResponsiveBreakpoint;
   state?: InteractionState;
+  /** The variant layer of a node inside a component tree; not combined with bp or state. */
+  variant?: { axis: string; option: string };
   patch: Patch<Style>;
 };
 export type SetLayoutOp = { t: 'setLayout'; id: NodeId; layout: Layout };
@@ -174,14 +199,19 @@ export type AddComponentOp = { t: 'addComponent'; component: ComponentDef; nodes
 export type RemoveComponentOp = { t: 'removeComponent'; id: string };
 /**
  * A prop dropped from `props` is also removed from every instance that
- * overrode it. `instanceProps` then applies a setProps-style patch (null
- * deletes) to instances of this component; the inverse uses it to put the
- * removed overrides back, so a single op undoes the whole change.
+ * overrode it; an axis or option dropped from `variants` (`[]` removes them
+ * all) also drops its node variant styles and the instance values that chose
+ * it. `variantStyles` then replaces the variantStyles of nodes in the
+ * component tree (null deletes them) and `instanceProps` applies a
+ * setProps-style patch (null deletes) to instances of this component; the
+ * inverse uses both to put back what was removed, so a single op undoes the
+ * whole change.
  */
 export type SetComponentOp = {
   t: 'setComponent';
   id: string;
-  patch: { name?: string; props?: ComponentPropDef[] };
+  patch: { name?: string; props?: ComponentPropDef[]; variants?: VariantDef[] };
+  variantStyles?: Record<NodeId, VariantStyles | null>;
   instanceProps?: Record<NodeId, Record<string, unknown>>;
 };
 

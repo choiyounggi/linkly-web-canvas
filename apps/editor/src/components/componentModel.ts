@@ -382,6 +382,7 @@ const OP_ERROR_TEXT: Partial<Record<OpErrorCode, string>> = {
   COMPONENT_CYCLE: '컴포넌트가 자기 자신을 포함하게 됩니다',
   PROP_TARGET_IN_USE: '다른 컴포넌트가 밖으로 내보낸 값을 담은 노드는 옮길 수 없습니다',
   UNKNOWN_INSTANCE_PROP: '컴포넌트가 내보내지 않은 값은 고칠 수 없습니다',
+  HAS_VARIANT_STYLES: '변형별 스타일이 있는 노드는 새 컴포넌트로 묶을 수 없습니다',
 };
 
 /** The Korean sentence for `error`; `fallback` with the raw message for anything else. */

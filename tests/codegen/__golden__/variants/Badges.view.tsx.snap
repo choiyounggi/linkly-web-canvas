@@ -1,0 +1,32 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: dcaef8a2f489fa73
+import styles from './Badges.module.css';
+import { Badge } from '@/components/Badge/Badge';
+import { StatusBar } from '@/components/StatusBar/StatusBar';
+
+export interface BadgesViewProps {}
+
+export function BadgesView(props: BadgesViewProps) {
+  return (
+    <main className={styles.root}>
+      <h1 className={styles.text1}>배지</h1>
+      <section className={styles.row}>
+        <div>
+          <Badge />
+        </div>
+        <div>
+          <Badge label="작게" size="sm" />
+        </div>
+        <div>
+          <Badge label="크고 위험" size="lg" tone="danger" />
+        </div>
+        <div>
+          <Badge tone="danger" />
+        </div>
+      </section>
+      <div className={styles.statusBar1}>
+        <StatusBar />
+      </div>
+    </main>
+  );
+}

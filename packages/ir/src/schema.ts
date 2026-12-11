@@ -19,6 +19,8 @@ import type {
   StyleKey,
   TokenValue,
   Value,
+  VariantDef,
+  VariantStyles,
 } from './types';
 
 type FieldShape = Record<string, z.ZodType>;
@@ -155,6 +157,9 @@ const propsPatch = safeRecord(z.unknown()).refine(
   },
 );
 
+/** Axis → option → style. Which axes and options exist is checked against the component, not here. */
+export const variantStylesSchema = safeRecord(safeRecord(styleSchema));
+
 export const nodeSchema = z.strictObject({
   id: safeName,
   kind: z.enum(['frame', 'text', 'image', 'element', 'instance', 'code-island']),
@@ -177,6 +182,7 @@ export const nodeSchema = z.strictObject({
       }),
     )
     .exactOptional(),
+  variantStyles: variantStylesSchema.exactOptional(),
   events: safeRecord(z.string()).exactOptional(),
   children: z.array(safeName),
   meta: nodeMetaSchema.exactOptional(),
@@ -218,11 +224,19 @@ export const componentPropDefSchema = z.strictObject({
   target: z.strictObject({ node: safeName, field: propFieldSchema }),
 });
 
+/** Names, option counts and the default are checked by the ops and validateDocument. */
+export const variantDefSchema = z.strictObject({
+  name: safeName,
+  options: z.array(z.string()),
+  default: z.string(),
+});
+
 export const componentDefSchema = z.strictObject({
   id: safeName,
   name: z.string().min(1),
   root: safeName,
   props: z.array(componentPropDefSchema),
+  variants: z.array(variantDefSchema).exactOptional(),
 });
 
 /**
@@ -255,11 +269,16 @@ export const opSchema = z.discriminatedUnion('t', [
       id,
       bp: responsiveBreakpointSchema.exactOptional(),
       state: interactionStateSchema.exactOptional(),
+      variant: z.strictObject({ axis: safeName, option: safeName }).exactOptional(),
       patch: stylePatchSchema,
     })
     .refine((op) => op.bp === undefined || op.state === undefined, {
       message: 'bp and state cannot be combined in M1',
       path: ['state'],
+    })
+    .refine((op) => op.variant === undefined || (op.bp === undefined && op.state === undefined), {
+      message: 'variant cannot be combined with bp or state',
+      path: ['variant'],
     }),
   z.strictObject({ t: z.literal('setLayout'), id, layout: layoutSchema }),
   z.strictObject({ t: z.literal('setText'), id, text: z.string().nullable() }),
@@ -281,7 +300,9 @@ export const opSchema = z.discriminatedUnion('t', [
     patch: z.strictObject({
       name: z.string().min(1).exactOptional(),
       props: z.array(componentPropDefSchema).exactOptional(),
+      variants: z.array(variantDefSchema).exactOptional(),
     }),
+    variantStyles: safeRecord(variantStylesSchema.nullable()).exactOptional(),
     instanceProps: safeRecord(propsPatch).exactOptional(),
   }),
 ]);
@@ -310,6 +331,8 @@ export type SchemaTypeChecks = [
   Assert<Same<z.infer<typeof pageSchema>, Page>>,
   Assert<Same<z.infer<typeof propFieldSchema>, PropField>>,
   Assert<Same<z.infer<typeof componentPropDefSchema>, ComponentPropDef>>,
+  Assert<Same<z.infer<typeof variantDefSchema>, VariantDef>>,
+  Assert<Same<z.infer<typeof variantStylesSchema>, VariantStyles>>,
   Assert<Same<z.infer<typeof componentDefSchema>, ComponentDef>>,
   Assert<Same<z.infer<typeof storedComponentDefSchema>, ComponentDef>>,
   Assert<Same<z.infer<typeof documentSchema>, CanvasDocument>>,

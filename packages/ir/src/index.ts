@@ -19,7 +19,10 @@ export {
   styleSchema,
   tokenValueSchema,
   valueSchema,
+  variantDefSchema,
+  variantStylesSchema,
 } from './schema';
+export { isVariantValue, styledAxes, variantStyleOf } from './variants';
 export { OP_ERROR_CODES, OpError, type OpErrorCode } from './errors';
 export { createId, createSequentialIdGenerator, type IdGenerator } from './id';
 export {
@@ -40,8 +43,10 @@ export {
 export {
   planDetachInstance,
   planExtractComponent,
+  planRenameVariant,
   type DetachInstanceOptions,
   type ExtractComponentOptions,
+  type VariantRename,
 } from './plans';
 export {
   isValidHandlerName,

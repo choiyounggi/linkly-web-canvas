@@ -10,7 +10,9 @@ import type {
   NodeId,
   PropField,
   StyleKey,
+  VariantDef,
 } from './types';
+import { chosenOption, variantStyleOf } from './variants';
 
 /** A component name is PascalCase: it becomes a React component name in generated code. */
 export const isComponentName = (name: string): boolean => /^[A-Z][A-Za-z0-9]*$/.test(name);
@@ -209,9 +211,13 @@ export interface ResolvedInstance {
  * overridden values applied to their targets. Ids are the component's own
  * node ids; nodes without an override are the document's objects, so treat
  * the result as read-only. Values the instance did not override are the
- * component's, so editing the component shows up here. The instance's own
- * style (its placement) is not merged in. An override whose prop is not
- * exposed, whose target is gone, or whose value does not fit is ignored.
+ * component's, so editing the component shows up here. A node's style is
+ * its base style, then the variant style of each axis's chosen option (the
+ * instance's value, else the axis default) in axis order, then the
+ * instance's style overrides; `variantStyles` stays on the node. The
+ * instance's own style (its placement) is not merged in. An override whose
+ * prop is not exposed, whose target is gone, or whose value does not fit is
+ * ignored, and so is a variant value that is not an option of its axis.
  * Throws NODE_NOT_FOUND for an unknown id and INVALID_OP when the node is not
  * an instance of an existing local component.
  */
@@ -226,7 +232,12 @@ export function resolveInstance(doc: CanvasDocument, instanceId: NodeId): Resolv
     throw new OpError('INVALID_OP', `node ${instanceId} is not an instance of a local component`);
   }
   const nodes: Record<NodeId, CanvasNode> = {};
-  for (const node of walk(doc.nodes, component.root)) nodes[node.id] = node;
+  const variants = component.variants ?? [];
+  const choose = (axis: VariantDef): string => chosenOption(axis, instance.props);
+  for (const node of walk(doc.nodes, component.root)) {
+    const style = variants.length === 0 ? node.style : variantStyleOf(node, variants, choose);
+    nodes[node.id] = style === node.style ? node : { ...node, style };
+  }
   for (const { name, target } of component.props) {
     const node = lookup(nodes, target.node);
     if (node === undefined || !Object.hasOwn(instance.props, name)) continue;

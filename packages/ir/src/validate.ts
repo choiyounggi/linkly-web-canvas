@@ -6,8 +6,15 @@ import {
   walk,
 } from './components';
 import { lookup, nodeTokenRefs } from './document';
+import { isValidHandlerName, isValidPropName } from './names';
 import { documentSchema } from './schema';
-import type { CanvasDocument, CanvasNode, NodeId } from './types';
+import type { CanvasDocument, CanvasNode, ComponentDef, NodeId, VariantDef } from './types';
+import {
+  isVariantValue,
+  prunedVariantStyles,
+  variantDefProblems,
+  variantStylesProblems,
+} from './variants';
 
 export type ValidationCode =
   | 'SCHEMA'
@@ -26,7 +33,11 @@ export type ValidationCode =
   | 'UNKNOWN_INSTANCE_PROP'
   | 'INVALID_COMPONENT_PROP'
   | 'INVALID_COMPONENT_NAME'
-  | 'DUPLICATE_COMPONENT_NAME';
+  | 'DUPLICATE_COMPONENT_NAME'
+  | 'INVALID_COMPONENT_VARIANT'
+  | 'UNKNOWN_VARIANT'
+  | 'TOO_MANY_VARIANT_COMBINATIONS'
+  | 'UNKNOWN_VARIANT_VALUE';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -35,49 +46,7 @@ export interface ValidationIssue {
   message: string;
 }
 
-const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const RESERVED = new Set(
-  (
-    'break case catch class const continue debugger default delete do else enum export extends ' +
-    'false finally for function if import in instanceof new null return super switch this throw ' +
-    'true try typeof var void while with yield let static implements interface package private ' +
-    'protected public await arguments eval undefined NaN Infinity'
-  ).split(' '),
-);
-
-/** A JS identifier usable as a prop name (`onCreate`), excluding reserved words. */
-export function isValidHandlerName(name: string): boolean {
-  return IDENTIFIER.test(name) && !RESERVED.has(name);
-}
-
-/**
- * Names a component prop cannot take on top of the handler rules: React keeps
- * `key` and `ref` for itself, and generated code reads `props.<name>`, which
- * for an `Object.prototype` member gives the inherited value when the prop is
- * not passed. A literal list, so browser and server agree.
- */
-const RESERVED_PROP_NAMES = new Set([
-  'key',
-  'ref',
-  '__proto__',
-  'prototype',
-  'constructor',
-  'toString',
-  'toLocaleString',
-  'valueOf',
-  'hasOwnProperty',
-  'isPrototypeOf',
-  'propertyIsEnumerable',
-  '__defineGetter__',
-  '__defineSetter__',
-  '__lookupGetter__',
-  '__lookupSetter__',
-]);
-
-/** A name a component can expose a value under (`title`). */
-export function isValidPropName(name: string): boolean {
-  return isValidHandlerName(name) && !RESERVED_PROP_NAMES.has(name);
-}
+export { isValidHandlerName, isValidPropName };
 
 /**
  * Structural and reference checks on a schema-valid document. Returns an
@@ -257,6 +226,28 @@ function validateComponents(
       targets.add(targetKey);
       if (problem !== undefined) add('INVALID_COMPONENT_PROP', at, problem);
     });
+    for (const problem of variantDefProblems(component.variants ?? [], component.props)) {
+      add(
+        'INVALID_COMPONENT_VARIANT',
+        ['components', key, 'variants', problem.index],
+        problem.message,
+      );
+    }
+  }
+
+  // Variant styles: only on nodes of a component tree, on its axes and options.
+  const owners = new Map<NodeId, ComponentDef>();
+  for (const component of Object.values(doc.components)) {
+    for (const node of walk(doc.nodes, component.root)) owners.set(node.id, component);
+  }
+  for (const [key, node] of Object.entries(doc.nodes)) {
+    if (node.variantStyles === undefined) continue;
+    const owner = owners.get(key);
+    const variants: VariantDef[] | undefined =
+      owner === undefined ? undefined : (owner.variants ?? []);
+    for (const problem of variantStylesProblems(variants, node.variantStyles)) {
+      add(problem.code, ['nodes', key, 'variantStyles', ...problem.path], problem.message);
+    }
   }
 
   for (const [key, node] of Object.entries(doc.nodes)) {
@@ -264,8 +255,18 @@ function validateComponents(
     const component = componentId === undefined ? undefined : lookup(doc.components, componentId);
     if (component === undefined) continue;
     const exposed = new Set(component.props.map((prop) => prop.name));
-    for (const prop of Object.keys(node.props)) {
-      if (!exposed.has(prop)) {
+    const axes = new Map((component.variants ?? []).map((axis) => [axis.name, axis]));
+    for (const [prop, value] of Object.entries(node.props)) {
+      const axis = axes.get(prop);
+      if (axis !== undefined) {
+        if (!isVariantValue(axis, value)) {
+          add(
+            'UNKNOWN_VARIANT_VALUE',
+            ['nodes', key, 'props', prop],
+            `${JSON.stringify(value)} is not an option of axis ${prop} of component ${component.id}`,
+          );
+        }
+      } else if (!exposed.has(prop)) {
         add(
           'UNKNOWN_INSTANCE_PROP',
           ['nodes', key, 'props', prop],
@@ -303,10 +304,19 @@ function normalizeNode(node: CanvasNode): CanvasNode {
   const out: CanvasNode = { ...node };
   if (out.responsive !== undefined) out.responsive = withoutEmpty(out.responsive);
   if (out.states !== undefined) out.states = withoutEmpty(out.states);
-  for (const key of ['responsive', 'states', 'events', 'meta'] as const) {
+  if (out.variantStyles !== undefined) out.variantStyles = prunedVariantStyles(out.variantStyles);
+  for (const key of ['responsive', 'states', 'variantStyles', 'events', 'meta'] as const) {
     const value = out[key];
     if (value !== undefined && isEmpty(value)) delete out[key];
   }
+  return out;
+}
+
+/** Drops `variants: []`, which the op engine never stores. */
+function normalizeComponent(component: ComponentDef): ComponentDef {
+  if (component.variants?.length !== 0) return component;
+  const out = { ...component };
+  delete out.variants;
   return out;
 }
 
@@ -330,6 +340,12 @@ export function parseDocument(json: unknown): ParseResult {
     ...parsed.data,
     nodes: Object.fromEntries(
       Object.entries(parsed.data.nodes).map(([key, node]) => [key, normalizeNode(node)]),
+    ),
+    components: Object.fromEntries(
+      Object.entries(parsed.data.components).map(([key, component]) => [
+        key,
+        normalizeComponent(component),
+      ]),
     ),
   };
   const issues = validateDocument(doc);

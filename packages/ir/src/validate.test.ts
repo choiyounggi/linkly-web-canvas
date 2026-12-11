@@ -148,7 +148,7 @@ describe('isValidHandlerName', () => {
 });
 
 describe('isValidPropName', () => {
-  it.each(['title', 'background', '_x', 'children'])('accepts %s', (name) => {
+  it.each(['title', 'background', '_x', 'childrenText'])('accepts %s', (name) => {
     expect(isValidPropName(name)).toBe(true);
   });
 
@@ -158,6 +158,9 @@ describe('isValidPropName', () => {
     'class',
     'key',
     'ref',
+    'children',
+    'className',
+    'style',
     '__proto__',
     'constructor',
     'toString',

@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_badges": {
+      "id": "page_badges",
+      "name": "Badges",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 24,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": ["n_title", "n_row", "n_bar"]
+    },
+    "n_title": {
+      "id": "n_title",
+      "kind": "text",
+      "tag": "h1",
+      "text": "배지",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 28, "fontWeight": 700 },
+      "children": []
+    },
+    "n_row": {
+      "id": "n_row",
+      "kind": "frame",
+      "tag": "section",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 16,
+        "align": "center",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {},
+      "children": ["n_badge_default", "n_badge_sm", "n_badge_lg_danger", "n_badge_danger"],
+      "meta": { "name": "Row" }
+    },
+    "n_badge_default": {
+      "id": "n_badge_default",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_badge" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_badge_sm": {
+      "id": "n_badge_sm",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_badge" },
+      "props": { "size": "sm", "label": "작게" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_badge_lg_danger": {
+      "id": "n_badge_lg_danger",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_badge" },
+      "props": { "size": "lg", "tone": "danger", "label": "크고 위험" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_badge_danger": {
+      "id": "n_badge_danger",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_badge" },
+      "props": { "tone": "danger" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_bar": {
+      "id": "n_bar",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_status_bar" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": 360 },
+      "children": []
+    },
+    "bd_root": {
+      "id": "bd_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 6,
+        "align": "center",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {
+        "paddingTop": 6,
+        "paddingRight": 12,
+        "paddingBottom": 6,
+        "paddingLeft": 12,
+        "background": "#e7f0ff",
+        "borderRadius": 999
+      },
+      "states": { "hover": { "opacity": 0.8 } },
+      "variantStyles": {
+        "size": {
+          "sm": { "paddingTop": 2, "paddingRight": 8, "paddingBottom": 2, "paddingLeft": 8 },
+          "lg": { "paddingTop": 10, "paddingRight": 20, "paddingBottom": 10, "paddingLeft": 20 }
+        },
+        "tone": { "danger": { "background": "#ffe3e3" } }
+      },
+      "children": ["bd_dot", "bd_label"],
+      "meta": { "name": "Badge" }
+    },
+    "bd_dot": {
+      "id": "bd_dot",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 0,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": {},
+      "variantStyles": {
+        "size": { "lg": { "width": 10, "height": 10, "borderRadius": 5 } },
+        "tone": { "danger": { "background": "#e03131" } }
+      },
+      "children": [],
+      "meta": { "name": "Dot" }
+    },
+    "bd_label": {
+      "id": "bd_label",
+      "kind": "text",
+      "text": "배지",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 14, "color": "#1c4ed8" },
+      "variantStyles": {
+        "size": { "sm": { "fontSize": 12 }, "lg": { "fontSize": 18, "fontWeight": 700 } },
+        "tone": { "danger": { "color": "#c92a2a" } }
+      },
+      "children": [],
+      "meta": { "name": "Label" }
+    },
+    "sb_root": {
+      "id": "sb_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "row",
+        "gap": 8,
+        "align": "center",
+        "justify": "space-between",
+        "wrap": false
+      },
+      "style": {
+        "width": "fill",
+        "paddingTop": 12,
+        "paddingRight": 12,
+        "paddingBottom": 12,
+        "paddingLeft": 12,
+        "borderWidth": 1,
+        "borderColor": "#d0d7de",
+        "borderRadius": 8
+      },
+      "children": ["sb_text", "sb_badge"],
+      "meta": { "name": "Bar" }
+    },
+    "sb_text": {
+      "id": "sb_text",
+      "kind": "text",
+      "text": "상태",
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "fontSize": 16 },
+      "children": []
+    },
+    "sb_badge": {
+      "id": "sb_badge",
+      "kind": "instance",
+      "component": { "source": "local", "id": "comp_badge" },
+      "props": { "size": "sm", "label": "정상" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {
+    "comp_badge": {
+      "id": "comp_badge",
+      "name": "Badge",
+      "root": "bd_root",
+      "props": [{ "name": "label", "target": { "node": "bd_label", "field": "text" } }],
+      "variants": [
+        { "name": "size", "options": ["sm", "md", "lg"], "default": "md" },
+        { "name": "tone", "options": ["neutral", "danger"], "default": "neutral" }
+      ]
+    },
+    "comp_status_bar": {
+      "id": "comp_status_bar",
+      "name": "StatusBar",
+      "root": "sb_root",
+      "props": []
+    }
+  },
+  "tokens": {}
+}

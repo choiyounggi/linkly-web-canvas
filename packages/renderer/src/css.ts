@@ -47,12 +47,38 @@ interface OverrideEntry {
 const sameDeps = (a: readonly unknown[], b: readonly unknown[]): boolean =>
   a.length === b.length && a.every((dep, i) => dep === b[i]);
 
-/** Ids of the component nodes whose style `instance` overrides, in `def.props` order, once each. */
-function styleTargets(def: ComponentDef, instance: CanvasNode): NodeId[] {
+/**
+ * Ids of the component nodes whose style `instance` may change, once each:
+ * those it overrides a style of, in `def.props` order, then those with
+ * variant styles (`styled`, every instance gets them: a default can apply).
+ */
+function styleTargets(
+  def: ComponentDef,
+  instance: CanvasNode,
+  styled: readonly NodeId[],
+): NodeId[] {
   const out: NodeId[] = [];
   for (const { name, target } of def.props) {
     if (!target.field.startsWith('style.') || !Object.hasOwn(instance.props, name)) continue;
     if (!out.includes(target.node)) out.push(target.node);
+  }
+  for (const id of styled) if (!out.includes(id)) out.push(id);
+  return out;
+}
+
+/** Ids of the nodes in `def`'s tree that have variant styles, in tree order; none without axes. */
+function variantStyled(doc: CanvasDocument, def: ComponentDef): NodeId[] {
+  if (def.variants === undefined || def.variants.length === 0) return [];
+  const out: NodeId[] = [];
+  const seen = new Set<NodeId>();
+  const stack = [def.root];
+  while (stack.length > 0) {
+    const id = stack.pop() as NodeId;
+    const node = lookup(doc.nodes, id);
+    if (node === undefined || seen.has(id)) continue;
+    seen.add(id);
+    if (node.variantStyles !== undefined) out.push(id);
+    for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i] as NodeId);
   }
   return out;
 }
@@ -75,9 +101,11 @@ function scoped(css: string, cls: string, scope: string): string {
 
 /**
  * `.lc-<instance> .lc-<node>` rules for each component node whose style the
- * instance overrides: the node's own rules (base, states, breakpoints)
- * compiled with the overridden style in place of its base style, so within
- * the instance they win over the node's own rules one for one.
+ * instance changes (overrides, or the variant styles of its chosen options):
+ * the node's own rules (base, states, breakpoints) compiled with the
+ * resolved style in place of its base style, so within the instance they
+ * win over the node's own rules one for one. A target whose resolved style
+ * is its own style gets no rule.
  */
 function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: NodeId[]): string {
   const scope = nodeClassName(instance.id);
@@ -110,8 +138,9 @@ function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: No
  * component subtree right after the instance), then the override rules of
  * each local instance reached (an error there is the instance's). A node's
  * CSS is reused while its node object, its parent's layout object and the
- * tokens object are the same; an instance's overrides while it, its
- * component and the targets' entries are; entries for nodes no longer
+ * tokens object are the same; an instance's overrides while it (its values),
+ * its component (its axes) and the targets' entries (their variant styles)
+ * are; entries for nodes no longer
  * reached are dropped. When two token
  * names collide, no node CSS is compiled at all and only that token error is
  * returned, since every node would fail with it.
@@ -201,8 +230,14 @@ export function createCssCache() {
 
       // After every node rule, so an override wins over its node's rules of equal specificity.
       const nextOverrides = new Map<NodeId, OverrideEntry>();
+      const styledByComponent = new Map<string, NodeId[]>();
       for (const { node, def } of instances) {
-        const targets = styleTargets(def, node);
+        let styled = styledByComponent.get(def.id);
+        if (styled === undefined) {
+          styled = variantStyled(doc, def);
+          styledByComponent.set(def.id, styled);
+        }
+        const targets = styleTargets(def, node, styled);
         if (targets.length === 0) continue;
         const deps = [
           node,

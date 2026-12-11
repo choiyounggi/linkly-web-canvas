@@ -1,0 +1,17 @@
+// 자동 생성 파일. 캔버스에서 수정하세요.
+// lc-hash: d5f247b9d40b473a
+import styles from './StatusBar.module.css';
+import { Badge } from '@/components/Badge/Badge';
+
+export interface StatusBarProps {}
+
+export function StatusBar(props: StatusBarProps) {
+  return (
+    <div className={styles.bar}>
+      <p className={styles.text1}>상태</p>
+      <div>
+        <Badge label="정상" size="sm" />
+      </div>
+    </div>
+  );
+}
