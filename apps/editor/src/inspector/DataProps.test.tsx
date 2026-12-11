@@ -103,13 +103,13 @@ describe('rows editor (값 직접 입력)', () => {
   it('adds rows, types cells, moves and deletes them, one setProps each', async () => {
     const { user, ops, props } = setup();
     const columns = within(field('props.columns'));
-    await user.click(columns.getByRole('button', { name: '열 행 추가' }));
+    await user.click(columns.getByRole('button', { name: '열 추가' }));
     // A blank key is not sent: the alert shows and the typed row stays.
     expect(ops()).toEqual([]);
     expect(columns.getByRole('alert').textContent).toBe(KEY_ERROR);
     await user.type(columns.getByLabelText('열 1행 key'), 'name{Enter}');
     await user.type(columns.getByLabelText('열 1행 header'), '이름{Enter}');
-    await user.click(columns.getByRole('button', { name: '열 행 추가' }));
+    await user.click(columns.getByRole('button', { name: '열 추가' }));
     await user.type(columns.getByLabelText('열 2행 key'), 'email');
     await user.tab();
     expect(columns.queryByRole('alert')).toBeNull();
@@ -162,25 +162,42 @@ describe('rows editor (값 직접 입력)', () => {
     expect(ops()).toHaveLength(2);
   });
 
-  it('stops at 50 rows: 행 추가 is disabled with a note', async () => {
+  it('names the add button 열 추가 for columns, 항목 추가 otherwise, and labels the path input', async () => {
+    const { user, props } = setup();
+    const columns = within(field('props.columns'));
+    const stats = within(field('props.stats'));
+    expect(columns.getByRole('button', { name: '열 추가' }).textContent).toBe('열 추가');
+    expect(columns.queryByRole('button', { name: '항목 추가' })).toBeNull();
+    expect(stats.getByRole('button', { name: '항목 추가' }).textContent).toBe('항목 추가');
+    expect(stats.queryByRole('button', { name: '열 추가' })).toBeNull();
+    // The path input under the rows editor has its own visible label; rows (no fields) keeps its own.
+    const path = columns.getByLabelText('데이터 연결 경로');
+    expect(path.tagName).toBe('INPUT');
+    expect(within(field('props.rows')).getByLabelText('행').tagName).toBe('INPUT');
+    expect(within(field('props.rows')).queryByText('데이터 연결 경로')).toBeNull();
+    await user.type(path, 'cols{Enter}');
+    expect(props()['columns']).toEqual({ bind: 'cols' });
+  });
+
+  it('stops at 50 rows: 열 추가 is disabled with a note', async () => {
     const fifty = Array.from({ length: 50 }, (_, i) => ({ key: `k${i}`, header: '' }));
     const { user, ops } = setup({ columns: fifty });
     const columns = within(field('props.columns'));
-    const add = columns.getByRole('button', { name: '열 행 추가' }) as HTMLButtonElement;
+    const add = columns.getByRole('button', { name: '열 추가' }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     expect(columns.getByText('최대 50행입니다')).toBeTruthy();
     await user.click(add);
     expect(ops()).toEqual([]);
     await user.click(columns.getByRole('button', { name: '열 50행 삭제' }));
-    expect(
-      (columns.getByRole('button', { name: '열 행 추가' }) as HTMLButtonElement).disabled,
-    ).toBe(false);
+    expect((columns.getByRole('button', { name: '열 추가' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it('shows no rows editor for a data prop without fields, and disables it while editing is blocked', () => {
     setup({}, false);
     expect(within(field('props.rows')).queryByTestId('rows-editor')).toBeNull();
-    const add = within(field('props.columns')).getByRole('button', { name: '열 행 추가' });
+    const add = within(field('props.columns')).getByRole('button', { name: '열 추가' });
     expect((add as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -291,9 +308,31 @@ describe('checkSample', () => {
     ['[{"__proto__": "x"}]', '키 "__proto__"는 쓸 수 없는 이름입니다'],
     ['[{"name": 1}]', '1번째 행의 "name"는 글자 값이어야 합니다'],
     ['[{"name": "a", "x": 1}]', '1번째 행의 "x"는 이 속성에 없는 필드입니다'],
-    ['[{}]', '1번째 행에 "name"가 없습니다'],
+    ['[{"name": "a"}, {}]', '2번째 행에 "name"가 없습니다'],
     ['{"name": "a"}', '이 속성의 예시 데이터는 배열([…])이어야 합니다'],
   ])('refuses %s', (text, error) => {
     expect(checkSample(text, 'u', spec, {})).toEqual({ ok: false, error });
+  });
+
+  it('refuses an array of empty rows, with or without columns; [] still takes the columns', () => {
+    const rows = { shape: 'array', fieldsFrom: 'columns' } as const;
+    const columns = [{ key: 'name', header: '이름' }];
+    for (const text of ['[{}]', '[{}, {}]']) {
+      for (const siblings of [{ columns }, {}]) {
+        expect(checkSample(text, 'u', rows, siblings)).toEqual({
+          ok: false,
+          error: '모든 항목이 비어 있습니다',
+        });
+      }
+      expect(checkSample(text, 'u', spec, {})).toEqual({
+        ok: false,
+        error: '모든 항목이 비어 있습니다',
+      });
+    }
+    expect(checkSample('[]', 'u', rows, { columns })).toEqual({
+      ok: true,
+      value: { bind: 'u', sample: [] },
+      typeText: 'Array<{ name: string }>',
+    });
   });
 });

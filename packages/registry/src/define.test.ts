@@ -56,10 +56,12 @@ describe('defineComponent', () => {
       'data',
       { type: 'data', shape: 'array', fields: { id: 'number', name: 'string', ok: 'boolean' } },
     ],
-  ])('accepts a valid %s prop', (_type, spec) => {
-    expect(defineComponent(null, manifest({ props: { p: spec } })).manifest.props['p']).toEqual(
-      spec,
-    );
+  ])('accepts a valid %s prop', (type, spec) => {
+    // An event prop's name is an IR event name.
+    const name = type === 'event' ? 'onP' : 'p';
+    expect(
+      defineComponent(null, manifest({ props: { [name]: spec } })).manifest.props[name],
+    ).toEqual(spec);
   });
 
   it.each<[PropSpec['type'], PropSpec]>([
@@ -225,6 +227,19 @@ describe('defineComponent', () => {
       const error = rejection(withRows({ type: 'data', shape: 'array', fieldsFrom: '' }));
       expect(error.message).toContain('props.rows.fieldsFrom:');
     });
+  });
+
+  it('rejects an event prop not named on + a capital letter, as setEvent would', () => {
+    const event: PropSpec = { type: 'event', signature: '() => void' };
+    for (const name of ['click', 'on', 'onclick', 'on_click']) {
+      const error = rejection(manifest({ props: { [name]: event } }));
+      expect(error.code).toBe('INVALID_MANIFEST');
+      expect(error.message).toBe(
+        `INVALID_MANIFEST: props.${name}: an event prop is named on + a capital letter (onClick)`,
+      );
+    }
+    const ok = defineComponent(null, manifest({ props: { onClick: event, onRowSelect: event } }));
+    expect(Object.keys(ok.manifest.props)).toEqual(['onClick', 'onRowSelect']);
   });
 
   it('accepts props and slots with different names', () => {

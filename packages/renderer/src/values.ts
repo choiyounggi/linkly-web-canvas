@@ -22,18 +22,20 @@ function refName(value: unknown, key: 'token' | 'bind'): string | undefined {
 /**
  * A prop value as a component receives it: a fixed value as is, a token as
  * its value (a number token stays a number, px or not; a missing token is
- * undefined), a binding as `resolveBinding(name)`, or its example data
- * (`sample`) while that gives undefined.
+ * undefined), a binding as `resolveBinding(name)`. `isData`: the prop's spec
+ * is `type: 'data'`, so while resolveBinding gives undefined its example data
+ * (`sample`) stands in; any other prop ignores a sample (an object is no text).
  */
 export function resolveValue(
   value: unknown,
   tokens: CanvasDocument['tokens'],
   resolveBinding: ResolveBinding,
+  isData: boolean,
 ): unknown {
   const token = refName(value, 'token');
   if (token !== undefined) return lookup(tokens, token)?.value;
   const bind = refName(value, 'bind');
   if (bind === undefined) return value;
   const resolved = resolveBinding(bind);
-  return resolved === undefined ? (value as { sample?: unknown }).sample : resolved;
+  return resolved === undefined && isData ? (value as { sample?: unknown }).sample : resolved;
 }

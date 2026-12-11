@@ -24,7 +24,8 @@ export type SampleTypeProblem =
   | { kind: 'nullValue'; row: number; key: string }
   | { kind: 'wrongType'; row: number; key: string; expected: DataFieldType }
   | { kind: 'mixedTypes'; key: string; types: readonly DataFieldType[] }
-  | { kind: 'allNull'; key: string };
+  | { kind: 'allNull'; key: string }
+  | { kind: 'emptyRows' };
 
 export type DataTypeResult =
   | { ok: true; type: DataType }
@@ -62,6 +63,8 @@ function problemText(problem: SampleTypeProblem): string {
       return `key ${JSON.stringify(problem.key)} holds both ${problem.types.join(' and ')} values`;
     case 'allNull':
       return `key ${JSON.stringify(problem.key)} is null in every row, so it has no type`;
+    case 'emptyRows':
+      return 'every row of the sample is empty; leave the array empty instead';
   }
 }
 
@@ -156,6 +159,11 @@ export function dataTypeOf(
       return fail({ kind: 'shape', expected: spec.shape });
     }
     rows = (Array.isArray(ref.sample) ? ref.sample : [ref.sample]) as Row[];
+    // `[{}]` has no field to infer, yet as the example const it would not
+    // match a type taken from fieldsFrom; `[]` or `{}` says "no data" instead.
+    if (Array.isArray(ref.sample) && rows.length > 0) {
+      if (rows.every((row) => Object.keys(row).length === 0)) return fail({ kind: 'emptyRows' });
+    }
   }
   if (spec.fields !== undefined) {
     const problem = checkAgainstFields(rows, spec.fields);

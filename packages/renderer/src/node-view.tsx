@@ -190,7 +190,7 @@ function PackInstance({ node, pack, name }: { node: CanvasNode; pack: string; na
   for (const [key, spec] of Object.entries(manifest.props)) {
     // Event props and node.events are not wired up on the canvas.
     if (spec.type === 'event' || !Object.hasOwn(node.props, key)) continue;
-    props[key] = resolveValue(node.props[key], tokens, resolveBinding);
+    props[key] = resolveValue(node.props[key], tokens, resolveBinding, spec.type === 'data');
   }
   const key = remountKey(props);
   const wrapped = manifest.style.target !== 'className';
@@ -209,7 +209,7 @@ function ImageNode({ node }: { node: CanvasNode }) {
   const tokens = useSyncExternalStore(subscribe, getTokens, getTokens);
   const text = (key: string): string => {
     if (!Object.hasOwn(node.props, key)) return '';
-    const value = resolveValue(node.props[key], tokens, resolveBinding);
+    const value = resolveValue(node.props[key], tokens, resolveBinding, false);
     return typeof value === 'string' ? value : '';
   };
   const src = text('src');

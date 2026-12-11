@@ -69,6 +69,8 @@ function typeProblemText(problem: SampleTypeProblem): string {
       return `"${problem.key}"에 ${problem.types.map((type) => TYPE_TEXT[type]).join('와 ')} 값이 섞여 있습니다`;
     case 'allNull':
       return `"${problem.key}"가 모든 행에서 null이라 타입을 정할 수 없습니다`;
+    case 'emptyRows':
+      return '모든 항목이 비어 있습니다';
   }
 }
 

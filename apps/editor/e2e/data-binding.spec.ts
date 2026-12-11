@@ -74,7 +74,7 @@ test('Table columns typed in the rows editor, rows bound with example data, a Bu
     ['role', '역할'],
   ] as const;
   for (const [index, [key, header]] of headers.entries()) {
-    await columns.getByRole('button', { name: '열 행 추가' }).click();
+    await columns.getByRole('button', { name: '열 추가' }).click();
     // A new row's key is blank until typed: nothing is sent meanwhile.
     await expect(columns.getByRole('alert')).toHaveText('열 키가 비었거나 겹칩니다');
     await columns.getByLabel(`열 ${index + 1}행 key`).fill(key);

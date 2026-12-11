@@ -64,6 +64,26 @@ describe('dataTypeOf / sampleTypeText', () => {
     expect(allNull).toMatchObject({ ok: false, problem: { kind: 'allNull', key: 'id' } });
   });
 
+  it('refuses an array whose every row is empty, with or without fieldsFrom; [] and {} stay', () => {
+    for (const sample of [[{}], [{}, {}]]) {
+      for (const siblings of [{ columns: COLUMNS }, {}]) {
+        expect(dataTypeOf(ROWS, { bind: 'users', sample }, siblings)).toMatchObject({
+          ok: false,
+          code: 'INVALID_SAMPLE',
+          problem: { kind: 'emptyRows' },
+        });
+      }
+    }
+    expect(sampleTypeText(ROWS, { bind: 'users', sample: [] }, { columns: COLUMNS })).toEqual({
+      ok: true,
+      text: 'Array<{ name: string; email: string; role: string }>',
+    });
+    expect(sampleTypeText({ shape: 'object' }, { bind: 'me', sample: {} }, {})).toEqual({
+      ok: true,
+      text: 'Record<string, unknown>',
+    });
+  });
+
   it('(c) types an empty sample from the column keys of the fieldsFrom prop, in order', () => {
     expect(sampleTypeText(ROWS, { bind: 'users', sample: [] }, { columns: COLUMNS })).toEqual({
       ok: true,
@@ -200,6 +220,19 @@ describe('generatePage with example data', () => {
     expect(error.code).toBe('INVALID_SAMPLE');
     expect(error.nodeId).toBe('s');
     expect(error.message).toContain('row 0 key "name" must be a string');
+  });
+
+  it('refuses rows bound with [{}] or [{}, {}] even when the columns give the type', async () => {
+    for (const sample of [[{}], [{}, {}]]) {
+      const error = await failure(
+        pageDoc(
+          ['s'],
+          [sheet('s', { props: { columns: COLUMNS, rows: { bind: 'users', sample } } })],
+        ),
+      );
+      expect(error.code).toBe('INVALID_SAMPLE');
+      expect(error.message).toContain('every row of the sample is empty');
+    }
   });
 
   it('refuses example data on a prop that is not data', async () => {

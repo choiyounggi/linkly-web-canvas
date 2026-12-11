@@ -160,12 +160,62 @@ describe('samples in the document', () => {
         nodes: [node('r2', { props: { rows: { bind: 'u', sample } } })],
       }),
     ],
+    [
+      'addComponent',
+      (sample) => ({
+        t: 'addComponent',
+        component: { id: 'c', name: 'C', root: 'c_root', props: [] },
+        nodes: [node('c_root', { props: { rows: { bind: 'u', sample } } })],
+      }),
+    ],
   ])('%s refuses a sample past a limit with INVALID_SAMPLE and keeps the document', (_n, make) => {
     const doc = deepFreeze(sampleDocument());
     const tooMany = Array.from({ length: SAMPLE_MAX_ROWS + 1 }, () => ({ a: 1 }));
     expectOpError(() => applyOp(doc, make(tooMany)), 'INVALID_SAMPLE');
     expectOpError(() => applyOp(doc, make({ user: { nested: true } })), 'INVALID_SAMPLE');
     expect(() => applyOp(doc, make([]))).not.toThrow();
+  });
+
+  it('setComponent refuses a bad sample in instanceProps with INVALID_SAMPLE', () => {
+    const doc = deepFreeze(
+      applyOp(sampleDocument(), {
+        t: 'addComponent',
+        component: {
+          id: 'c',
+          name: 'C',
+          root: 'c_root',
+          props: [{ name: 'rows', target: { node: 'c_root', field: 'props.rows' } }],
+        },
+        nodes: [node('c_root')],
+      }).doc,
+    );
+    const withInstance = deepFreeze(
+      applyOp(doc, {
+        t: 'insert',
+        parent: 'free',
+        index: 0,
+        nodes: [
+          node('i', {
+            kind: 'instance',
+            component: { source: 'local', id: 'c' },
+            layout: { mode: 'none' },
+          }),
+        ],
+      }).doc,
+    );
+    const op = (sample: unknown): Op => ({
+      t: 'setComponent',
+      id: 'c',
+      patch: {},
+      instanceProps: { i: { rows: { bind: 'u', sample } } },
+    });
+    expectOpError(() => applyOp(withInstance, op({ user: { nested: true } })), 'INVALID_SAMPLE');
+    const ownProto: unknown = JSON.parse('[{"__proto__": 1}]');
+    expectOpError(() => applyOp(withInstance, op(ownProto)), 'INVALID_SAMPLE');
+    expect(applyOp(withInstance, op([])).doc.nodes['i']?.props['rows']).toEqual({
+      bind: 'u',
+      sample: [],
+    });
   });
 
   it('setProps does not check a value that only looks like a binding (another key mixed in)', () => {

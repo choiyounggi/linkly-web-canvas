@@ -229,6 +229,14 @@ const sortedEntries = (map: Map<string, BindTree>): [string, BindTree][] =>
 /** `string`, `'a' | 'b'`: a type as the generated file writes it, for messages. */
 const describe = (type: BindType): string => typeNodes(type).map(printNode).join(' | ');
 
+/** The same type, data fields in any order; `Record<string, unknown>` is not `{}`. */
+function sameType(a: BindType, b: BindType): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind !== 'array' && a.kind !== 'object') return describe(a) === describe(b);
+  const bData = b as typeof a;
+  return (a.fields === undefined) === (bData.fields === undefined) && sameFields(a, bData);
+}
+
 /** A leaf's type (a union of literals for an enum), an object type for fields read below. */
 export function bindTypeNode(tree: BindTree): ts.TypeNode {
   if (tree.children.size > 0) {
@@ -326,12 +334,14 @@ export function bindExample(tree: BindTree): ts.Expression {
       false,
     );
   }
-  const sampled = tree.uses.find((use) => use.sample !== undefined);
+  const type = tree.type as BindType;
+  // A sample fits only the type its own use gave: `{}` typed Record<…> does not fit
+  // the fields another use of the same binding narrowed it to.
+  const sampled = tree.uses.find((use) => use.sample !== undefined && sameType(use.type, type));
   if (sampled !== undefined) {
     const { sample } = sampled;
     return jsonLiteral(Array.isArray(sample) ? sample.map(withoutNulls) : withoutNulls(sample));
   }
-  const type = tree.type as BindType;
   const fallback = tree.uses.find(
     (use) => use.fallback !== undefined && fits(use.fallback, type),
   )?.fallback;

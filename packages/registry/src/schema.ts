@@ -1,4 +1,4 @@
-import { sizeSchema } from '@linkly/ir';
+import { isValidEventName, sizeSchema } from '@linkly/ir';
 import { z } from 'zod';
 import type {
   ComponentManifest,
@@ -177,6 +177,15 @@ export const componentManifestSchema: z.ZodType<ComponentManifest> = z
       }
     }
     for (const [name, spec] of Object.entries(manifest.props)) {
+      // node.events keys follow the IR's rule (setEvent refuses any other), so an event
+      // prop named otherwise could never be wired.
+      if (spec.type === 'event' && !isValidEventName(name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['props', name],
+          message: 'an event prop is named on + a capital letter (onClick)',
+        });
+      }
       if (spec.type !== 'data' || spec.fieldsFrom === undefined) continue;
       const from = spec.fieldsFrom;
       const target = Object.hasOwn(manifest.props, from) ? manifest.props[from] : undefined;

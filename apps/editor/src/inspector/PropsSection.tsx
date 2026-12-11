@@ -236,7 +236,8 @@ function PropField({
     }
     case 'data':
       return (
-        <Field field={field} label={label} htmlFor={id}>
+        // With a rows editor, the prop's label heads the rows and the path input has its own.
+        <Field field={field} label={label} {...(spec.fields === undefined && { htmlFor: id })}>
           {spec.fields !== undefined && (
             <DataRowsEditor
               label={label}
@@ -248,6 +249,11 @@ function PropField({
               )}
               onSet={setProp}
             />
+          )}
+          {spec.fields !== undefined && (
+            <label className={styles.label} htmlFor={id}>
+              데이터 연결 경로
+            </label>
           )}
           <CommitInput
             id={id}

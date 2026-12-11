@@ -217,11 +217,11 @@ export function DataRowsEditor({
         <button
           type="button"
           className={styles.smallButton}
-          aria-label={`${label} 행 추가`}
           disabled={disabled || rows.length >= SAMPLE_MAX_ROWS}
           onClick={add}
         >
-          행 추가
+          {/* With needsKeys each item is a column of the other prop (Table columns). */}
+          {needsKeys ? '열 추가' : '항목 추가'}
         </button>
         {rows.length >= SAMPLE_MAX_ROWS && (
           <span className={styles.hint}>최대 {SAMPLE_MAX_ROWS}행입니다</span>

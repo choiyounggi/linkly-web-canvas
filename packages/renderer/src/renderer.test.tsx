@@ -286,6 +286,22 @@ describe('props', () => {
     expect(propsOf(live.el('p'))).toEqual({ user: [{ name: 'Lee' }], label: [{ name: 'Lee' }] });
   });
 
+  it('passes example data only to a data prop; a text prop’s sample is not passed', () => {
+    const doc = documentOf([
+      node('root', { children: ['p'] }),
+      node('p', {
+        kind: 'instance',
+        component: pack('Probe'),
+        props: {
+          user: { bind: 'me', sample: { name: 'Kim' } },
+          label: { bind: 'title', sample: { text: 'x' } },
+        },
+      }),
+    ]);
+    const { el } = renderCanvas(doc);
+    expect(propsOf(el('p'))).toEqual({ user: { name: 'Kim' } });
+  });
+
   it('passes neither event props, node.events nor props the manifest does not declare', () => {
     const doc = documentOf([
       node('root', { children: ['p'] }),
