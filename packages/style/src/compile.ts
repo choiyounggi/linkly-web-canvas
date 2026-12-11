@@ -1,5 +1,7 @@
 import {
   findParent,
+  layoutAt,
+  type Breakpoint,
   type CanvasDocument,
   type CanvasNode,
   type InteractionState,
@@ -66,6 +68,10 @@ type Decls = Map<Property, string>;
 
 /** Values that undo a declaration a lower layer made and this layer no longer makes. */
 const RESET: Partial<Record<Property, string>> = {
+  position: 'static',
+  left: 'auto',
+  top: 'auto',
+  display: 'block',
   flex: '0 1 auto',
   'align-self': 'auto',
   width: 'auto',
@@ -86,12 +92,30 @@ const JUSTIFY = {
   'space-between': 'space-between',
 };
 
+/** Where a parent's layouts come from: its base layout and its breakpoint layouts. */
+type LayoutSource = Pick<CanvasNode, 'layout' | 'responsiveLayout'>;
+
+/** A node at one breakpoint. */
 interface Context {
   doc: CanvasDocument;
   node: CanvasNode;
-  /** Layout of the parent; undefined for a page or component root. */
+  /** The node's own layout at this breakpoint. */
+  layout: Layout;
+  /** Layout of the parent at this breakpoint; undefined for a page or component root. */
   parent: Layout | undefined;
 }
+
+const contextAt = (
+  doc: CanvasDocument,
+  node: CanvasNode,
+  parent: LayoutSource | undefined,
+  bp: Breakpoint,
+): Context => ({
+  doc,
+  node,
+  layout: layoutAt(node, bp),
+  parent: parent === undefined ? undefined : layoutAt(parent, bp),
+});
 
 /** A number → px, a percentage as is, fill → 100%, hug → fit-content. */
 function plainSize(size: Size, where: string): string {
@@ -122,8 +146,7 @@ function setAxisSize(out: Decls, axis: 'width' | 'height', size: Size, ctx: Cont
 }
 
 function setLayout(out: Decls, ctx: Context): void {
-  const { doc, node } = ctx;
-  const layout = node.layout;
+  const { doc, node, layout } = ctx;
   const where = (key: string) => `${node.id}.layout.${key}`;
   if (layout.mode === 'stack') {
     out.set('display', 'flex');
@@ -162,7 +185,7 @@ function declarations(style: Style, ctx: Context): Decls {
     out.set('position', 'absolute');
     out.set('left', `${finite(style.x ?? 0, where('x'))}px`);
     out.set('top', `${finite(style.y ?? 0, where('y'))}px`);
-  } else if (node.layout.mode === 'free') {
+  } else if (ctx.layout.mode === 'free') {
     out.set('position', 'relative');
   }
   set('z-index', 'zIndex', true);
@@ -217,9 +240,16 @@ function declarations(style: Style, ctx: Context): Decls {
  * layer's own keys produce, plus resets for anything `lower` derived that the
  * merged style no longer does (e.g. base width: fill in a row sets flex, so a
  * tablet width: 200 must reset flex or the fixed width is ignored).
+ * `lower` is drawn in `lowerCtx` and the layer in `ctx`: at a breakpoint where
+ * the node's or its parent's layout changes, the two differ.
  */
-function layerDeclarations(lower: Style, layer: Style, ctx: Context): Decls {
-  const below = declarations(lower, ctx);
+function layerDeclarations(
+  lower: Style,
+  layer: Style,
+  ctx: Context,
+  lowerCtx: Context = ctx,
+): Decls {
+  const below = declarations(lower, lowerCtx);
   const merged = declarations({ ...lower, ...layer }, ctx);
   const own = declarations(layer, ctx);
   const context = declarations({}, ctx);
@@ -274,9 +304,20 @@ const stateSelector = (state: InteractionState, cls: string, force: boolean): st
     ? `${pseudoSelector(state, cls)}, .${cls}[data-lc-force="${state}"]`
     : pseudoSelector(state, cls);
 
-function nodeCss(ctx: Context, className: string, force = false): string {
+/**
+ * The node's rules. A breakpoint gets an @media rule when the node has a style
+ * layer there or its own or its parent's layout changes there; each layer is
+ * drawn over the one below in that layer's layouts.
+ */
+function nodeCss(
+  doc: CanvasDocument,
+  node: CanvasNode,
+  parent: LayoutSource | undefined,
+  className: string,
+  force = false,
+): string {
   const cls = checkClassName(className);
-  const { node } = ctx;
+  const ctx = contextAt(doc, node, parent, 'desktop');
   const baseDecls = declarations(node.style, ctx);
   const blocks = [rule(`.${cls}`, baseDecls)];
   /** Each state: its layer, its base rule's declarations, and what that rule left out as base-equal. */
@@ -304,23 +345,38 @@ function nodeCss(ctx: Context, className: string, force = false): string {
   // rule must restate them: they would otherwise win over its base state rule.
   const restated = new Set<Property>();
   let lower = node.style;
+  let lowerCtx = ctx;
   for (const bp of ['tablet', 'mobile'] as const) {
     const layer = node.responsive?.[bp];
-    if (layer === undefined) continue;
-    const rules = [rule(`.${cls}`, layerDeclarations(lower, layer, ctx), '  ')];
-    lower = { ...lower, ...layer };
-    const lowerDecls = declarations(lower, ctx);
+    const bpCtx = contextAt(doc, node, parent, bp);
+    // layoutAt hands back the node's own objects, so identity tells a change.
+    const relaid = bpCtx.layout !== lowerCtx.layout || bpCtx.parent !== lowerCtx.parent;
+    if (layer === undefined && !relaid) continue;
+    const rules = [rule(`.${cls}`, layerDeclarations(lower, layer ?? {}, bpCtx, lowerCtx), '  ')];
+    if (layer !== undefined) lower = { ...lower, ...layer };
+    lowerCtx = bpCtx;
+    const lowerDecls = declarations(lower, bpCtx);
+    // Where the layouts differ from desktop, a base state rule may hold
+    // declarations only the desktop layouts make (a fill's flex in a row);
+    // they must be undone inside this breakpoint.
+    const desktopLayouts = bpCtx.layout === ctx.layout && bpCtx.parent === ctx.parent;
     // The base state rules were computed over the desktop style; redo each state
     // over the style up to this breakpoint and keep what differs. A property the
     // base state rule left out (base-equal) is needed only where this
     // breakpoint's base value moved away from the desktop one.
     for (const [state, stateLayer, base, dropped] of states) {
       const decls: Decls = new Map();
-      for (const [prop, value] of layerDeclarations(lower, stateLayer, ctx)) {
+      const atBp = layerDeclarations(lower, stateLayer, bpCtx);
+      for (const [prop, value] of atBp) {
         const differs = dropped.has(prop)
           ? lowerDecls.get(prop) !== baseDecls.get(prop)
           : base.get(prop) !== value;
         if (differs || restated.has(prop)) decls.set(prop, value);
+      }
+      if (!desktopLayouts) {
+        for (const prop of base.keys()) {
+          if (!atBp.has(prop)) decls.set(prop, lowerDecls.get(prop) ?? RESET[prop] ?? 'initial');
+        }
       }
       for (const prop of decls.keys()) restated.add(prop);
       rules.push(rule(stateSelector(state, cls, force), decls, '  '));
@@ -356,8 +412,8 @@ export function compileNodeCss(
   checkTokenNames(doc.tokens);
   const node = getNode(doc, nodeId);
   const parentId = findParent(doc, nodeId);
-  const parent = parentId === undefined ? undefined : getNode(doc, parentId).layout;
-  return nodeCss({ doc, node, parent }, className, forceStateAttribute);
+  const parent = parentId === undefined ? undefined : getNode(doc, parentId);
+  return nodeCss(doc, node, parent, className, forceStateAttribute);
 }
 
 export interface CompileDocumentOptions {
@@ -387,18 +443,18 @@ export function compileDocumentCss(
   ];
   const out: string[] = [];
   const seen = new Set<NodeId>();
-  const stack: { id: NodeId; parent: Layout | undefined }[] = roots
+  const stack: { id: NodeId; parent: LayoutSource | undefined }[] = roots
     .reverse()
     .map((id) => ({ id, parent: undefined }));
   while (stack.length > 0) {
-    const { id, parent } = stack.pop() as { id: NodeId; parent: Layout | undefined };
+    const { id, parent } = stack.pop() as { id: NodeId; parent: LayoutSource | undefined };
     if (seen.has(id)) continue;
     seen.add(id);
     const node = getNode(doc, id);
-    const css = nodeCss({ doc, node, parent }, classNameFor(id));
+    const css = nodeCss(doc, node, parent, classNameFor(id));
     if (css !== '') out.push(css);
     for (let i = node.children.length - 1; i >= 0; i--) {
-      stack.push({ id: node.children[i] as NodeId, parent: node.layout });
+      stack.push({ id: node.children[i] as NodeId, parent: node });
     }
   }
   return out.join('\n\n');

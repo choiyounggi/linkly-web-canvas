@@ -53,6 +53,16 @@
       },
       "style": { "width": 960 },
       "responsive": { "tablet": { "width": "fill" } },
+      "responsiveLayout": {
+        "mobile": {
+          "mode": "stack",
+          "direction": "column",
+          "gap": 16,
+          "align": "stretch",
+          "justify": "start",
+          "wrap": true
+        }
+      },
       "children": ["n_feature_fast", "n_feature_safe", "n_feature_open"],
       "meta": { "name": "Feature Row" }
     },

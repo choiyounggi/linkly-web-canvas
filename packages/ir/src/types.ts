@@ -88,6 +88,12 @@ export interface CanvasNode {
   layout: Layout;
   style: Style;
   responsive?: Partial<Record<ResponsiveBreakpoint, Style>>;
+  /**
+   * The whole layout this node uses from a breakpoint down (mobile falls back
+   * to tablet, then to `layout`). Never mode 'none', and absent on an instance
+   * and on a node whose `layout` is 'none' (INVALID_RESPONSIVE_LAYOUT).
+   */
+  responsiveLayout?: Partial<Record<ResponsiveBreakpoint, Layout>>;
   states?: Partial<Record<InteractionState, Style>>;
   /**
    * Only on a node inside a local component's tree: axis name → option →
@@ -183,7 +189,16 @@ export type SetStyleOp = {
   variant?: { axis: string; option: string };
   patch: Patch<Style>;
 };
-export type SetLayoutOp = { t: 'setLayout'; id: NodeId; layout: Layout };
+/**
+ * Without `bp`, sets the base `layout` (null is refused). With `bp`, sets that
+ * breakpoint's `responsiveLayout` (null removes it).
+ */
+export type SetLayoutOp = {
+  t: 'setLayout';
+  id: NodeId;
+  bp?: ResponsiveBreakpoint;
+  layout: Layout | null;
+};
 /** `null` removes the text. */
 export type SetTextOp = { t: 'setText'; id: NodeId; text: string | null };
 export type SetPropsOp = { t: 'setProps'; id: NodeId; patch: Record<string, unknown> };

@@ -24,9 +24,14 @@ export interface CssBuild {
   errors: NodeError[];
 }
 
-interface Entry {
-  node: CanvasNode;
+/** The parent's layouts a child's CSS depends on. */
+interface ParentLayouts {
   parentLayout: Layout | undefined;
+  parentResponsiveLayout: CanvasNode['responsiveLayout'];
+}
+
+interface Entry extends ParentLayouts {
+  node: CanvasNode;
   tokens: CanvasDocument['tokens'];
   css: string;
   error: NodeError | undefined;
@@ -172,8 +177,8 @@ const componentAt = (doc: CanvasDocument, rootId: NodeId): ComponentDef | undefi
  * original's variant-styled nodes in the previewed options (an error there is
  * the node's; reused while the node, its parent's layout, the component, the
  * tokens and the options are the same). A node's
- * CSS is reused while its node object, its parent's layout object and the
- * tokens object are the same; an instance's overrides while it (its values),
+ * CSS is reused while its node object, its parent's layout and
+ * responsiveLayout objects and the tokens object are the same; an instance's overrides while it (its values),
  * its component (its axes) and the targets' entries (their variant styles)
  * are; entries for nodes no longer
  * reached are dropped. When two token
@@ -194,12 +199,8 @@ export function createCssCache() {
     }
   };
 
-  const compileNode = (
-    doc: CanvasDocument,
-    node: CanvasNode,
-    parentLayout: Layout | undefined,
-  ): Entry => {
-    const base = { node, parentLayout, tokens: doc.tokens };
+  const compileNode = (doc: CanvasDocument, node: CanvasNode, parent: ParentLayouts): Entry => {
+    const base = { node, ...parent, tokens: doc.tokens };
     try {
       const css = compileNodeCss(doc, node.id, {
         className: nodeClassName(node.id),
@@ -233,11 +234,13 @@ export function createCssCache() {
 
       const next = new Map<NodeId, Entry>();
       const instances: { node: CanvasNode; def: ComponentDef }[] = [];
-      const stack: { id: NodeId; parentLayout: Layout | undefined }[] = [
-        { id: rootId, parentLayout: undefined },
-      ];
+      const noParent: ParentLayouts = {
+        parentLayout: undefined,
+        parentResponsiveLayout: undefined,
+      };
+      const stack: { id: NodeId; parent: ParentLayouts }[] = [{ id: rootId, parent: noParent }];
       while (stack.length > 0) {
-        const { id, parentLayout } = stack.pop() as (typeof stack)[number];
+        const { id, parent } = stack.pop() as (typeof stack)[number];
         // Seen once already: a shared component subtree or a broken document.
         if (next.has(id)) continue;
         const node = lookup(doc.nodes, id);
@@ -246,24 +249,29 @@ export function createCssCache() {
         if (
           entry === undefined ||
           entry.node !== node ||
-          entry.parentLayout !== parentLayout ||
+          entry.parentLayout !== parent.parentLayout ||
+          entry.parentResponsiveLayout !== parent.parentResponsiveLayout ||
           entry.tokens !== doc.tokens
         ) {
-          entry = compileNode(doc, node, parentLayout);
+          entry = compileNode(doc, node, parent);
         }
         next.set(id, entry);
         if (entry.error) errors.push(entry.error);
         else parts.push(entry.css);
 
+        const childParent: ParentLayouts = {
+          parentLayout: node.layout,
+          parentResponsiveLayout: node.responsiveLayout,
+        };
         for (let i = node.children.length - 1; i >= 0; i--) {
-          stack.push({ id: node.children[i] as NodeId, parentLayout: node.layout });
+          stack.push({ id: node.children[i] as NodeId, parent: childParent });
         }
         const ref = node.kind === 'instance' ? node.component : undefined;
         if (ref?.source === 'local') {
           const def = lookup(doc.components, ref.id);
           // A component root has no parent in the document, whatever renders it.
           if (def !== undefined) {
-            stack.push({ id: def.root, parentLayout: undefined });
+            stack.push({ id: def.root, parent: noParent });
             instances.push({ node, def });
           }
         }
@@ -285,7 +293,11 @@ export function createCssCache() {
           node,
           def,
           doc.tokens,
-          ...targets.flatMap((id) => [next.get(id)?.node, next.get(id)?.parentLayout]),
+          ...targets.flatMap((id) => [
+            next.get(id)?.node,
+            next.get(id)?.parentLayout,
+            next.get(id)?.parentResponsiveLayout,
+          ]),
         ];
         let entry = overrides.get(node.id);
         if (entry === undefined || !sameDeps(entry.deps, deps)) {
@@ -309,7 +321,14 @@ export function createCssCache() {
         for (const id of variantStyled(doc, def)) {
           const own = next.get(id)?.node;
           if (own === undefined) continue;
-          const deps = [own, next.get(id)?.parentLayout, def, doc.tokens, ...chosen.values()];
+          const deps = [
+            own,
+            next.get(id)?.parentLayout,
+            next.get(id)?.parentResponsiveLayout,
+            def,
+            doc.tokens,
+            ...chosen.values(),
+          ];
           let entry = previews.get(id);
           if (entry === undefined || !sameDeps(entry.deps, deps)) {
             try {

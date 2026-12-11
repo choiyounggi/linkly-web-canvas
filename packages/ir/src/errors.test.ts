@@ -21,7 +21,7 @@ describe('OpError', () => {
     expect(new OpError('INVALID_OP', '').message).toBe('INVALID_OP: ');
   });
 
-  it('lists exactly the nine M1 codes plus the seven local-component, four variant and three token codes', () => {
+  it('lists exactly the nine M1 codes plus the seven local-component, four variant, three token and one responsive-layout codes', () => {
     expect([...OP_ERROR_CODES].sort()).toEqual(
       [
         'NODE_NOT_FOUND',
@@ -47,6 +47,7 @@ describe('OpError', () => {
         'INVALID_TOKEN_NAME',
         'TOKEN_NAME_COLLISION',
         'TOKEN_TYPE_IN_USE',
+        'INVALID_RESPONSIVE_LAYOUT',
       ].sort(),
     );
   });

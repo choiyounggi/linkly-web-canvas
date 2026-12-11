@@ -1,5 +1,5 @@
 /* 자동 생성 파일. 캔버스에서 수정하세요. */
-/* lc-hash: 1e2d0cd35dcf0e1f */
+/* lc-hash: 5776d795db5278cd */
 .root {
   padding-top: 40px;
   padding-right: 40px;
@@ -54,6 +54,12 @@
   .featureRow {
     align-self: stretch;
     width: auto;
+  }
+}
+
+@media (max-width: 767px) {
+  .featureRow {
+    flex-direction: column;
   }
 }
 
