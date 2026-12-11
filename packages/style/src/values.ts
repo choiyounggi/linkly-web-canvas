@@ -1,20 +1,25 @@
-import type { CanvasDocument, TokenValue } from '@linkly/ir';
+import {
+  isValidTokenName,
+  TOKEN_NAME_MAX,
+  tokenVarName,
+  type CanvasDocument,
+  type TokenValue,
+} from '@linkly/ir';
 import { StyleError } from './errors';
 
-const TOKEN_NAME = /^[a-z0-9.-]+$/;
 // Characters that could end a declaration, open or close a block, leave a
 // <style> element, start an escape or a comment. Newlines include \f (CSS).
 const FORBIDDEN = /[;{}<>\\\n\r\f]|\/\*/;
 
-/** 'color.primary' → '--color-primary'. Throws INVALID_TOKEN_NAME outside [a-z0-9.-]. */
+/** 'color.primary' → '--color-primary'. Throws INVALID_TOKEN_NAME for a name the IR's isValidTokenName refuses. */
 export function cssVarName(name: string): string {
-  if (!TOKEN_NAME.test(name)) {
+  if (!isValidTokenName(name)) {
     throw new StyleError(
       'INVALID_TOKEN_NAME',
-      `token name ${JSON.stringify(name)} must match [a-z0-9.-]+`,
+      `token name ${JSON.stringify(name)} must be lowercase letters and digits joined by . or - (at most ${TOKEN_NAME_MAX} characters)`,
     );
   }
-  return `--${name.replaceAll('.', '-')}`;
+  return tokenVarName(name);
 }
 
 /** Returns `value` unchanged, or throws INVALID_VALUE if it could inject CSS. */

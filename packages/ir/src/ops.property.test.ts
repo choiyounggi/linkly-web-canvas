@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { collectSubtree, rootIds } from './document';
+import { collectSubtree, rootIds, tokenUsages } from './document';
 import { OpError } from './errors';
 import { applyOp, applyOps } from './ops';
 import { documentSchema } from './schema';
@@ -221,7 +221,10 @@ function makeOp(doc: CanvasDocument, choice: Choice, nextId: () => string): Op {
           if (!(error instanceof OpError) || error.code !== 'TOKEN_IN_USE') throw error;
         }
       }
-      return { t: 'setToken', name, value: pick(TOKEN_VALUES, choice.c) };
+      // A token in use keeps its type (TOKEN_TYPE_IN_USE).
+      const type = exists && tokenUsages(doc, name).length > 0 ? doc.tokens[name]?.type : undefined;
+      const values = TOKEN_VALUES.filter((value) => type === undefined || value.type === type);
+      return { t: 'setToken', name, value: pick(values, choice.c) };
     }
     case 10: {
       const root = nextId();

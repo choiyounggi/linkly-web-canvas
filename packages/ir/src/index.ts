@@ -35,6 +35,15 @@ export {
 } from './document';
 export { applyOp, applyOps, type ApplyManyResult, type ApplyResult } from './ops';
 export {
+  describeTokenUsages,
+  isValidTokenName,
+  TOKEN_NAME_MAX,
+  tokenNameClash,
+  tokenVarName,
+  type DescribedTokenUsage,
+  type TokenUsageOwner,
+} from './tokens';
+export {
   componentNamedLike,
   findInstances,
   resolveInstance,

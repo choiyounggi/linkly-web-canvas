@@ -144,6 +144,59 @@ describe('generateProject: files', () => {
     );
   });
 
+  it('changes one line of the tokens.css body and no other file when a token used only in styles changes value', async () => {
+    const doc = pageDoc(
+      ['box'],
+      [node('box', { style: { background: { token: 'color.brand' } } })],
+    );
+    doc.tokens = {
+      'color.brand': { type: 'color', value: '#2357d9' },
+      'space.4': { type: 'number', value: 16, unit: 'px' },
+    };
+    const registry = registryOf(kitPack());
+    const before = await generateProject(doc, { registry });
+    const after = await generateProject(
+      { ...doc, tokens: { ...doc.tokens, 'color.brand': { type: 'color', value: '#d92357' } } },
+      { registry },
+    );
+    expect(paths(after)).toEqual(paths(before));
+    const changed = paths(before).filter(
+      (path) => fileOf(before, path).content !== fileOf(after, path).content,
+    );
+    expect(changed).toEqual(['src/design/tokens.css']);
+    const oldLines = bodyOf(before, 'src/design/tokens.css').split('\n');
+    const newLines = bodyOf(after, 'src/design/tokens.css').split('\n');
+    expect(newLines).toHaveLength(oldLines.length);
+    const differing = oldLines.flatMap((line, i) =>
+      line === newLines[i] ? [] : [[line, newLines[i]]],
+    );
+    expect(differing).toEqual([['  --color-brand: #2357d9;', '  --color-brand: #d92357;']]);
+  });
+
+  it('is the exception: a token used in a pack prop is inlined, so the page file changes too', async () => {
+    const doc = pageDoc(
+      ['b'],
+      [pack('b', 'Button', { props: { label: { token: 'copy.cta' } } }, 'kit')],
+    );
+    doc.tokens = { 'copy.cta': { type: 'string', value: '시작' } };
+    const button = manifest({ name: 'Button', props: { label: { type: 'text' } } });
+    const registry = registryOf(
+      kitPack({ components: [defineComponent({ displayName: 'Button' }, button)] }),
+    );
+    const before = await generateProject(doc, { registry });
+    const after = await generateProject(
+      { ...doc, tokens: { 'copy.cta': { type: 'string', value: '가입' } } },
+      { registry },
+    );
+    const changed = paths(before).filter(
+      (path) => fileOf(before, path).content !== fileOf(after, path).content,
+    );
+    expect(changed).toContain('src/design/tokens.css');
+    const inlined = changed.filter((path) => fileOf(after, path).content.includes('"가입"'));
+    expect(inlined.length).toBeGreaterThan(0);
+    expect(inlined).not.toContain('src/design/tokens.css');
+  });
+
   it('gives the developer files their fixed content', async () => {
     const project = await generateProject(usingButton(), { registry: registryOf(kitPack()) });
     expect(fileOf(project, 'index.html').content).toContain('<div id="root"></div>');

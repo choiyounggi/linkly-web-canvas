@@ -1,3 +1,4 @@
+import { isValidTokenName, tokenVarName } from '@linkly/ir';
 import { describe, expect, it } from 'vitest';
 import { StyleError } from './errors';
 import { cssVarName, tokensToCss } from './values';
@@ -43,6 +44,32 @@ describe('cssVarName', () => {
 
   it('rejects the empty name', () => {
     expect(styleError(() => cssVarName('')).code).toBe('INVALID_TOKEN_NAME');
+  });
+
+  // One table for both packages: a name the IR ops accept always becomes a CSS variable.
+  it.each([
+    'color.primary',
+    'a',
+    'a.b-c',
+    'a'.repeat(64),
+    'a'.repeat(65),
+    '',
+    'Color',
+    'a..b',
+    '-a',
+    'a.',
+    'a b',
+    'a_b',
+  ])('accepts %j exactly when the IR isValidTokenName does', (name) => {
+    let accepted = true;
+    try {
+      cssVarName(name);
+    } catch (error) {
+      expect(error).toBeInstanceOf(StyleError);
+      accepted = false;
+    }
+    expect(accepted).toBe(isValidTokenName(name));
+    if (accepted) expect(cssVarName(name)).toBe(tokenVarName(name));
   });
 });
 

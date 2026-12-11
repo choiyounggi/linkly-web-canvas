@@ -112,6 +112,56 @@ export function nodeTokenRefs(node: CanvasNode): { name: string; path: string[] 
   return out;
 }
 
+/**
+ * `node` with every reference to token `from` pointing at `to`, in the same
+ * places nodeTokenRefs looks; the same object when it has none.
+ */
+export function renameNodeTokenRefs(node: CanvasNode, from: string, to: string): CanvasNode {
+  const rename = <T extends object>(record: T): T => {
+    let out: T | undefined;
+    for (const [key, value] of Object.entries(record)) {
+      if (isTokenRef(value) && value.token === from) {
+        out ??= { ...record };
+        (out as Record<string, unknown>)[key] = { token: to };
+      }
+    }
+    return out ?? record;
+  };
+  const renameEach = <T extends object>(layers: Record<string, T>): Record<string, T> => {
+    let out: Record<string, T> | undefined;
+    for (const [key, layer] of Object.entries(layers)) {
+      const next = rename(layer);
+      if (next !== layer) {
+        out ??= { ...layers };
+        out[key] = next;
+      }
+    }
+    return out ?? layers;
+  };
+
+  const next: CanvasNode = { ...node };
+  let changed = false;
+  const put = <K extends keyof CanvasNode>(key: K, value: CanvasNode[K]): void => {
+    if (value === node[key]) return;
+    next[key] = value;
+    changed = true;
+  };
+  put('style', rename(node.style));
+  if (node.responsive !== undefined) put('responsive', renameEach(node.responsive));
+  if (node.states !== undefined) put('states', renameEach(node.states));
+  if (node.variantStyles !== undefined) {
+    let styles: CanvasNode['variantStyles'] = node.variantStyles;
+    for (const [axis, options] of Object.entries(node.variantStyles)) {
+      const renamed = renameEach(options);
+      if (renamed !== options) styles = { ...styles, [axis]: renamed };
+    }
+    put('variantStyles', styles);
+  }
+  put('layout', rename(node.layout));
+  put('props', rename(node.props));
+  return changed ? next : node;
+}
+
 /** Where token `name` is referenced, in node order. Empty when unused. */
 export function tokenUsages(doc: CanvasDocument, name: string): TokenUsage[] {
   const out: TokenUsage[] = [];
