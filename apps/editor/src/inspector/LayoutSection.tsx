@@ -45,6 +45,9 @@ const JUSTIFIES = ['start', 'center', 'end', 'space-between'].map((value) => ({
   label: value,
 }));
 
+/** Labels of the layout fields that take a token (also the token panel's usage list). */
+export const LAYOUT_TOKEN_LABELS = { gap: '간격', rowGap: '행 간격', columnGap: '열 간격' };
+
 const parseGap = required((text) => parseNumber(text, { min: 0 }));
 const parseColumns = (text: string): Parsed<string> =>
   text.trim() === '' ? { ok: false, error: REQUIRED_ERROR } : parseText(text.trim());
@@ -101,7 +104,7 @@ export function LayoutSection({
           />
           <ValueField
             field="layout.gap"
-            label="간격"
+            label={LAYOUT_TOKEN_LABELS.gap}
             value={layout.gap}
             parse={parseGap}
             tokenKind="number"
@@ -144,7 +147,7 @@ export function LayoutSection({
           </Field>
           <ValueField
             field="layout.rowGap"
-            label="행 간격"
+            label={LAYOUT_TOKEN_LABELS.rowGap}
             value={layout.rowGap}
             parse={parseGap}
             tokenKind="number"
@@ -153,7 +156,7 @@ export function LayoutSection({
           />
           <ValueField
             field="layout.columnGap"
-            label="열 간격"
+            label={LAYOUT_TOKEN_LABELS.columnGap}
             value={layout.columnGap}
             parse={parseGap}
             tokenKind="number"

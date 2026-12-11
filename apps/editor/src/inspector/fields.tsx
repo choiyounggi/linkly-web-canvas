@@ -187,8 +187,8 @@ export function Chip({
   );
 }
 
-/** Which tokens a field accepts: color fields take color tokens, number fields number tokens. */
-export type TokenKind = 'color' | 'number';
+/** Which tokens a field accepts: color fields take color tokens, number fields number tokens, text fields (font, shadow) string tokens. */
+export type TokenKind = 'color' | 'number' | 'string';
 
 const tokenText = (token: TokenValue): string =>
   token.type === 'number' && token.unit === 'px' ? `${token.value}px` : String(token.value);
