@@ -1,4 +1,4 @@
-import { OpError, type CanvasDocument, type Op } from '@linkly/ir';
+import { OpError, tokenUsageCounts, type CanvasDocument, type Op } from '@linkly/ir';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +8,14 @@ import { COLOR_ERROR } from '../inspector/parse';
 import { selectionStore } from '../selection/selectionStore';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { frame } from '../store/testDocument';
-import { TokenPanel } from './TokenPanel';
+import { GO_TO_FAILED, TokenPanel } from './TokenPanel';
+
+// The real tokenUsageCounts, watched: the panel must not count while its tab is hidden.
+vi.mock('@linkly/ir', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@linkly/ir')>();
+  return { ...actual, tokenUsageCounts: vi.fn(actual.tokenUsageCounts) };
+});
+const countSpy = vi.mocked(tokenUsageCounts);
 
 /**
  * componentDocument with tokens: color.brand on the page's label (style) and
@@ -286,6 +293,37 @@ describe('TokenPanel delete', () => {
     expect(selectionStore.getState().selected).toEqual(['label']);
   });
 
+  it('says so in an alert and keeps the selection when the row cannot take you there', async () => {
+    const { store, user } = setup();
+    act(() => selectionStore.getState().select(['label'], 'replace'));
+    await openRow(user, 'color.brand');
+    await user.click(screen.getByRole('button', { name: 'color.brand 삭제' }));
+    // A drag (a transaction) is going on: setSurface refuses.
+    act(() => {
+      expect(store.getState().beginTransaction('끌기').ok).toBe(true);
+    });
+    await user.click(
+      within(screen.getAllByTestId('token-delete-override')[1]!).getByRole('button'),
+    );
+    expect(screen.queryByTestId('token-delete-dialog')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toBe(GO_TO_FAILED);
+    expect(GO_TO_FAILED).toBe('그 위치로 이동할 수 없습니다');
+    expect(store.getState().surface).toEqual({ kind: 'page' });
+    expect(selectionStore.getState().selected).toEqual(['label']);
+
+    // Once the drag ends the same row works, and the alert goes.
+    act(() => {
+      store.getState().cancelTransaction();
+    });
+    await user.click(screen.getByRole('button', { name: 'color.brand 삭제' }));
+    await user.click(
+      within(screen.getAllByTestId('token-delete-override')[1]!).getByRole('button'),
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(store.getState().surface).toEqual({ kind: 'component', id: 'cmp_row' });
+    expect(selectionStore.getState().selected).toEqual(['box']);
+  });
+
   it('lists 20 places and counts the rest', async () => {
     const doc = tokenDocument();
     const ids = Array.from({ length: 21 }, (_, i) => `u${i}`);
@@ -301,5 +339,64 @@ describe('TokenPanel delete', () => {
     await user.click(screen.getByRole('button', { name: 'color.brand 삭제' }));
     expect(screen.getAllByTestId('token-delete-override')).toHaveLength(20);
     expect(screen.getByTestId('token-delete-more').textContent).toBe('외 3곳');
+  });
+});
+
+describe('TokenPanel while its tab is hidden', () => {
+  function setupShown(visible: boolean) {
+    const store = createEditorStore({ doc: tokenDocument() });
+    const panel = (shown: boolean) => (
+      <EditorStoreProvider store={store}>
+        <TokenPanel visible={shown} />
+      </EditorStoreProvider>
+    );
+    const { rerender } = render(panel(visible));
+    return { store, show: (shown: boolean) => rerender(panel(shown)), user: userEvent.setup() };
+  }
+  const count = (name: string) => within(row(name)).getByTestId('token-usage-count').textContent;
+  const useSpace = (store: ReturnType<typeof createEditorStore>) =>
+    act(() => {
+      const op: Op = { t: 'setStyle', id: 'label', patch: { paddingTop: { token: 'space.4' } } };
+      expect(store.getState().dispatch(op).ok).toBe(true);
+    });
+
+  it('counts every token in one pass per document while shown', () => {
+    countSpy.mockClear();
+    const { store } = setupShown(true);
+    expect(countSpy).toHaveBeenCalledTimes(1);
+    expect(count('color.brand')).toBe('2곳');
+    expect(count('space.4')).toBe('0곳');
+    useSpace(store);
+    expect(countSpy).toHaveBeenCalledTimes(2);
+    expect(count('space.4')).toBe('1곳');
+  });
+
+  it('does not count on document changes while hidden, and counts the new document once shown', async () => {
+    const { store, show, user } = setupShown(true);
+    await openRow(user, 'space.4');
+    show(false);
+    countSpy.mockClear();
+    useSpace(store);
+    act(() => {
+      store.getState().dispatch({ t: 'setToken', name: 'font.body', value: null });
+    });
+    expect(countSpy).not.toHaveBeenCalled();
+    show(true);
+    expect(countSpy).toHaveBeenCalledTimes(1);
+    expect(count('space.4')).toBe('1곳');
+    expect(screen.queryAllByTestId('token-row').map((el) => el.dataset['token'])).toEqual([
+      'color.brand',
+      'space.4',
+    ]);
+    // The row opened before the tab was hidden is still open.
+    expect(within(row('space.4')).getByLabelText('이름')).toBeTruthy();
+  });
+
+  it('draws and counts nothing when it starts hidden', () => {
+    countSpy.mockClear();
+    const { store } = setupShown(false);
+    useSpace(store);
+    expect(countSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('token-panel')).toBeNull();
   });
 });

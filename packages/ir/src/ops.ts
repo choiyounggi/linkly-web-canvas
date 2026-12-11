@@ -48,6 +48,7 @@ import type {
   SetTextOp,
   SetTokenOp,
   Style,
+  TokenValue,
   VariantDef,
   VariantStyles,
 } from './types';
@@ -637,6 +638,10 @@ function checkNewTokenName(doc: CanvasDocument, name: string, except?: string): 
   }
 }
 
+/** A token's type, with the unit for a number: `color`, `number px`, `number none`, `string`. */
+const tokenKindText = (token: TokenValue): string =>
+  token.type === 'number' ? `number ${token.unit}` : token.type;
+
 function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
   const previous = lookup(doc.tokens, op.name) ?? null;
   if (op.value === null) {
@@ -647,12 +652,13 @@ function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
     }
   } else if (previous === null) {
     checkNewTokenName(doc, op.name);
-  } else if (previous.type !== op.value.type) {
+  } else if (tokenKindText(previous) !== tokenKindText(op.value)) {
+    // A px token in a unitless field (or the reverse) makes wrong CSS, so the unit stays too.
     const usages = tokenUsages(doc, op.name);
     if (usages.length > 0) {
       throw new OpError(
         'TOKEN_TYPE_IN_USE',
-        `token ${op.name} stays ${previous.type} while used by ${usagesText(usages)}`,
+        `token ${op.name} stays ${tokenKindText(previous)} while used by ${usagesText(usages)}`,
       );
     }
   }

@@ -175,7 +175,7 @@ export function LeftPanel({
             ) : tab.id === 'layers' ? (
               <LayersPanel />
             ) : tab.id === 'tokens' ? (
-              <TokenPanel />
+              <TokenPanel visible={tab.id === activeTab} />
             ) : (
               <EmptyState
                 testId="history-empty"

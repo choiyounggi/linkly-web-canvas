@@ -107,7 +107,7 @@ export function LayoutSection({
             label={LAYOUT_TOKEN_LABELS.gap}
             value={layout.gap}
             parse={parseGap}
-            tokenKind="number"
+            tokenKind="length"
             tokens={tokens}
             onChange={(gap) => setLayout({ ...layout, gap: orZero(gap) })}
           />
@@ -150,7 +150,7 @@ export function LayoutSection({
             label={LAYOUT_TOKEN_LABELS.rowGap}
             value={layout.rowGap}
             parse={parseGap}
-            tokenKind="number"
+            tokenKind="length"
             tokens={tokens}
             onChange={(rowGap) => setLayout({ ...layout, rowGap: orZero(rowGap) })}
           />
@@ -159,7 +159,7 @@ export function LayoutSection({
             label={LAYOUT_TOKEN_LABELS.columnGap}
             value={layout.columnGap}
             parse={parseGap}
-            tokenKind="number"
+            tokenKind="length"
             tokens={tokens}
             onChange={(columnGap) => setLayout({ ...layout, columnGap: orZero(columnGap) })}
           />

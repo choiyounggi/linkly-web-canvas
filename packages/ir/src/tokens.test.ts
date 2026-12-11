@@ -8,6 +8,7 @@ import {
   isValidTokenName,
   TOKEN_NAME_MAX,
   tokenNameClash,
+  tokenUsageCounts,
   tokenVarName,
 } from './tokens';
 import type { CanvasDocument, Op, RenameTokenOp } from './types';
@@ -202,14 +203,57 @@ describe('setToken type changes', () => {
     expect(applyOp(next, inverse).doc).toStrictEqual(doc);
   });
 
-  it('changes the value and the unit of a token in use', () => {
+  it('changes the value of a token in use, keeping its type and unit', () => {
     const doc = deepFreeze(sampleDocument());
     const { doc: next } = applyOps(doc, [
       { t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#000000' } },
-      { t: 'setToken', name: 'space.4', value: { type: 'number', value: 2, unit: 'none' } },
+      { t: 'setToken', name: 'space.4', value: { type: 'number', value: 2, unit: 'px' } },
     ]);
     expect(next.tokens['color.primary']).toEqual({ type: 'color', value: '#000000' });
-    expect(next.tokens['space.4']).toEqual({ type: 'number', value: 2, unit: 'none' });
+    expect(next.tokens['space.4']).toEqual({ type: 'number', value: 2, unit: 'px' });
+  });
+
+  it('refuses to change the unit of a number token in use (px to none), naming where', () => {
+    const doc = deepFreeze(sampleDocument());
+    const error = expectCode(
+      () =>
+        applyOp(doc, {
+          t: 'setToken',
+          name: 'space.4',
+          value: { type: 'number', value: 16, unit: 'none' },
+        }),
+      'TOKEN_TYPE_IN_USE',
+    );
+    expect(error.message).toContain('stays number px');
+    expect(error.message).toContain('hero.layout.gap');
+  });
+
+  it('refuses none to px for a unitless token in use', () => {
+    const doc = sampleDocument();
+    doc.tokens['line.tight'] = { type: 'number', value: 1.2, unit: 'none' };
+    doc.nodes['title']!.style.lineHeight = { token: 'line.tight' };
+    expectCode(
+      () =>
+        applyOp(deepFreeze(doc), {
+          t: 'setToken',
+          name: 'line.tight',
+          value: { type: 'number', value: 1.2, unit: 'px' },
+        }),
+      'TOKEN_TYPE_IN_USE',
+    );
+  });
+
+  it('changes the unit of a number token nobody uses, and the inverse brings it back', () => {
+    const doc = sampleDocument();
+    doc.tokens['space.8'] = { type: 'number', value: 32, unit: 'px' };
+    const frozen = deepFreeze(doc);
+    const { doc: next, inverse } = applyOp(frozen, {
+      t: 'setToken',
+      name: 'space.8',
+      value: { type: 'number', value: 1.5, unit: 'none' },
+    });
+    expect(next.tokens['space.8']).toEqual({ type: 'number', value: 1.5, unit: 'none' });
+    expect(applyOp(next, inverse).doc).toStrictEqual(frozen);
   });
 });
 
@@ -341,6 +385,38 @@ describe('describeTokenUsages', () => {
     doc.nodes['lost'] = node('lost', { style: { color: ref('color.brand') } });
     expect(describeTokenUsages(doc, 'color.brand').map((u) => u.nodeId)).not.toContain('lost');
     expect(describeTokenUsages(doc, 'color.brand')).toHaveLength(7);
+  });
+});
+
+describe('tokenUsageCounts', () => {
+  it('counts every token in one pass, as many as describeTokenUsages lists', () => {
+    const doc = everywhereDocument();
+    const counts = tokenUsageCounts(doc);
+    expect(counts.get('color.brand')).toBe(7);
+    const names = new Set([...Object.keys(doc.tokens), ...counts.keys()]);
+    for (const name of names) {
+      expect(counts.get(name) ?? 0, name).toBe(describeTokenUsages(doc, name).length);
+    }
+  });
+
+  it('counts the sample document: two uses each, none for an unused token', () => {
+    const counts = tokenUsageCounts(sampleDocument());
+    expect(Object.fromEntries(counts)).toEqual({ 'color.primary': 2, 'space.4': 2 });
+    expect(counts.has('font.body')).toBe(false);
+  });
+
+  it('is empty for a document with no references, and counts a dangling reference', () => {
+    const doc = sampleDocument();
+    expect(tokenUsageCounts({ ...doc, tokens: {}, nodes: { root: node('root') } }).size).toBe(0);
+    doc.nodes['cta']!.style.color = ref('color.gone');
+    expect(tokenUsageCounts(doc).get('color.gone')).toBe(1);
+  });
+
+  it('skips a missing root and nodes no root reaches', () => {
+    const doc = everywhereDocument();
+    doc.pages['p2'] = { id: 'p2', name: 'Gone', route: '/gone', root: 'missing' };
+    doc.nodes['lost'] = node('lost', { style: { color: ref('color.brand') } });
+    expect(tokenUsageCounts(doc).get('color.brand')).toBe(7);
   });
 });
 

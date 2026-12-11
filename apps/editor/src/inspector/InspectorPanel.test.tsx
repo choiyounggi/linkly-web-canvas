@@ -905,6 +905,80 @@ describe('font, shadow and letter spacing (T3.4)', () => {
     ]);
   });
 
+  describe('number token units', () => {
+    const UNIT_TOKENS: CanvasDocument['tokens'] = {
+      ...TOKENS,
+      'line.tight': { type: 'number', value: 1.2, unit: 'none' },
+      'weight.bold': { type: 'number', value: 700, unit: 'none' },
+    };
+    const optionsOf = async (user: ReturnType<typeof userEvent.setup>, label: string) => {
+      await user.click(screen.getByRole('button', { name: `${label} 토큰 고르기` }));
+      const list = screen.getByRole('listbox', { name: `${label} 토큰` });
+      const names = within(list)
+        .getAllByRole('option')
+        .map((option) => option.firstChild?.textContent);
+      await user.click(screen.getByRole('button', { name: `${label} 토큰 고르기` }));
+      return names;
+    };
+
+    it('lists only px tokens for length fields and only unitless tokens for 줄 높이 and 글자 굵기', async () => {
+      const { user } = setup({ doc: makeDoc([], UNIT_TOKENS) });
+      expect(await optionsOf(user, '자간')).toEqual(['space.4']);
+      expect(await optionsOf(user, '글자 크기')).toEqual(['space.4']);
+      expect(await optionsOf(user, '안쪽 여백 위')).toEqual(['space.4']);
+      expect(await optionsOf(user, '모서리 둥글기')).toEqual(['space.4']);
+      expect(await optionsOf(user, '줄 높이')).toEqual(['line.tight', 'weight.bold']);
+      expect(await optionsOf(user, '글자 굵기')).toEqual(['line.tight', 'weight.bold']);
+    });
+
+    it('lists only px tokens for the stack gap', async () => {
+      const doc = makeDoc([frame('s')], UNIT_TOKENS);
+      const { user } = setup({ doc, select: ['s'] });
+      expect(await optionsOf(user, '간격')).toEqual(['space.4']);
+    });
+
+    it('says there is no token to use when only the other unit exists', async () => {
+      const { user } = setup({
+        doc: makeDoc([], { 'space.4': { type: 'number', value: 16, unit: 'px' } }),
+      });
+      await user.click(screen.getByRole('button', { name: '줄 높이 토큰 고르기' }));
+      expect(screen.queryByRole('listbox')).toBeNull();
+      expect(
+        within(fieldEl('style.lineHeight')).getByText('사용할 수 있는 토큰이 없습니다'),
+      ).toBeTruthy();
+    });
+
+    it('warns on a token of the wrong unit and leaves the value as it is', () => {
+      const doc = makeDoc([], UNIT_TOKENS);
+      doc.nodes['w'] = widget({
+        style: {
+          lineHeight: { token: 'space.4' },
+          letterSpacing: { token: 'line.tight' },
+          fontSize: { token: 'space.4' },
+          color: { token: 'space.4' },
+        },
+      });
+      const { dispatch, store } = setup({ doc });
+      const chip = (key: string) => within(fieldEl(key)).getByTestId('inspector-chip').textContent;
+      expect(chip('style.lineHeight')).toBe('space.4 · 단위가 맞지 않는 토큰');
+      expect(chip('style.letterSpacing')).toBe('line.tight · 단위가 맞지 않는 토큰');
+      expect(chip('style.fontSize')).toBe('space.4');
+      expect(chip('style.color')).toBe('space.4 · 종류가 맞지 않는 토큰');
+      expect(ops(dispatch)).toEqual([]);
+      expect(store.getState().doc.nodes['w']?.style.lineHeight).toEqual({ token: 'space.4' });
+    });
+
+    it('토큰 해제 on a token of the wrong unit removes the value instead of writing it in the wrong unit', async () => {
+      const doc = makeDoc([], UNIT_TOKENS);
+      doc.nodes['w'] = widget({ style: { lineHeight: { token: 'space.4' } } });
+      const { dispatch, user } = setup({ doc });
+      await user.click(
+        within(fieldEl('style.lineHeight')).getByRole('button', { name: /토큰 해제/ }),
+      );
+      expect(ops(dispatch)).toEqual([{ t: 'setStyle', id: 'w', patch: { lineHeight: null } }]);
+    });
+  });
+
   it('토큰 해제 on a string token writes its text', async () => {
     const doc = makeDoc();
     doc.nodes['w'] = widget({ style: { fontFamily: { token: 'font.body' } } });

@@ -42,15 +42,15 @@ const POSITION: TextSpec[] = [
 const TEXT_FIELDS: TextSpec[] = [
   { key: 'width', label: '너비', parse: parseSize },
   { key: 'height', label: '높이', parse: parseSize },
-  { key: 'paddingTop', label: '안쪽 여백 위', parse: length, tokenKind: 'number' },
-  { key: 'paddingRight', label: '안쪽 여백 오른쪽', parse: length, tokenKind: 'number' },
-  { key: 'paddingBottom', label: '안쪽 여백 아래', parse: length, tokenKind: 'number' },
-  { key: 'paddingLeft', label: '안쪽 여백 왼쪽', parse: length, tokenKind: 'number' },
+  { key: 'paddingTop', label: '안쪽 여백 위', parse: length, tokenKind: 'length' },
+  { key: 'paddingRight', label: '안쪽 여백 오른쪽', parse: length, tokenKind: 'length' },
+  { key: 'paddingBottom', label: '안쪽 여백 아래', parse: length, tokenKind: 'length' },
+  { key: 'paddingLeft', label: '안쪽 여백 왼쪽', parse: length, tokenKind: 'length' },
   { key: 'background', label: '배경색', parse: parseColor, tokenKind: 'color' },
   { key: 'color', label: '글자색', parse: parseColor, tokenKind: 'color' },
   { key: 'borderColor', label: '테두리 색', parse: parseColor, tokenKind: 'color' },
-  { key: 'borderWidth', label: '테두리 두께', parse: length, tokenKind: 'number' },
-  { key: 'borderRadius', label: '모서리 둥글기', parse: length, tokenKind: 'number' },
+  { key: 'borderWidth', label: '테두리 두께', parse: length, tokenKind: 'length' },
+  { key: 'borderRadius', label: '모서리 둥글기', parse: length, tokenKind: 'length' },
 ];
 
 const BORDER_STYLE: SelectSpec = {
@@ -79,15 +79,15 @@ const SHADOW: TextSpec = {
 
 const FONT_FIELDS: TextSpec[] = [
   { key: 'fontFamily', label: '글꼴', parse: parseCssText, tokenKind: 'string' },
-  { key: 'fontSize', label: '글자 크기', parse: length, tokenKind: 'number' },
+  { key: 'fontSize', label: '글자 크기', parse: length, tokenKind: 'length' },
   {
     key: 'fontWeight',
     label: '글자 굵기',
     parse: (text) => parseNumber(text, { min: 1, max: 1000 }),
-    tokenKind: 'number',
+    tokenKind: 'unitless',
   },
-  { key: 'lineHeight', label: '줄 높이', parse: length, tokenKind: 'number' },
-  { key: 'letterSpacing', label: '자간', parse: number, tokenKind: 'number' },
+  { key: 'lineHeight', label: '줄 높이', parse: length, tokenKind: 'unitless' },
+  { key: 'letterSpacing', label: '자간', parse: number, tokenKind: 'length' },
 ];
 
 const TEXT_ALIGN: SelectSpec = {

@@ -187,8 +187,43 @@ export function Chip({
   );
 }
 
-/** Which tokens a field accepts: color fields take color tokens, number fields number tokens, text fields (font, shadow) string tokens. */
-export type TokenKind = 'color' | 'number' | 'string';
+/**
+ * Which tokens a field accepts: color fields color tokens, text fields (font,
+ * shadow) string tokens, length fields (sizes, padding, gaps, radius, border
+ * width, font size, letter spacing) px number tokens, and unitless fields
+ * (line height, font weight) unitless number tokens. The style compiler writes
+ * a unitless field's number without px, so a px token there (or a unitless
+ * one in a length field) would make the wrong CSS.
+ */
+export type TokenKind = 'color' | 'length' | 'unitless' | 'string';
+
+/** Whether `token` can stand in a field of `kind`. */
+export function tokenFits(token: TokenValue, kind: TokenKind): boolean {
+  switch (kind) {
+    case 'color':
+    case 'string':
+      return token.type === kind;
+    case 'length':
+      return token.type === 'number' && token.unit === 'px';
+    case 'unitless':
+      return token.type === 'number' && token.unit === 'none';
+  }
+}
+
+export const MISSING_TOKEN_WARNING = '없는 토큰';
+export const UNIT_MISMATCH_WARNING = '단위가 맞지 않는 토큰';
+export const TYPE_MISMATCH_WARNING = '종류가 맞지 않는 토큰';
+
+/** What the chip of a field of `kind` says about the token it holds; undefined when it fits. */
+export function tokenWarning(
+  token: TokenValue | undefined,
+  kind: TokenKind | undefined,
+): string | undefined {
+  if (token === undefined) return MISSING_TOKEN_WARNING;
+  if (kind === undefined || tokenFits(token, kind)) return undefined;
+  const numberField = kind === 'length' || kind === 'unitless';
+  return numberField && token.type === 'number' ? UNIT_MISMATCH_WARNING : TYPE_MISMATCH_WARNING;
+}
 
 const tokenText = (token: TokenValue): string =>
   token.type === 'number' && token.unit === 'px' ? `${token.value}px` : String(token.value);
@@ -198,7 +233,7 @@ export function tokenFixedValue(
   token: TokenValue | undefined,
   kind: TokenKind,
 ): string | number | null {
-  if (token === undefined || token.type !== kind) return null;
+  if (token === undefined || !tokenFits(token, kind)) return null;
   return token.value;
 }
 
@@ -217,7 +252,10 @@ function TokenPicker({
   const [open, setOpen] = useState(false);
   const listId = useId();
   const names = Object.keys(tokens)
-    .filter((name) => tokens[name]?.type === kind)
+    .filter((name) => {
+      const token = tokens[name];
+      return token !== undefined && tokenFits(token, kind);
+    })
     .sort();
 
   const pick = (name: string) => {
@@ -363,10 +401,11 @@ export function ValueField<T>({
       <Field field={field} label={label} {...resetProps}>
         <Chip
           text={value.token}
-          warning={token === undefined ? '없는 토큰' : undefined}
+          // A token of the wrong kind or unit is only flagged: the value stays until the user changes it.
+          warning={tokenWarning(token, tokenKind)}
           action="토큰 해제"
           actionLabel={`${label} 토큰 해제`}
-          onAction={() => onChange(tokenFixedValue(token, tokenKind ?? 'number') as T | null)}
+          onAction={() => onChange(tokenFixedValue(token, tokenKind ?? 'length') as T | null)}
         />
       </Field>
     );

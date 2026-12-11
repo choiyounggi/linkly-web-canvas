@@ -2,7 +2,7 @@
 // name, kind and value. Every change is one op (one undo step). A token in
 // use is never deleted: the dialog lists where it is used instead, and a
 // row there takes you to that node.
-import type { Op, TokenValue } from '@linkly/ir';
+import { tokenUsageCounts, type Op, type TokenValue } from '@linkly/ir';
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ConfirmListDialog } from '../components/ConfirmListDialog';
 import { tokenErrorText, type ErrorText } from '../components/componentModel';
@@ -30,6 +30,7 @@ import {
 import styles from './TokenPanel.module.css';
 
 const FAILED = '토큰을 바꾸지 못했습니다';
+export const GO_TO_FAILED = '그 위치로 이동할 수 없습니다';
 
 /** `#rgb` / `#rrggbb` / `#rrggbbaa` as the `#rrggbb` a color input takes; black for anything else. */
 function colorInputValue(value: string): string {
@@ -41,8 +42,18 @@ function colorInputValue(value: string): string {
   return '#000000';
 }
 
-export function TokenPanel() {
-  const doc = useEditorStore((state) => state.doc);
+/**
+ * `visible`: false while its tab is hidden. The panel then stops following
+ * the document (no re-render, no counting on each edit) and keeps showing the
+ * last document it drew, so an open row or a half-typed new token survives a
+ * tab switch.
+ */
+export function TokenPanel({ visible = true }: { visible?: boolean }) {
+  const live = useEditorStore((state) => (visible ? state.doc : null));
+  /** The document drawn while hidden: the last one seen while visible. */
+  const [shown, setShown] = useState(live);
+  if (live !== null && live !== shown) setShown(live);
+  const doc = live ?? shown;
   const dispatch = useEditorStore((state) => state.dispatch);
   const editor = useEditorStoreApi();
   const editable = useEditingAllowed();
@@ -52,12 +63,22 @@ export function TokenPanel() {
   /** The token whose delete was refused: the dialog lists where it is used. */
   const [blocked, setBlocked] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ name: string; text: ErrorText } | null>(null);
+  /** Shown when a usage row could not take you to its node. */
+  const [goToFailed, setGoToFailed] = useState(false);
 
-  const groups = groupTokens(doc.tokens);
-  const usages = useMemo(
-    () => new Map(Object.keys(doc.tokens).map((name) => [name, tokenUsageLines(doc, name)])),
+  // One pass over the document for every count; the lines only for the dialog.
+  const counts = useMemo(
+    () => (doc === null ? new Map<string, number>() : tokenUsageCounts(doc)),
     [doc],
   );
+  const blockedLines = useMemo(
+    () => (doc === null || blocked === null ? [] : tokenUsageLines(doc, blocked)),
+    [doc, blocked],
+  );
+
+  // First shown hidden: nothing drawn yet, so nothing to keep.
+  if (doc === null) return null;
+  const groups = groupTokens(doc.tokens);
 
   /** Sends `op`; on refusal shows why under token `name` and returns false. */
   const run = (name: string, op: Op, label: string): boolean => {
@@ -67,18 +88,18 @@ export function TokenPanel() {
   };
 
   const remove = (name: string) => {
-    if ((usages.get(name)?.length ?? 0) > 0) setBlocked(name);
+    setGoToFailed(false);
+    if ((counts.get(name) ?? 0) > 0) setBlocked(name);
     else run(name, { t: 'setToken', name, value: null }, '토큰 삭제');
   };
 
   const goTo = (line: TokenUsageLine) => {
     setBlocked(null);
-    if (editor.getState().setSurface(line.surface)) {
-      selectionStore.getState().select([line.nodeId], 'replace');
-    }
+    // setSurface refuses during a transaction or when the component is gone.
+    const moved = editor.getState().setSurface(line.surface);
+    if (moved) selectionStore.getState().select([line.nodeId], 'replace');
+    setGoToFailed(!moved);
   };
-
-  const blockedLines = blocked === null ? [] : (usages.get(blocked) ?? []);
 
   return (
     <div className={styles.panel} data-testid="token-panel">
@@ -93,6 +114,11 @@ export function TokenPanel() {
           토큰 추가
         </button>
       </div>
+      {goToFailed && (
+        <p role="alert" className={fieldStyles.error} data-testid="token-goto-failed">
+          {GO_TO_FAILED}
+        </p>
+      )}
       {adding !== null && (
         <AddTokenForm
           initialGroup={adding}
@@ -139,7 +165,7 @@ export function TokenPanel() {
                 key={name}
                 name={name}
                 token={doc.tokens[name] as TokenValue}
-                lines={usages.get(name) ?? []}
+                uses={counts.get(name) ?? 0}
                 expanded={open === name}
                 onToggle={() => setOpen(open === name ? null : name)}
                 failure={failure?.name === name ? failure.text : null}
@@ -181,7 +207,7 @@ export function TokenPanel() {
 function TokenRow({
   name,
   token,
-  lines,
+  uses,
   expanded,
   onToggle,
   failure,
@@ -191,7 +217,8 @@ function TokenRow({
 }: {
   name: string;
   token: TokenValue;
-  lines: readonly TokenUsageLine[];
+  /** How many places use the token. */
+  uses: number;
   expanded: boolean;
   onToggle: () => void;
   failure: ErrorText | null;
@@ -207,7 +234,7 @@ function TokenRow({
   const kindId = useId();
   const valueId = useId();
   const kind = kindOf(token);
-  const inUse = lines.length > 0;
+  const inUse = uses > 0;
 
   const parseName = (text: string): Parsed<string> => {
     const trimmed = text.trim();
@@ -238,7 +265,7 @@ function TokenRow({
         <span className={styles.name}>{name}</span>
         <span className={styles.value}>{tokenValueText(token)}</span>
         <span className={styles.count} data-testid="token-usage-count">
-          {lines.length}곳
+          {uses}곳
         </span>
       </button>
       {expanded && (
@@ -258,9 +285,7 @@ function TokenRow({
               className={fieldStyles.input}
               value={kind}
               disabled={!editable || inUse}
-              title={
-                inUse ? `${lines.length}곳에서 쓰는 중이라 종류를 바꿀 수 없습니다` : undefined
-              }
+              title={inUse ? `${uses}곳에서 쓰는 중이라 종류를 바꿀 수 없습니다` : undefined}
               onChange={(event) =>
                 setValue(convertToken(token, event.target.value as TokenKindChoice))
               }

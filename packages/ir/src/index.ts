@@ -39,6 +39,7 @@ export {
   isValidTokenName,
   TOKEN_NAME_MAX,
   tokenNameClash,
+  tokenUsageCounts,
   tokenVarName,
   type DescribedTokenUsage,
   type TokenUsageOwner,

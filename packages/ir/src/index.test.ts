@@ -61,6 +61,7 @@ describe('@linkly/ir entry', () => {
         'describeTokenUsages',
         'isValidTokenName',
         'tokenNameClash',
+        'tokenUsageCounts',
         'tokenVarName',
         'validateDocument',
         'valueSchema',
