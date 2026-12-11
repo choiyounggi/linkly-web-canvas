@@ -5,7 +5,7 @@ import {
   type PaletteEntry as RuntimePaletteEntry,
 } from '@linkly/canvas-runtime/protocol';
 import type { Breakpoint, CanvasDocument, CanvasNode, MoveOp, NodeId, Op } from '@linkly/ir';
-import { effectiveStyle, isEffectivelyLocked, styleOpAt } from '../model/nodeModel';
+import { effectiveStyle, isEffectivelyLocked, parentLayoutAt, styleOpAt } from '../model/nodeModel';
 import { cloneSubtree } from './createNode';
 
 type GetParent = (id: NodeId) => NodeId | undefined;
@@ -59,11 +59,6 @@ function childrenTracker(doc: CanvasDocument) {
   };
 }
 
-const parentLayout = (doc: CanvasDocument, id: NodeId, getParent: GetParent) => {
-  const parent = getParent(id);
-  return parent === undefined ? undefined : doc.nodes[parent]?.layout;
-};
-
 /**
  * ⌘D: a copy of each editable selected subtree right after its original
  * (moved 10px right and down in a free parent). `copies` are the new roots.
@@ -83,7 +78,7 @@ export function duplicateOps(
     const nodes = cloneSubtree(doc, id, newId);
     const root = nodes[0];
     if (root === undefined) continue;
-    if (parentLayout(doc, id, getParent)?.mode === 'free') {
+    if (parentLayoutAt(doc.nodes, getParent, id, breakpoint)?.mode === 'free') {
       const at = effectiveStyle(doc.nodes[id] as CanvasNode, breakpoint);
       const moved = { x: (at.x ?? 0) + 10, y: (at.y ?? 0) + 10 };
       nodes[0] =
@@ -127,7 +122,7 @@ export function nudgeOps(
   const stackGroups = new Map<NodeId, NodeId[]>();
   for (const id of editableSelection(doc, selected, getParent)) {
     const parent = getParent(id) as NodeId;
-    const layout = doc.nodes[parent]?.layout;
+    const layout = parentLayoutAt(doc.nodes, getParent, id, breakpoint);
     if (layout?.mode === 'free') {
       const at = effectiveStyle(doc.nodes[id] as CanvasNode, breakpoint);
       const patch = horizontal

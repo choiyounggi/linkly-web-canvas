@@ -8,6 +8,8 @@ export const OP_ERROR_CODES = [
   'TOKEN_NOT_FOUND',
   'TOKEN_IN_USE',
   'INVALID_OP',
+  // Responsive layout (M3)
+  'INVALID_RESPONSIVE_LAYOUT',
   // Design tokens (M3)
   'INVALID_TOKEN_NAME',
   'TOKEN_NAME_COLLISION',

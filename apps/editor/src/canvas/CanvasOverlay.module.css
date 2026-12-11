@@ -22,6 +22,12 @@
   border: calc(2px * var(--inv)) solid var(--color-accent);
 }
 
+/* Outside the free frame that places it: the inspector's warning red, dashed. */
+.selection[data-outside='true'] {
+  border-style: dashed;
+  border-color: #b42318;
+}
+
 .handle {
   pointer-events: auto;
   border: calc(1px * var(--inv)) solid var(--color-accent);

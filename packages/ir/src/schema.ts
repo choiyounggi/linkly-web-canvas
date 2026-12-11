@@ -172,6 +172,9 @@ export const nodeSchema = z.strictObject({
   responsive: z
     .strictObject(optionalFields({ tablet: styleSchema, mobile: styleSchema }))
     .exactOptional(),
+  responsiveLayout: z
+    .strictObject(optionalFields({ tablet: layoutSchema, mobile: layoutSchema }))
+    .exactOptional(),
   states: z
     .strictObject(
       optionalFields({
@@ -280,7 +283,17 @@ export const opSchema = z.discriminatedUnion('t', [
       message: 'variant cannot be combined with bp or state',
       path: ['variant'],
     }),
-  z.strictObject({ t: z.literal('setLayout'), id, layout: layoutSchema }),
+  z
+    .strictObject({
+      t: z.literal('setLayout'),
+      id,
+      bp: responsiveBreakpointSchema.exactOptional(),
+      layout: layoutSchema.nullable(),
+    })
+    .refine((op) => op.bp !== undefined || op.layout !== null, {
+      message: 'only a breakpoint layout can be removed (null needs bp)',
+      path: ['layout'],
+    }),
   z.strictObject({ t: z.literal('setText'), id, text: z.string().nullable() }),
   z.strictObject({ t: z.literal('setProps'), id, patch: propsPatch }),
   z.strictObject({ t: z.literal('setEvent'), id, event: safeName, handler: z.string().nullable() }),

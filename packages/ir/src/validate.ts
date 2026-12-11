@@ -5,7 +5,7 @@ import {
   localComponentOf,
   walk,
 } from './components';
-import { lookup, nodeTokenRefs } from './document';
+import { lookup, nodeTokenRefs, responsiveLayoutProblem } from './document';
 import { isValidHandlerName, isValidPropName } from './names';
 import { documentSchema } from './schema';
 import { isValidTokenName, TOKEN_NAME_MAX, tokenVarName } from './tokens';
@@ -40,7 +40,8 @@ export type ValidationCode =
   | 'TOO_MANY_VARIANT_COMBINATIONS'
   | 'UNKNOWN_VARIANT_VALUE'
   | 'INVALID_TOKEN_NAME'
-  | 'TOKEN_NAME_COLLISION';
+  | 'TOKEN_NAME_COLLISION'
+  | 'INVALID_RESPONSIVE_LAYOUT';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -117,6 +118,10 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
       if (!Object.hasOwn(doc.tokens, name)) {
         add('MISSING_TOKEN', [...at, ...path], `token ${name} does not exist`);
       }
+    }
+    const layoutProblem = responsiveLayoutProblem(node);
+    if (layoutProblem !== undefined) {
+      add('INVALID_RESPONSIVE_LAYOUT', [...at, 'responsiveLayout'], layoutProblem);
     }
     for (const [event, handler] of Object.entries(node.events ?? {})) {
       if (!isValidHandlerName(handler)) {
@@ -328,7 +333,7 @@ const withoutEmpty = <T extends object>(record: T): T =>
 
 /**
  * Drops empty containers (`meta: {}`, `events: {}`, `responsive: {}`,
- * `responsive.tablet: {}`, `states.hover: {}`, …). The op engine never leaves
+ * `responsive.tablet: {}`, `responsiveLayout: {}`, `states.hover: {}`, …). The op engine never leaves
  * them behind, so without this an op and its inverse would not give back the
  * parsed document.
  */
@@ -337,7 +342,14 @@ function normalizeNode(node: CanvasNode): CanvasNode {
   if (out.responsive !== undefined) out.responsive = withoutEmpty(out.responsive);
   if (out.states !== undefined) out.states = withoutEmpty(out.states);
   if (out.variantStyles !== undefined) out.variantStyles = prunedVariantStyles(out.variantStyles);
-  for (const key of ['responsive', 'states', 'variantStyles', 'events', 'meta'] as const) {
+  for (const key of [
+    'responsive',
+    'responsiveLayout',
+    'states',
+    'variantStyles',
+    'events',
+    'meta',
+  ] as const) {
     const value = out[key];
     if (value !== undefined && isEmpty(value)) delete out[key];
   }

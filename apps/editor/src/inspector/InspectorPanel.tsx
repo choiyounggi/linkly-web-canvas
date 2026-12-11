@@ -1,13 +1,19 @@
 // The property panel body: what the right panel shows for the current
 // selection. Every confirmed edit is one dispatch, so one undo step.
-import type { CanvasNode, NodeId, NodeKind, Op, VariantDef } from '@linkly/ir';
+import type { Breakpoint, CanvasNode, NodeId, NodeKind, Op, VariantDef } from '@linkly/ir';
 import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { extractDialogStore } from '../components/componentActions';
 import { errorText, extractBlockReason, type ErrorText } from '../components/componentModel';
-import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
+import {
+  isEffectivelyLocked,
+  isOutsideFreeParent,
+  nodeLabel,
+  parentLayoutAt,
+} from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
+import { BREAKPOINTS } from '../shell/breakpoints';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore } from '../store';
@@ -31,6 +37,12 @@ const KIND_LABEL: Record<NodeKind, string> = {
   instance: '컴포넌트',
   'code-island': '코드',
 };
+
+/** The warning under the node's name when it is drawn outside its free parent. */
+export function outsideParentText(breakpoint: Breakpoint): string {
+  const name = BREAKPOINTS.find((bp) => bp.id === breakpoint)?.name ?? breakpoint;
+  return `부모 프레임 밖으로 나갔습니다. ${name}에서 잘리거나 겹쳐 보일 수 있습니다`;
+}
 
 /** While a component's original is shown, its 컴포넌트 panel comes first, whatever is selected. */
 export function InspectorPanel() {
@@ -148,10 +160,16 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
     if (locked && interactionState !== null) setInteractionState(null);
   }, [locked, interactionState, setInteractionState]);
   const tokens = useEditorStore((state) => state.doc.tokens);
-  const inFreeParent = useEditorStore((state) => {
-    const parent = state.getParent(node.id);
-    return parent !== undefined && state.doc.nodes[parent]?.layout.mode === 'free';
-  });
+  const inFreeParent = useEditorStore(
+    (state) =>
+      parentLayoutAt(state.doc.nodes, state.getParent, node.id, state.breakpoint)?.mode === 'free',
+  );
+  const rects = useStore(canvasStore, (state) => state.rects);
+  const outside = useEditorStore(
+    (state) =>
+      selected.length === 1 &&
+      isOutsideFreeParent(state.doc.nodes, state.getParent, rects, node.id, state.breakpoint),
+  );
   const palette = useStore(canvasStore, (state) => state.palette);
   const components = useEditorStore((state) => state.doc.components);
   const local = node.component?.source === 'local' ? components[node.component.id] : undefined;
@@ -200,6 +218,11 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
           {KIND_LABEL[node.kind]}
           {component !== undefined && ` · ${component}`}
         </p>
+        {outside && (
+          <p role="status" className={styles.outsideWarning} data-testid="outside-parent-warning">
+            {outsideParentText(breakpoint)}
+          </p>
+        )}
       </header>
       {styleState !== null && (
         <p className={styles.stateNote} data-testid="state-tab-note">

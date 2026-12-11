@@ -29,6 +29,7 @@ export {
   collectSubtree,
   createEmptyDocument,
   findParent,
+  layoutAt,
   tokenUsages,
   type CreateEmptyDocumentOptions,
   type TokenUsage,

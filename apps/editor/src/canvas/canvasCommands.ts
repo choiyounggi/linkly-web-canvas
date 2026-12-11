@@ -318,7 +318,7 @@ export function createCanvasCommands({
     },
     insertFromPalette(entryId, at) {
       if (!canKeyEdit()) return null;
-      const { doc, dispatch } = editor.getState();
+      const { doc, dispatch, breakpoint } = editor.getState();
       const entry = resolveCreatableEntry(entryId, canvas.getState().palette, doc.components);
       if (entry === null) return null;
       const point = at ?? defaultInsertPoint();
@@ -331,8 +331,26 @@ export function createCanvasCommands({
       const id = newId();
       let node = createNodeFromPalette(entry, id);
       if (at?.x !== undefined && at.y !== undefined) {
-        // A new node: its position goes in the base style, so every breakpoint shows it there.
-        node = { ...node, style: { ...node.style, x: at.x, y: at.y } };
+        const position = { x: at.x, y: at.y };
+        // A new node in a frame free on every breakpoint: its position goes in the base
+        // style, so every breakpoint shows it there. In a frame free only from some
+        // breakpoint down, it goes in the layer of the first breakpoint that is free.
+        const layer =
+          breakpoint === 'desktop' || parent.layout.mode === 'free'
+            ? undefined
+            : breakpoint === 'mobile' && parent.responsiveLayout?.tablet?.mode === 'free'
+              ? 'tablet'
+              : breakpoint;
+        node =
+          layer === undefined
+            ? { ...node, style: { ...node.style, ...position } }
+            : {
+                ...node,
+                responsive: {
+                  ...node.responsive,
+                  [layer]: { ...node.responsive?.[layer], ...position },
+                },
+              };
       }
       if (!dispatch({ t: 'insert', parent: point.parent, index: point.index, nodes: [node] }).ok) {
         return null;

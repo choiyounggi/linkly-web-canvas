@@ -74,6 +74,35 @@ describe('stylesheet', () => {
     expect(compileSpy.calls).toEqual(['b', 'b1']);
   });
 
+  it('recompiles the children when only the parent breakpoint layout changes', () => {
+    const { apply, styleText } = renderCanvas(tree());
+    compileSpy.calls.length = 0;
+    const column = {
+      mode: 'stack',
+      direction: 'column',
+      gap: 0,
+      align: 'stretch',
+      justify: 'start',
+      wrap: false,
+    } as const;
+    apply([{ t: 'setLayout', id: 'b', bp: 'mobile', layout: { ...column, direction: 'row' } }]);
+    expect(compileSpy.calls).toEqual(['b', 'b1']);
+    expect(styleText()).toMatch(/@media \(max-width: 767px\) \{\n {2}\.lc-b1 \{\n {4}flex: 1 1 0;/);
+    compileSpy.calls.length = 0;
+    // Removing a layer that is not there leaves every node object as it was.
+    apply([{ t: 'setLayout', id: 'b', bp: 'tablet', layout: null }]);
+    expect(compileSpy.calls).toEqual([]);
+  });
+
+  it('reuses a child whose parent keeps its breakpoint layouts while its own style changes', () => {
+    const { apply } = renderCanvas(tree());
+    apply([{ t: 'setLayout', id: 'b', bp: 'mobile', layout: { mode: 'free' } }]);
+    compileSpy.calls.length = 0;
+    apply([{ t: 'setStyle', id: 'b', patch: { paddingTop: 4 } }]);
+    // b is a new object but keeps its responsiveLayout object: b1 is reused.
+    expect(compileSpy.calls).toEqual(['b']);
+  });
+
   it('recompiles every node when the tokens change', () => {
     const { apply, styleText } = renderCanvas(tree());
     compileSpy.calls.length = 0;

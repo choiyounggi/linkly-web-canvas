@@ -4,7 +4,7 @@
 // the same size on screen.
 import type { Rect } from '@linkly/canvas-runtime/protocol';
 import { useDndMonitor, type DragMoveEvent } from '@dnd-kit/core';
-import type { CanvasDocument, NodeId, Op } from '@linkly/ir';
+import type { Breakpoint, CanvasDocument, NodeId, Op } from '@linkly/ir';
 import {
   useEffect,
   useRef,
@@ -14,7 +14,14 @@ import {
   type RefObject,
 } from 'react';
 import { useStore } from 'zustand';
-import { effectiveStyle, isEffectivelyLocked, styleOpAt } from '../model/nodeModel';
+import {
+  effectiveLayout,
+  effectiveStyle,
+  isEffectivelyLocked,
+  isOutsideFreeParent,
+  parentLayoutAt,
+  styleOpAt,
+} from '../model/nodeModel';
 import type { PaletteDragData } from '../palette/Palette';
 import {
   selectionStore as defaultSelectionStore,
@@ -154,6 +161,7 @@ function siblingRects(
  * Where something dropped at `point` goes, and the insertion line to show.
  * Null when the container under the point is one of `moving` or inside one,
  * or is no container at all (a component original whose root is a leaf).
+ * The container's layout is the one it has at `breakpoint`.
  */
 export function dropTargetAt(
   doc: CanvasDocument,
@@ -162,6 +170,7 @@ export function dropTargetAt(
   point: Point,
   getParent: (id: NodeId) => NodeId | undefined,
   moving: readonly NodeId[] = [],
+  breakpoint: Breakpoint = 'desktop',
 ): { target: DropTarget; line: Segment | null } | null {
   const parent = findDropContainer(doc, rootId, rects, point, getParent);
   for (const id of moving) {
@@ -173,7 +182,8 @@ export function dropTargetAt(
   const containerRect = rects[parent];
   // findDropContainer falls back to the root, which in a component original can be a leaf.
   if (node === undefined || containerRect === undefined || !isContainer(node)) return null;
-  if (node.layout.mode === 'free') {
+  const layout = effectiveLayout(node, breakpoint);
+  if (layout.mode === 'free') {
     return {
       target: {
         parent,
@@ -185,10 +195,10 @@ export function dropTargetAt(
     };
   }
   const childRects = node.children.map((id) => rects[id]);
-  const index = computeInsertionIndex(node.layout, childRects, point);
+  const index = computeInsertionIndex(layout, childRects, point);
   return {
     target: { parent, index },
-    line: insertionLine(node.layout, containerRect, childRects, index),
+    line: insertionLine(layout, containerRect, childRects, index),
   };
 }
 
@@ -218,6 +228,7 @@ export function CanvasOverlay({
   const editor = useEditorStoreApi();
   const doc = useEditorStore((state) => state.doc);
   const getParent = useEditorStore((state) => state.getParent);
+  const breakpoint = useEditorStore((state) => state.breakpoint);
   // A component original's root can be clicked and selected; a page root cannot.
   const rootSelectable = useEditorStore(
     (state) => surfaceIn(state.doc, state.surface).kind === 'component',
@@ -342,7 +353,7 @@ export function CanvasOverlay({
       return;
     }
     if (!current.includes(hit)) selection.getState().select([hit], 'replace');
-    const layout = state.doc.nodes[parent]?.layout;
+    const layout = parentLayoutAt(state.doc.nodes, getParent, hit, state.breakpoint);
     if (layout?.mode === 'free') {
       if (!state.beginTransaction('이동').ok) {
         gesture.current = { kind: 'ignored' };
@@ -423,7 +434,15 @@ export function CanvasOverlay({
         return;
       }
       case 'stackMove': {
-        const found = dropTargetAt(state.doc, rootId, rects, point, getParent, current.ids);
+        const found = dropTargetAt(
+          state.doc,
+          rootId,
+          rects,
+          point,
+          getParent,
+          current.ids,
+          state.breakpoint,
+        );
         current.target = found?.target ?? null;
         setView({
           ...EMPTY_VIEW,
@@ -484,7 +503,8 @@ export function CanvasOverlay({
       case 'stackMove': {
         const target =
           current.target ??
-          dropTargetAt(state.doc, rootId, rects, point, getParent, current.ids)?.target;
+          dropTargetAt(state.doc, rootId, rects, point, getParent, current.ids, state.breakpoint)
+            ?.target;
         if (target === undefined || target === null || !commands.canEdit()) break;
         const ops: Op[] = moveOps(state.doc, current.ids, target.parent, target.index, getParent);
         if (target.x !== undefined && target.y !== undefined) {
@@ -527,7 +547,8 @@ export function CanvasOverlay({
         gesture.current = { kind: 'ignored' };
         return;
       }
-      const free = state.doc.nodes[parent ?? '']?.layout.mode === 'free';
+      const free =
+        parentLayoutAt(state.doc.nodes, getParent, primary, state.breakpoint)?.mode === 'free';
       const style = effectiveStyle(state.doc.nodes[primary]!, state.breakpoint);
       gesture.current = {
         kind: 'resize',
@@ -606,12 +627,15 @@ export function CanvasOverlay({
       setDropLine(null);
       return null;
     }
+    const latest = editor.getState();
     const found = dropTargetAt(
-      editor.getState().doc,
+      latest.doc,
       rootId,
       rects,
       toDoc(client.x, client.y),
       getParent,
+      [],
+      latest.breakpoint,
     );
     setDropLine(found?.line ?? null);
     return found?.target ?? null;
@@ -654,6 +678,11 @@ export function CanvasOverlay({
 
   const primary = selected.length === 1 ? selected[0] : undefined;
   const primaryRect = primary === undefined ? undefined : rects[primary];
+  // The one selected node, when it is drawn outside the frame that places it freely.
+  const outsideId =
+    primary !== undefined && isOutsideFreeParent(doc.nodes, getParent, rects, primary, breakpoint)
+      ? primary
+      : undefined;
   const showHandles =
     primary !== undefined &&
     primaryRect !== undefined &&
@@ -690,6 +719,7 @@ export function CanvasOverlay({
             key={id}
             className={styles.selection}
             data-testid="canvas-selection"
+            data-outside={id === outsideId ? 'true' : undefined}
             style={box(rect)}
           />
         );
