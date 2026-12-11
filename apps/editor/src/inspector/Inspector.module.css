@@ -137,7 +137,7 @@ textarea.input {
 
 /* A node drawn outside its free parent. Same red as .warning and .styleError. */
 .outsideWarning {
-  margin: 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--font-size-sm);
   color: #b42318;
 }

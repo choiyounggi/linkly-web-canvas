@@ -11,7 +11,6 @@ import {
   type VariantDef,
 } from '@linkly/ir';
 import { effectiveStyle, stateStyle, stateStyleOp, styleOpAt } from '../model/nodeModel';
-import { BREAKPOINTS } from '../shell/breakpoints';
 import type { VariantTarget } from '../store';
 import { SelectField, ValueField, type Option, type TokenKind } from './fields';
 import { breakpointNote } from './LayoutSection';
@@ -35,12 +34,6 @@ interface SelectSpec {
 
 const number = (text: string) => parseNumber(text);
 const length = (text: string) => parseNumber(text, { min: 0 });
-
-/** The warning under X / Y when the node is drawn outside its free parent. */
-export function outsideParentText(breakpoint: Breakpoint): string {
-  const name = BREAKPOINTS.find((bp) => bp.id === breakpoint)?.name ?? breakpoint;
-  return `부모 프레임 밖으로 나갔습니다. ${name}에서 잘리거나 겹쳐 보일 수 있습니다`;
-}
 
 const POSITION: TextSpec[] = [
   { key: 'x', label: 'X', parse: number },
@@ -167,7 +160,6 @@ export function StyleSection({
   state = null,
   variant = null,
   inFreeParent,
-  outside = false,
   tokens,
   dispatch,
 }: {
@@ -179,8 +171,6 @@ export function StyleSection({
   variant?: VariantEdit | null;
   /** The parent places children by x / y. */
   inFreeParent: boolean;
-  /** The node is drawn outside its free parent (see isOutsideFreeParent). */
-  outside?: boolean;
   tokens: CanvasDocument['tokens'];
   dispatch: (op: Op) => void;
 }) {
@@ -269,11 +259,6 @@ export function StyleSection({
         스타일
       </h3>
       {inFreeParent && POSITION.map(textField)}
-      {inFreeParent && outside && (
-        <p role="status" className={styles.outsideWarning} data-testid="outside-parent-warning">
-          {outsideParentText(breakpoint)}
-        </p>
-      )}
       {TEXT_FIELDS.map(textField)}
       {selectField(BORDER_STYLE)}
       {textField(OPACITY)}

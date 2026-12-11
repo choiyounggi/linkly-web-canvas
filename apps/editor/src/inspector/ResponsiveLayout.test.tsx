@@ -219,8 +219,49 @@ describe('free parent on a breakpoint', () => {
   });
 });
 
+describe('a node with no layout on desktop', () => {
+  const docWithNone = () => {
+    const doc = makeDoc();
+    doc.nodes['a'] = frame('a', { layout: { mode: 'none' } });
+    return doc;
+  };
+
+  it('Mobile: shows 없음 locked, says where to change it, and sends nothing', async () => {
+    const { dispatch, user } = setup({ doc: docWithNone(), select: ['a'] });
+    const mode = select('layout.mode');
+    expect(mode.disabled).toBe(true);
+    expect(mode.value).toBe('none');
+    expect(mode.selectedOptions[0]?.textContent).toBe('없음');
+    expect(within(fieldEl('layout.mode')).getByTestId('field-note').textContent).toBe(
+      '배치 없음은 Desktop에서 바꿉니다',
+    );
+    await user.selectOptions(mode, 'stack');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(select('layout.mode').value).toBe('none');
+    expect(hasField('layout.direction')).toBe(false);
+  });
+
+  it('Desktop: the same select stays editable with no note', () => {
+    setup({ doc: docWithNone(), select: ['a'], breakpoint: 'desktop' });
+    expect(select('layout.mode').disabled).toBe(false);
+    expect(within(fieldEl('layout.mode')).queryByTestId('field-note')).toBeNull();
+  });
+});
+
 describe('outside-parent warning', () => {
   const warning = () => screen.queryByTestId('outside-parent-warning');
+
+  it('sits once, right under the node name and kind, above every section', () => {
+    act(() => canvasStore.setState({ rects: rects({ x: 80, y: 10 }) }));
+    setup({ select: ['c'] });
+    expect(screen.getAllByTestId('outside-parent-warning')).toHaveLength(1);
+    const head = warning()?.closest('header');
+    expect(head?.contains(screen.getByTestId('inspector-node-label'))).toBe(true);
+    expect(warning()?.previousElementSibling?.textContent).toBe('프레임');
+    // Nothing in the style section any more.
+    const style = screen.getByRole('region', { name: '스타일' });
+    expect(within(style).queryByTestId('outside-parent-warning')).toBeNull();
+  });
   const rects = (c: { x: number; y: number }) => ({
     fr: { x: 0, y: 0, width: 100, height: 100 },
     c: { ...c, width: 50, height: 50 },

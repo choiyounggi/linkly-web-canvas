@@ -18,6 +18,45 @@ const css = (doc: CanvasDocument, id: string): string => compileNodeCss(doc, id,
 const media = (text: string, width: number): string | undefined =>
   text.split('\n\n').find((block) => block.startsWith(`@media (max-width: ${width}px)`));
 
+/** Values that are the property's own initial value: present or absent, they compute the same. */
+const INITIAL: Record<string, string> = {
+  flex: '0 1 auto',
+  'align-self': 'auto',
+  width: 'auto',
+  height: 'auto',
+  'min-width': 'auto',
+  'min-height': 'auto',
+};
+
+/**
+ * What a `width`-px viewport applies to `.id` (with `hover`, while hovered),
+ * initial values left out. `.id:hover` outranks `.id`, so it goes on top
+ * whatever the source order.
+ */
+function cascade(text: string, id: string, width: number, hover: boolean): Record<string, string> {
+  const plain: Record<string, string> = {};
+  const hovered: Record<string, string> = {};
+  let applies = true;
+  let target: Record<string, string> | undefined;
+  for (const line of text.split('\n')) {
+    const at = /^@media \(max-width: (\d+)px\) \{$/.exec(line);
+    const open = /^\s*(\S[^{]*) \{$/.exec(line);
+    const decl = /^\s*([a-z-]+): (.*);$/.exec(line);
+    if (at) applies = width <= Number(at[1]);
+    else if (open)
+      target = open[1] === `.${id}` ? plain : open[1] === `.${id}:hover` ? hovered : {};
+    else if (decl && target && applies) target[decl[1] as string] = decl[2] as string;
+    else if (/^\s*}$/.test(line)) {
+      if (target === undefined) applies = true;
+      target = undefined;
+    }
+  }
+  const all = hover ? { ...plain, ...hovered } : plain;
+  return Object.fromEntries(
+    Object.entries(all).filter(([prop, value]) => value !== 'initial' && INITIAL[prop] !== value),
+  );
+}
+
 describe('breakpoint layouts', () => {
   it('turns a row parent into a column on mobile and re-derives its fill child', () => {
     const doc = family(
@@ -114,6 +153,61 @@ describe('breakpoint layouts', () => {
     expect(media(out, 767)).toBe(
       '@media (max-width: 767px) {\n  .a:hover {\n    flex: 0 1 auto;\n    align-self: stretch;\n    min-width: auto;\n  }\n}',
     );
+  });
+
+  it('grid → stack on mobile: the dropped grid gaps take the stack gap, not initial', () => {
+    const doc = family({
+      layout: GRID('1fr 1fr'),
+      responsiveLayout: { mobile: column({ gap: 12 }) },
+    });
+    const rule = media(css(doc, 'p'), 767) ?? '';
+    expect(rule).toContain('gap: 12px;');
+    expect(rule).not.toMatch(/(row|column)-gap: initial/);
+    expect(rule).toContain('row-gap: 12px;\n    column-gap: 12px;');
+  });
+
+  it('stack → grid on mobile keeps its rule (gap reset before the grid gaps)', () => {
+    const doc = family({
+      layout: row({ gap: 12 }),
+      responsiveLayout: { mobile: GRID('1fr 1fr') },
+    });
+    expect(media(css(doc, 'p'), 767)).toBe(
+      [
+        '@media (max-width: 767px) {',
+        '  .p {',
+        '    display: grid;',
+        '    flex-direction: initial;',
+        '    gap: initial;',
+        '    align-items: initial;',
+        '    justify-content: initial;',
+        '    flex-wrap: initial;',
+        '    grid-template-columns: 1fr 1fr;',
+        '    row-gap: 8px;',
+        '    column-gap: 8px;',
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+  });
+
+  it('row → tablet column → mobile row: mobile hover computes as the desktop row hover', () => {
+    const child: Partial<CanvasNode> = {
+      style: { width: 100 },
+      states: { hover: { width: 'fill' } },
+    };
+    // align start: a stretch left over from tablet would change the hovered height.
+    const start = { align: 'start' } as const;
+    const doc = family(
+      { layout: row(start), responsiveLayout: { tablet: column(start), mobile: row(start) } },
+      child,
+    );
+    const desktopRow = css(family({ layout: row(start) }, child), 'a');
+    const out = css(doc, 'a');
+    // Tablet (a column) stretches the fill instead of flexing it.
+    expect(cascade(out, 'a', 800, true)).toMatchObject({ 'align-self': 'stretch' });
+    expect(cascade(out, 'a', 375, true)).toEqual(cascade(desktopRow, 'a', 1280, true));
+    expect(cascade(out, 'a', 375, false)).toEqual(cascade(desktopRow, 'a', 1280, false));
+    expect(cascade(out, 'a', 375, true)).toMatchObject({ flex: '1 1 0', 'min-width': '0' });
   });
 
   it('keeps every breakpoint rule out when no node has breakpoint layouts or styles', () => {

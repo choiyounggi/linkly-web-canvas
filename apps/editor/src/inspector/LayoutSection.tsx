@@ -135,7 +135,9 @@ export function LayoutSection({
     bp === undefined &&
     node.responsiveLayout === undefined &&
     (node.children.length === 0 || layout.mode === 'none');
-  if (canBeNone) modes.push('none');
+  // A node without a layout on desktop cannot get one only on a breakpoint (the IR refuses it).
+  const noneBelow = bp !== undefined && node.layout.mode === 'none';
+  if (canBeNone || noneBelow) modes.push('none');
   // Switching back to the mode below takes the layout below, so the layer goes away.
   const layoutFor = (mode: Mode): Layout =>
     bp !== undefined && mode === lower.mode ? lower : defaultLayout(mode);
@@ -157,6 +159,7 @@ export function LayoutSection({
         options={modes.map((mode) => ({ value: mode, label: MODE_LABEL[mode] }))}
         onChange={(mode) => setLayout(layoutFor(mode as Mode))}
         {...override('mode')}
+        {...(noneBelow && { locked: true, note: '배치 없음은 Desktop에서 바꿉니다' })}
       />
       {layout.mode === 'stack' && (
         <>

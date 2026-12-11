@@ -257,8 +257,13 @@ function layerDeclarations(
   for (const [prop, value] of merged) {
     if (below.get(prop) !== value || own.get(prop) !== context.get(prop)) out.set(prop, value);
   }
+  // row-gap and column-gap are printed after gap: reset to initial they would
+  // undo the gap this layer sets, so they take its value instead.
+  const gap = merged.get('gap');
   for (const prop of below.keys()) {
-    if (!merged.has(prop)) out.set(prop, RESET[prop] ?? 'initial');
+    if (merged.has(prop)) continue;
+    const longhand = prop === 'row-gap' || prop === 'column-gap';
+    out.set(prop, longhand && gap !== undefined ? gap : (RESET[prop] ?? 'initial'));
   }
   return out;
 }
@@ -344,6 +349,8 @@ function nodeCss(
   // Properties a state rule inside an earlier @media rule set. A later state
   // rule must restate them: they would otherwise win over its base state rule.
   const restated = new Set<Property>();
+  // For each state, the properties its rules inside earlier @media rules set.
+  const setInMedia = states.map(() => new Set<Property>());
   let lower = node.style;
   let lowerCtx = ctx;
   for (const bp of ['tablet', 'mobile'] as const) {
@@ -364,8 +371,9 @@ function nodeCss(
     // over the style up to this breakpoint and keep what differs. A property the
     // base state rule left out (base-equal) is needed only where this
     // breakpoint's base value moved away from the desktop one.
-    for (const [state, stateLayer, base, dropped] of states) {
+    for (const [i, [state, stateLayer, base, dropped]] of states.entries()) {
       const decls: Decls = new Map();
+      const earlier = setInMedia[i] as Set<Property>;
       const atBp = layerDeclarations(lower, stateLayer, bpCtx);
       for (const [prop, value] of atBp) {
         const differs = dropped.has(prop)
@@ -374,11 +382,16 @@ function nodeCss(
         if (differs || restated.has(prop)) decls.set(prop, value);
       }
       if (!desktopLayouts) {
-        for (const prop of base.keys()) {
+        // Its rule in an earlier @media rule may hold declarations only those
+        // layouts made (a column's stretch, then a row again on mobile).
+        for (const prop of new Set([...base.keys(), ...earlier])) {
           if (!atBp.has(prop)) decls.set(prop, lowerDecls.get(prop) ?? RESET[prop] ?? 'initial');
         }
       }
-      for (const prop of decls.keys()) restated.add(prop);
+      for (const prop of decls.keys()) {
+        restated.add(prop);
+        earlier.add(prop);
+      }
       rules.push(rule(stateSelector(state, cls, force), decls, '  '));
     }
     const inner = rules.filter((r) => r !== '').join('\n\n');

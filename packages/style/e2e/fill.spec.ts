@@ -3,7 +3,7 @@
 import type { CanvasDocument, NodeId } from '@linkly/ir';
 import { expect, test, type Page } from '@playwright/test';
 import { BASE_CSS, compileDocumentCss, tokensToCss } from '../src/index';
-import { docOf, loginDocument, node, row } from '../src/test-helpers';
+import { column, docOf, loginDocument, node, row } from '../src/test-helpers';
 
 const classNameFor = (id: NodeId) => `lc-${id}`;
 
@@ -76,6 +76,31 @@ test('hover at tablet width wins over the tablet fill of a row child', async ({ 
 
   expect(before).toBeGreaterThan(300); // tablet fill takes the row
   expect(hovered).toBe(300);
+});
+
+test('a grid that is a stack on mobile keeps the stack gap there', async ({ page }) => {
+  // The grid's row-gap and column-gap are dropped on mobile; they must not undo gap: 12px.
+  const doc = docOf([
+    node('root', {
+      layout: { mode: 'grid', columns: '1fr 1fr', rowGap: 8, columnGap: 8 },
+      responsiveLayout: { mobile: column({ gap: 12 }) },
+      children: ['a', 'b'],
+    }),
+    node('a', { style: { height: 20 } }),
+    node('b', { style: { height: 20 } }),
+  ]);
+  await render(page, doc, 375, BASE_CSS);
+  const measured = await page.evaluate(() => {
+    const box = (id: string) => document.querySelector(`[data-id="${id}"]`) as HTMLElement;
+    return {
+      rowGap: getComputedStyle(box('root')).rowGap,
+      between: box('b').getBoundingClientRect().top - box('a').getBoundingClientRect().bottom,
+    };
+  });
+  console.log(`measured at 375px: ${JSON.stringify(measured)}`);
+
+  expect(measured.rowGap).toBe('12px');
+  expect(measured.between).toBe(12);
 });
 
 test('with BASE_CSS a node keeps its width when it has padding', async ({ page }) => {
