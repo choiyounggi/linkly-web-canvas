@@ -38,10 +38,13 @@
           { "key": "email", "header": "이메일" },
           { "key": "role", "header": "권한" }
         ],
-        "rows": [
-          { "name": "Jane Doe", "email": "jane@example.com", "role": "관리자" },
-          { "name": "John Roe", "email": "john@example.com", "role": "멤버" }
-        ],
+        "rows": {
+          "bind": "users",
+          "sample": [
+            { "name": "Jane Doe", "email": "jane@example.com", "role": "관리자" },
+            { "name": "John Roe", "email": "john@example.com", "role": "멤버" }
+          ]
+        },
         "emptyText": "사용자가 없습니다"
       },
       "layout": { "mode": "none" },
@@ -68,7 +71,7 @@
           { "key": "name", "header": "이름" },
           { "key": "email", "header": "이메일" }
         ],
-        "rows": [],
+        "rows": { "bind": "archivedUsers", "sample": [] },
         "emptyText": "보관된 사용자가 없습니다"
       },
       "layout": { "mode": "none" },

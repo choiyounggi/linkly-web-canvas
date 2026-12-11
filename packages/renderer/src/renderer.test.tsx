@@ -269,6 +269,23 @@ describe('props', () => {
     expect(propsOf(unbound.el('p'))).toEqual({});
   });
 
+  it('passes a binding’s example data while resolveBinding gives undefined, its value otherwise', () => {
+    const sample = [{ name: 'Kim', email: 'kim@example.com' }];
+    const doc = documentOf([
+      node('root', { children: ['p'] }),
+      node('p', {
+        kind: 'instance',
+        component: pack('Probe'),
+        props: { user: { bind: 'users', sample }, label: { bind: 'title' } },
+      }),
+    ]);
+    const preview = renderCanvas(doc);
+    expect(propsOf(preview.el('p'))).toEqual({ user: sample });
+    cleanup();
+    const live = renderCanvas(doc, { resolveBinding: () => [{ name: 'Lee' }] });
+    expect(propsOf(live.el('p'))).toEqual({ user: [{ name: 'Lee' }], label: [{ name: 'Lee' }] });
+  });
+
   it('passes neither event props, node.events nor props the manifest does not declare', () => {
     const doc = documentOf([
       node('root', { children: ['p'] }),

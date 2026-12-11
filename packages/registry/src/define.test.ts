@@ -163,6 +163,70 @@ describe('defineComponent', () => {
     expect(error.message).toBe('INVALID_MANIFEST: slots.header: "header" is also a prop');
   });
 
+  describe('fieldsFrom', () => {
+    const columns: PropSpec = {
+      type: 'data',
+      shape: 'array',
+      fields: { key: 'string', header: 'string' },
+    };
+    const withRows = (rows: unknown, extra: Record<string, unknown> = {}): unknown =>
+      manifest({ props: { columns, rows, ...extra } as Record<string, PropSpec> });
+
+    it('accepts an array data prop whose fields have key: string', () => {
+      const rows: PropSpec = { type: 'data', shape: 'array', fieldsFrom: 'columns' };
+      expect(defineComponent(null, withRows(rows) as ComponentManifest).manifest.props).toEqual({
+        columns,
+        rows,
+      });
+    });
+
+    it.each<[string, unknown, string]>([
+      [
+        'a prop that does not exist',
+        withRows({ type: 'data', shape: 'array', fieldsFrom: 'cols' }),
+        '"cols" is not an array data prop of this component',
+      ],
+      [
+        'the prop itself',
+        withRows({ type: 'data', shape: 'array', fieldsFrom: 'rows' }),
+        'names the prop itself',
+      ],
+      [
+        'a data prop without key: string',
+        withRows(
+          { type: 'data', shape: 'array', fieldsFrom: 'list' },
+          { list: { type: 'data', shape: 'array', fields: { key: 'number' } } },
+        ),
+        '"list" has no key: \'string\' field',
+      ],
+      [
+        'an object data prop',
+        withRows(
+          { type: 'data', shape: 'array', fieldsFrom: 'one' },
+          { one: { type: 'data', shape: 'object', fields: { key: 'string' } } },
+        ),
+        '"one" is not an array data prop of this component',
+      ],
+      [
+        'a text prop',
+        withRows(
+          { type: 'data', shape: 'array', fieldsFrom: 'title' },
+          { title: { type: 'text' } },
+        ),
+        '"title" is not an array data prop of this component',
+      ],
+    ])('rejects fieldsFrom naming %s', (_case, input, message) => {
+      const error = rejection(input);
+      expect(error.code).toBe('INVALID_MANIFEST');
+      expect(error.message).toBe(`INVALID_MANIFEST: props.rows.fieldsFrom: ${message}`);
+    });
+
+    it('rejects an empty fieldsFrom as a prop name', () => {
+      const error = rejection(withRows({ type: 'data', shape: 'array', fieldsFrom: '' }));
+      expect(error.message).toContain('props.rows.fieldsFrom:');
+    });
+  });
+
   it('accepts props and slots with different names', () => {
     const input = manifest({ props: { title: { type: 'text' } }, slots: { header: {} } });
     expect(defineComponent(null, input).manifest.slots).toEqual({ header: {} });

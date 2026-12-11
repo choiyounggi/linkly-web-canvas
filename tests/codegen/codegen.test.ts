@@ -244,6 +244,23 @@ describe('codegen golden files (ui-kit)', () => {
     expect(developer).toContain("const users: UserListViewProps['users'] = [];");
   });
 
+  it('types table rows bound with example data: inferred, and from the columns when empty', async () => {
+    const page = await generateOnlyPage(loadFixture('table'));
+    const view = page.files[0]?.content ?? '';
+    expect(view).toContain('  users: Array<{ name: string; email: string; role: string }>;');
+    expect(view).toContain('  archivedUsers: Array<{ name: string; email: string }>;');
+    // The typed rows and the developer file's sample rows fit ui-kit's TableRow[].
+    expect(formatDiagnostics(typecheck({ ...uiKitSources(), ...asFiles(page) }))).toBe('');
+    const developer = page.files[3]?.content ?? '';
+    expect(developer).toContain("const archivedUsers: UserListViewProps['archivedUsers'] = [];");
+    expect(developer).toContain("{ name: 'Jane Doe', email: 'jane@example.com', role: '관리자' },");
+    // A sample that does not fit the columns' rows is refused before any code is written.
+    const doc = loadFixture('table');
+    const table = doc.nodes['n_table'] as CanvasDocument['nodes'][string];
+    table.props = { ...table.props, rows: { bind: 'users', sample: [{ id: 1 }, { id: 'x' }] } };
+    await expect(generateOnlyPage(doc)).rejects.toMatchObject({ code: 'INVALID_SAMPLE' });
+  });
+
   it('gives a path bound as an enum and as text the enum, keeps a number binding, and type-checks', async () => {
     const doc = loadFixture('dashboard');
     const nodeAt = (id: string) => doc.nodes[id] as CanvasDocument['nodes'][string];

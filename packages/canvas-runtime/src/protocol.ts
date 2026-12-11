@@ -72,6 +72,7 @@ export const palettePropSpecSchema = z.discriminatedUnion('type', [
     type: z.literal('data'),
     shape: z.enum(['array', 'object']),
     fields: z.record(z.string(), z.enum(['string', 'number', 'boolean'])).exactOptional(),
+    fieldsFrom: z.string().exactOptional(),
   }),
 ]);
 export type PalettePropSpec = z.infer<typeof palettePropSpecSchema>;

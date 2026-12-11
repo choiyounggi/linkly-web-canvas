@@ -25,6 +25,7 @@ export const ERROR_TEXT: Record<CodegenErrorCode | 'INTERNAL', string> = {
   COMPONENT_NAME_COLLISION:
     '컴포넌트 이름이 페이지나 같은 파일의 팩 컴포넌트 이름과 겹칩니다. 컴포넌트 이름을 바꾸세요.',
   UNSUPPORTED_IN_COMPONENT: '컴포넌트 안에서는 아직 코드로 만들 수 없는 값이 있습니다.',
+  INVALID_SAMPLE: '예시 데이터가 데이터 속성의 형식과 맞지 않습니다.',
   INTERNAL: '코드 생성기가 멈췄습니다. 탭을 다시 열면 다시 시도합니다.',
 };
 

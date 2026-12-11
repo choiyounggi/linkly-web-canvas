@@ -25,6 +25,8 @@ export const OP_ERROR_CODES = [
   'UNKNOWN_VARIANT_VALUE',
   'TOO_MANY_VARIANT_COMBINATIONS',
   'HAS_VARIANT_STYLES',
+  // Data samples (M3)
+  'INVALID_SAMPLE',
 ] as const;
 
 export type OpErrorCode = (typeof OP_ERROR_CODES)[number];

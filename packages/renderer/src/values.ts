@@ -6,11 +6,15 @@ export type ResolveBinding = (name: string) => unknown;
 export const lookup = <T>(record: Record<string, T>, key: string): T | undefined =>
   Object.hasOwn(record, key) ? record[key] : undefined;
 
-/** `{ token: string }` or `{ bind: string }` with nothing else (IR strict objects). */
+/**
+ * `{ token: string }` or `{ bind: string }` with nothing else (IR strict
+ * objects); a binding in props may also carry `sample`.
+ */
 function refName(value: unknown, key: 'token' | 'bind'): string | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value);
-  if (keys.length !== 1 || keys[0] !== key) return undefined;
+  const extra = keys.length === 2 && key === 'bind' && keys.includes('sample');
+  if (!keys.includes(key) || (keys.length !== 1 && !extra)) return undefined;
   const name: unknown = (value as Record<string, unknown>)[key];
   return typeof name === 'string' ? name : undefined;
 }
@@ -18,7 +22,8 @@ function refName(value: unknown, key: 'token' | 'bind'): string | undefined {
 /**
  * A prop value as a component receives it: a fixed value as is, a token as
  * its value (a number token stays a number, px or not; a missing token is
- * undefined), a binding as `resolveBinding(name)`.
+ * undefined), a binding as `resolveBinding(name)`, or its example data
+ * (`sample`) while that gives undefined.
  */
 export function resolveValue(
   value: unknown,
@@ -28,6 +33,7 @@ export function resolveValue(
   const token = refName(value, 'token');
   if (token !== undefined) return lookup(tokens, token)?.value;
   const bind = refName(value, 'bind');
-  if (bind !== undefined) return resolveBinding(bind);
-  return value;
+  if (bind === undefined) return value;
+  const resolved = resolveBinding(bind);
+  return resolved === undefined ? (value as { sample?: unknown }).sample : resolved;
 }

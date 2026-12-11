@@ -70,6 +70,14 @@ describe('@linkly/ir entry', () => {
         'isVariantValue',
         'styledAxes',
         'variantStyleOf',
+        'bindRefOf',
+        'isValidEventName',
+        'sampleProblem',
+        'SAMPLE_MAX_JSON_LENGTH',
+        'SAMPLE_MAX_KEY_LENGTH',
+        'SAMPLE_MAX_KEYS',
+        'SAMPLE_MAX_ROWS',
+        'SAMPLE_MAX_STRING_LENGTH',
       ].sort(),
     );
   });

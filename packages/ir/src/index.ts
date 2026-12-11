@@ -59,6 +59,17 @@ export {
   type VariantRename,
 } from './plans';
 export {
+  bindRefOf,
+  SAMPLE_MAX_JSON_LENGTH,
+  SAMPLE_MAX_KEY_LENGTH,
+  SAMPLE_MAX_KEYS,
+  SAMPLE_MAX_ROWS,
+  SAMPLE_MAX_STRING_LENGTH,
+  sampleProblem,
+  type SampleProblem,
+} from './samples';
+export {
+  isValidEventName,
   isValidHandlerName,
   isValidPropName,
   parseDocument,

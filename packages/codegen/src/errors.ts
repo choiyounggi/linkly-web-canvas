@@ -19,6 +19,7 @@ export const CODEGEN_ERROR_CODES = [
   'INVALID_PROVIDER_PROPS',
   'COMPONENT_NAME_COLLISION',
   'UNSUPPORTED_IN_COMPONENT',
+  'INVALID_SAMPLE',
 ] as const;
 
 export type CodegenErrorCode = (typeof CODEGEN_ERROR_CODES)[number];

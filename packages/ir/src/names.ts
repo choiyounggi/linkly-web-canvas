@@ -43,7 +43,17 @@ const RESERVED_PROP_NAMES = new Set([
   '__lookupSetter__',
 ]);
 
-/** A name a component can expose a value under (`title`). */
+/**
+ * A name a component can expose a value under (`title`). An event handler
+ * name must pass it too: the handler becomes a prop of the generated view.
+ */
 export function isValidPropName(name: string): boolean {
   return isValidHandlerName(name) && !RESERVED_PROP_NAMES.has(name);
+}
+
+const EVENT_NAME = /^on[A-Z][A-Za-z0-9]*$/;
+
+/** An event key of `node.events`: `on` and a capital letter, then letters and digits (`onClick`). */
+export function isValidEventName(name: string): boolean {
+  return EVENT_NAME.test(name);
 }
