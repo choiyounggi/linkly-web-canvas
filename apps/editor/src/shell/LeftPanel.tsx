@@ -10,6 +10,7 @@ import { flushSync } from 'react-dom';
 import { LayersPanel } from '../layers/LayersPanel';
 import { Palette, type PaletteActions } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
+import { TokenPanel } from '../tokens/TokenPanel';
 import { EmptyState } from './EmptyState';
 import { rovingIndex, togglePanelShortcutLabel } from './keyboard';
 import { readLeftPanelCollapsed, writeLeftPanelCollapsed } from './leftPanelStorage';
@@ -19,6 +20,7 @@ const TABS = [
   { id: 'tools', label: '도구', abbr: '도' },
   { id: 'layers', label: '레이어', abbr: '레' },
   { id: 'history', label: '기록', abbr: '기' },
+  { id: 'tokens', label: '토큰', abbr: '토' },
 ] as const;
 
 type TabId = (typeof TABS)[number]['id'];
@@ -172,6 +174,8 @@ export function LeftPanel({
               />
             ) : tab.id === 'layers' ? (
               <LayersPanel />
+            ) : tab.id === 'tokens' ? (
+              <TokenPanel visible={tab.id === activeTab} />
             ) : (
               <EmptyState
                 testId="history-empty"

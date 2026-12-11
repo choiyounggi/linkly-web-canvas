@@ -1,6 +1,7 @@
 // A confirmation that lists the instances a change resets before it is made:
 // 노출 해제 and removing a variant axis or option. Modal like 컴포넌트로
-// 만들기 (useModal); 취소 gets focus first.
+// 만들기 (useModal); 취소 gets focus first. Without `onConfirm` it only
+// informs (a token that cannot be deleted): one 닫기 button.
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { OVERRIDE_LIST_MAX, type Override } from './componentManage';
@@ -16,6 +17,7 @@ export function ConfirmListDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  onItemClick,
 }: {
   /** Prefix of the test ids: `<testId>-dialog`, `-dialog-backdrop`, `-overrides`, `-override`, `-more`. */
   testId: string;
@@ -25,11 +27,14 @@ export function ConfirmListDialog({
   detail?: string;
   /** Listed up to OVERRIDE_LIST_MAX, then "외 N곳". */
   items: readonly Override[];
-  confirmLabel: string;
-  /** The caller sends the op and closes the dialog. */
-  onConfirm: () => void;
-  /** 취소 or Escape: the caller closes the dialog. */
+  /** With onConfirm: the confirm button's label. */
+  confirmLabel?: string;
+  /** The caller sends the op and closes the dialog. Omitted: no confirm button, and 취소 reads 닫기. */
+  onConfirm?: () => void;
+  /** 취소 (닫기) or Escape: the caller closes the dialog. */
   onCancel: () => void;
+  /** Makes each row a button; the caller closes the dialog and shows that item's place. */
+  onItemClick?: (id: string) => void;
 }) {
   const titleId = useId();
   const textId = useId();
@@ -51,7 +56,11 @@ export function ConfirmListDialog({
   };
   const confirm = () => {
     markClosing();
-    onConfirm();
+    onConfirm?.();
+  };
+  const pickItem = (id: string) => {
+    markClosing();
+    onItemClick?.(id);
   };
 
   const shown = items.slice(0, OVERRIDE_LIST_MAX);
@@ -79,13 +88,30 @@ export function ConfirmListDialog({
           </div>
           {shown.length > 0 && (
             <ul className={styles.overrides} data-testid={`${testId}-overrides`}>
-              {shown.map((item) => (
-                <li key={item.id} className={styles.override} data-testid={`${testId}-override`}>
-                  <span className={styles.overridePlace}>{item.place}</span>
-                  <span className={styles.overrideLayer}>{item.layer}</span>
-                  <span className={styles.preview}>{item.value}</span>
-                </li>
-              ))}
+              {shown.map((item) => {
+                const cells = (
+                  <>
+                    <span className={styles.overridePlace}>{item.place}</span>
+                    <span className={styles.overrideLayer}>{item.layer}</span>
+                    <span className={styles.preview}>{item.value}</span>
+                  </>
+                );
+                return (
+                  <li key={item.id} className={styles.override} data-testid={`${testId}-override`}>
+                    {onItemClick === undefined ? (
+                      cells
+                    ) : (
+                      <button
+                        type="button"
+                        className={styles.overrideButton}
+                        onClick={() => pickItem(item.id)}
+                      >
+                        {cells}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {more > 0 && (
@@ -95,11 +121,13 @@ export function ConfirmListDialog({
           )}
           <div className={styles.actions}>
             <button ref={cancelRef} type="button" className={styles.button} onClick={cancel}>
-              취소
+              {onConfirm === undefined ? '닫기' : '취소'}
             </button>
-            <button type="button" className={styles.primary} onClick={confirm}>
-              {confirmLabel}
-            </button>
+            {onConfirm !== undefined && (
+              <button type="button" className={styles.primary} onClick={confirm}>
+                {confirmLabel}
+              </button>
+            )}
           </div>
         </div>
       </div>

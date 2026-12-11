@@ -46,6 +46,7 @@ describe('IR types', () => {
       | 'setEvent'
       | 'setMeta'
       | 'setToken'
+      | 'renameToken'
       | 'addPage'
       | 'removePage'
       | 'addComponent'

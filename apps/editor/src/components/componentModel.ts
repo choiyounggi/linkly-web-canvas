@@ -134,6 +134,9 @@ export const PAGE_NAME_CLASH_ERROR = '페이지 이름과 겹칩니다';
 export const PACK_NAME_CLASH_ERROR = 'UI 키트 컴포넌트 이름과 겹칩니다';
 export const DUPLICATE_PROP_ERROR = '같은 이름이 이미 있습니다';
 export const RESERVED_PROP_ERROR = '예약된 이름이라 쓸 수 없습니다';
+export const TOKEN_NAME_ERROR =
+  '영문 소문자·숫자를 . 이나 - 하나로 이어 64자 이하로 쓰세요 (예: color.primary)';
+export const DUPLICATE_TOKEN_ERROR = '같은 이름의 토큰이 있습니다';
 
 /**
  * Why `name` cannot name a new component (or component `exceptId`, when
@@ -387,7 +390,20 @@ const OP_ERROR_TEXT: Partial<Record<OpErrorCode, string>> = {
   UNKNOWN_VARIANT_VALUE: '컴포넌트에 없는 변형 옵션은 고를 수 없습니다',
   TOO_MANY_VARIANT_COMBINATIONS:
     '한 요소에 스타일을 준 축들의 옵션 조합이 64개를 넘습니다. 다른 축의 변형 스타일을 줄이세요',
+  TOKEN_NOT_FOUND: '없는 토큰입니다',
+  TOKEN_IN_USE: '쓰는 곳이 있는 토큰은 지울 수 없습니다',
+  TOKEN_TYPE_IN_USE: '쓰는 곳이 있는 토큰은 종류를 바꿀 수 없습니다',
+  INVALID_TOKEN_NAME: TOKEN_NAME_ERROR,
+  TOKEN_NAME_COLLISION: '다른 토큰과 CSS 변수 이름이 겹칩니다 (. 과 - 는 같게 취급됩니다)',
 };
+
+/** Like errorText, but DUPLICATE_NAME (and every other code) reads as being about a token. */
+export function tokenErrorText(error: unknown, fallback: string): ErrorText {
+  if (error instanceof OpError && error.code === 'DUPLICATE_NAME') {
+    return { message: DUPLICATE_TOKEN_ERROR };
+  }
+  return errorText(error, fallback);
+}
 
 /** The Korean sentence for `error`; `fallback` with the raw message for anything else. */
 export function errorText(error: unknown, fallback: string): ErrorText {

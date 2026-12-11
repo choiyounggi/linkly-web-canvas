@@ -182,9 +182,13 @@ describe('LeftPanel tabs', () => {
     expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
 
     await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: '토큰' }));
+    expect(isShown(screen.getByTestId('tokens-empty'))).toBe(true);
+
+    await user.keyboard('{ArrowRight}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '도구' }));
 
-    await user.keyboard('{ArrowLeft}');
+    await user.keyboard('{ArrowLeft}{ArrowLeft}');
     expect(document.activeElement).toBe(screen.getByRole('tab', { name: '기록' }));
     expect(isShown(screen.getByTestId('history-empty'))).toBe(true);
     expect(isShown(screen.getByTestId('layers-empty'))).toBe(false);
@@ -193,7 +197,7 @@ describe('LeftPanel tabs', () => {
   it('points each tab at an existing tab panel that is labelled by that same tab', () => {
     renderPanel();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(3);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['도구', '레이어', '기록', '토큰']);
     for (const tab of tabs) {
       expect(tab.id).not.toBe('');
       const panel = document.getElementById(tab.getAttribute('aria-controls') ?? '');
@@ -208,7 +212,7 @@ describe('LeftPanel tabs', () => {
     renderPanel();
     await user.click(screen.getByRole('tab', { name: '레이어' }));
 
-    expect(screen.getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    expect(screen.getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
     const layersPanel = screen.getByRole('tabpanel', { name: '레이어' });
     expect(layersPanel.hidden).toBe(false);
     // Hidden panels are left out of the accessibility tree.
@@ -228,7 +232,7 @@ describe('LeftPanel tabs', () => {
     expect(document.activeElement).toBe(layers);
     expect(isShown(screen.getByTestId('layers-empty'))).toBe(true);
     expect(isShown(search())).toBe(false);
-    expect(screen.getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    expect(screen.getAllByRole('tab').map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
   });
 
   it('marks only the active tab with aria-current on the collapsed rail', async () => {

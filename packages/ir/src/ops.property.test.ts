@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { collectSubtree, rootIds } from './document';
+import { collectSubtree, rootIds, tokenUsages } from './document';
 import { OpError } from './errors';
 import { applyOp, applyOps } from './ops';
 import { documentSchema } from './schema';
@@ -52,8 +52,12 @@ const SET_VALUES: Record<Exclude<StyleKey, 'color' | 'paddingTop'>, Style[StyleK
 const TOKEN_VALUES: TokenValue[] = [
   { type: 'color', value: '#123456' },
   { type: 'number', value: 4, unit: 'px' },
+  { type: 'number', value: 1.5, unit: 'none' },
   { type: 'string', value: 'Inter' },
 ];
+/** Type and, for a number, unit: what a token in use keeps (TOKEN_TYPE_IN_USE). */
+const tokenKind = (value: TokenValue): string =>
+  value.type === 'number' ? `number ${value.unit}` : value.type;
 const BPS = ['tablet', 'mobile'] as const;
 const STATES = ['hover', 'active', 'focus', 'disabled'] as const;
 
@@ -221,7 +225,14 @@ function makeOp(doc: CanvasDocument, choice: Choice, nextId: () => string): Op {
           if (!(error instanceof OpError) || error.code !== 'TOKEN_IN_USE') throw error;
         }
       }
-      return { t: 'setToken', name, value: pick(TOKEN_VALUES, choice.c) };
+      // A token in use keeps its type and unit (TOKEN_TYPE_IN_USE).
+      const current = doc.tokens[name];
+      const kind =
+        current !== undefined && tokenUsages(doc, name).length > 0 ? tokenKind(current) : undefined;
+      const values = TOKEN_VALUES.filter(
+        (value) => kind === undefined || tokenKind(value) === kind,
+      );
+      return { t: 'setToken', name, value: pick(values, choice.c) };
     }
     case 10: {
       const root = nextId();

@@ -286,6 +286,7 @@ export const opSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('setEvent'), id, event: safeName, handler: z.string().nullable() }),
   z.strictObject({ t: z.literal('setMeta'), id, patch: nodeMetaPatchSchema }),
   z.strictObject({ t: z.literal('setToken'), name: safeName, value: tokenValueSchema.nullable() }),
+  z.strictObject({ t: z.literal('renameToken'), from: safeName, to: safeName }),
   z.strictObject({ t: z.literal('addPage'), page: pageSchema, nodes: z.array(nodeSchema).min(1) }),
   z.strictObject({ t: z.literal('removePage'), id }),
   z.strictObject({

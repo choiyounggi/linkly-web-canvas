@@ -6,9 +6,11 @@ import {
   isTokenRef,
   lookup,
   nodeTokenRefs,
+  renameNodeTokenRefs,
   rootIds,
   tokenUsages,
 } from './document';
+import { isValidTokenName, TOKEN_NAME_MAX, tokenNameClash, tokenVarName } from './tokens';
 import {
   checkNoNewCycle,
   fieldFits,
@@ -36,6 +38,7 @@ import type {
   RemoveComponentOp,
   RemoveOp,
   RemovePageOp,
+  RenameTokenOp,
   SetComponentOp,
   SetEventOp,
   SetLayoutOp,
@@ -45,6 +48,7 @@ import type {
   SetTextOp,
   SetTokenOp,
   Style,
+  TokenValue,
   VariantDef,
   VariantStyles,
 } from './types';
@@ -103,6 +107,8 @@ export function applyOp(doc: CanvasDocument, op: Op): ApplyResult {
       return setMeta(doc, op);
     case 'setToken':
       return setToken(doc, op);
+    case 'renameToken':
+      return renameToken(doc, op);
     case 'addPage':
       return addPage(doc, op);
     case 'removePage':
@@ -612,14 +618,48 @@ function setMeta(doc: CanvasDocument, op: SetMetaOp): ApplyResult {
   return { doc: replaceNode(doc, setOptional(node, 'meta', next)), inverse };
 }
 
+const usagesText = (usages: readonly { nodeId: NodeId; path: string[] }[]): string =>
+  usages.map((u) => `${u.nodeId}.${u.path.join('.')}`).join(', ');
+
+/** INVALID_TOKEN_NAME or TOKEN_NAME_COLLISION for a name a token is about to take. */
+function checkNewTokenName(doc: CanvasDocument, name: string, except?: string): void {
+  if (!isValidTokenName(name)) {
+    throw new OpError(
+      'INVALID_TOKEN_NAME',
+      `token name ${JSON.stringify(name)} must be lowercase letters and digits joined by . or - (at most ${TOKEN_NAME_MAX} characters)`,
+    );
+  }
+  const clash = tokenNameClash(doc.tokens, name, except);
+  if (clash !== undefined) {
+    throw new OpError(
+      'TOKEN_NAME_COLLISION',
+      `tokens ${JSON.stringify(clash)} and ${JSON.stringify(name)} both become ${tokenVarName(name)}`,
+    );
+  }
+}
+
+/** A token's type, with the unit for a number: `color`, `number px`, `number none`, `string`. */
+const tokenKindText = (token: TokenValue): string =>
+  token.type === 'number' ? `number ${token.unit}` : token.type;
+
 function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
   const previous = lookup(doc.tokens, op.name) ?? null;
   if (op.value === null) {
     if (previous === null) throw new OpError('TOKEN_NOT_FOUND', `token ${op.name} not found`);
     const usages = tokenUsages(doc, op.name);
     if (usages.length > 0) {
-      const where = usages.map((u) => `${u.nodeId}.${u.path.join('.')}`).join(', ');
-      throw new OpError('TOKEN_IN_USE', `token ${op.name} is used by ${where}`);
+      throw new OpError('TOKEN_IN_USE', `token ${op.name} is used by ${usagesText(usages)}`);
+    }
+  } else if (previous === null) {
+    checkNewTokenName(doc, op.name);
+  } else if (tokenKindText(previous) !== tokenKindText(op.value)) {
+    // A px token in a unitless field (or the reverse) makes wrong CSS, so the unit stays too.
+    const usages = tokenUsages(doc, op.name);
+    if (usages.length > 0) {
+      throw new OpError(
+        'TOKEN_TYPE_IN_USE',
+        `token ${op.name} stays ${tokenKindText(previous)} while used by ${usagesText(usages)}`,
+      );
     }
   }
   const inverse: SetTokenOp = { t: 'setToken', name: op.name, value: previous };
@@ -627,6 +667,33 @@ function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
   const tokens =
     op.value === null ? omit(doc.tokens, op.name) : { ...doc.tokens, [op.name]: op.value };
   return { doc: { ...doc, tokens }, inverse };
+}
+
+/**
+ * Moves token `from` to `to` (same value) and rewrites every reference to it
+ * (style, responsive, states, variant styles, layout and props of every
+ * node). TOKEN_NOT_FOUND without `from`, DUPLICATE_NAME when `to` exists,
+ * INVALID_TOKEN_NAME / TOKEN_NAME_COLLISION for a `to` that breaks the name
+ * rules; the same name changes nothing.
+ */
+function renameToken(doc: CanvasDocument, op: RenameTokenOp): ApplyResult {
+  const value = lookup(doc.tokens, op.from);
+  if (value === undefined) throw new OpError('TOKEN_NOT_FOUND', `token ${op.from} not found`);
+  const inverse: RenameTokenOp = { t: 'renameToken', from: op.to, to: op.from };
+  if (op.from === op.to) return { doc, inverse };
+  if (Object.hasOwn(doc.tokens, op.to)) {
+    throw new OpError('DUPLICATE_NAME', `token ${op.to} already exists`);
+  }
+  checkNewTokenName(doc, op.to, op.from);
+  let nodes = doc.nodes;
+  for (const node of Object.values(doc.nodes)) {
+    const renamed = renameNodeTokenRefs(node, op.from, op.to);
+    if (renamed === node) continue;
+    if (nodes === doc.nodes) nodes = { ...doc.nodes };
+    nodes[node.id] = renamed;
+  }
+  const tokens = { ...omit(doc.tokens, op.from), [op.to]: value };
+  return { doc: { ...doc, nodes, tokens }, inverse };
 }
 
 function addPage(doc: CanvasDocument, op: AddPageOp): ApplyResult {

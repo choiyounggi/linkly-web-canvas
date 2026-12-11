@@ -85,6 +85,17 @@ export function parseDataPath(text: string): Parsed<string | null> {
   return DATA_PATH.test(trimmed) ? ok(trimmed) : fail(DATA_PATH_ERROR);
 }
 
+export const CSS_TEXT_ERROR = '; { } < > \\ /* 와 줄바꿈은 쓸 수 없습니다';
+// What @linkly/style's safeText refuses (it would end the declaration or leave the <style>).
+const CSS_FORBIDDEN = /[;{}<>\\\n\r\f]|\/\*/;
+
+/** A CSS value written as text, e.g. a font stack or a box-shadow. */
+export function parseCssText(text: string): Parsed<string | null> {
+  const trimmed = text.trim();
+  if (trimmed === '') return ok(null);
+  return CSS_FORBIDDEN.test(trimmed) ? fail(CSS_TEXT_ERROR) : ok(trimmed);
+}
+
 export const parseText = (text: string): Parsed<string> => ok(text);
 
 /** `parse`, but an empty field is an error instead of null. */

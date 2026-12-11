@@ -21,7 +21,7 @@ describe('OpError', () => {
     expect(new OpError('INVALID_OP', '').message).toBe('INVALID_OP: ');
   });
 
-  it('lists exactly the nine M1 codes plus the seven local-component and four variant codes', () => {
+  it('lists exactly the nine M1 codes plus the seven local-component, four variant and three token codes', () => {
     expect([...OP_ERROR_CODES].sort()).toEqual(
       [
         'NODE_NOT_FOUND',
@@ -44,6 +44,9 @@ describe('OpError', () => {
         'UNKNOWN_VARIANT_VALUE',
         'TOO_MANY_VARIANT_COMBINATIONS',
         'HAS_VARIANT_STYLES',
+        'INVALID_TOKEN_NAME',
+        'TOKEN_NAME_COLLISION',
+        'TOKEN_TYPE_IN_USE',
       ].sort(),
     );
   });

@@ -8,6 +8,7 @@ import {
 import { lookup, nodeTokenRefs } from './document';
 import { isValidHandlerName, isValidPropName } from './names';
 import { documentSchema } from './schema';
+import { isValidTokenName, TOKEN_NAME_MAX, tokenVarName } from './tokens';
 import type { CanvasDocument, CanvasNode, ComponentDef, NodeId, VariantDef } from './types';
 import {
   isVariantValue,
@@ -37,7 +38,9 @@ export type ValidationCode =
   | 'INVALID_COMPONENT_VARIANT'
   | 'UNKNOWN_VARIANT'
   | 'TOO_MANY_VARIANT_COMBINATIONS'
-  | 'UNKNOWN_VARIANT_VALUE';
+  | 'UNKNOWN_VARIANT_VALUE'
+  | 'INVALID_TOKEN_NAME'
+  | 'TOKEN_NAME_COLLISION';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -183,7 +186,36 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
   }
 
   validateComponents(doc, add);
+  validateTokenNames(doc, add);
   return issues;
+}
+
+/** Each token name follows isValidTokenName and becomes a CSS variable no other token does. */
+function validateTokenNames(
+  doc: CanvasDocument,
+  add: (code: ValidationCode, path: (string | number)[], message: string) => void,
+): void {
+  const owner = new Map<string, string>();
+  for (const name of Object.keys(doc.tokens).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!isValidTokenName(name)) {
+      add(
+        'INVALID_TOKEN_NAME',
+        ['tokens', name],
+        `token name ${JSON.stringify(name)} must be lowercase letters and digits joined by . or - (at most ${TOKEN_NAME_MAX} characters)`,
+      );
+      continue;
+    }
+    const varName = tokenVarName(name);
+    const first = owner.get(varName);
+    if (first === undefined) owner.set(varName, name);
+    else {
+      add(
+        'TOKEN_NAME_COLLISION',
+        ['tokens', name],
+        `tokens ${JSON.stringify(first)} and ${JSON.stringify(name)} both become ${varName}`,
+      );
+    }
+  }
 }
 
 /** Local component checks: props, overrides on instances, and cycles. */

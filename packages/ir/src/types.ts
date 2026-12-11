@@ -189,7 +189,14 @@ export type SetTextOp = { t: 'setText'; id: NodeId; text: string | null };
 export type SetPropsOp = { t: 'setProps'; id: NodeId; patch: Record<string, unknown> };
 export type SetEventOp = { t: 'setEvent'; id: NodeId; event: string; handler: string | null };
 export type SetMetaOp = { t: 'setMeta'; id: NodeId; patch: Patch<NodeMeta> };
+/**
+ * `null` deletes (TOKEN_IN_USE while referenced). A new name must pass
+ * isValidTokenName and not become another token's CSS variable; a token in
+ * use keeps its `type` (TOKEN_TYPE_IN_USE).
+ */
 export type SetTokenOp = { t: 'setToken'; name: string; value: TokenValue | null };
+/** Moves token `from` to the name `to` and points every reference in the document at it. */
+export type RenameTokenOp = { t: 'renameToken'; from: string; to: string };
 /** nodes[0] is the page root; the rest are all of its descendants. */
 export type AddPageOp = { t: 'addPage'; page: Page; nodes: CanvasNode[] };
 export type RemovePageOp = { t: 'removePage'; id: string };
@@ -226,6 +233,7 @@ export type Op =
   | SetEventOp
   | SetMetaOp
   | SetTokenOp
+  | RenameTokenOp
   | AddPageOp
   | RemovePageOp
   | AddComponentOp
