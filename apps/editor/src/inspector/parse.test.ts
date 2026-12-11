@@ -109,6 +109,13 @@ describe('parseHandler', () => {
     }
   });
 
+  it.each(['key', 'children', 'className', 'style', 'ref', 'toString'])(
+    'refuses %j, a name a view prop may not have, with the reserved-word sentence',
+    (text) => {
+      expect(parseHandler(text)).toEqual({ ok: false, error: RESERVED_ERROR });
+    },
+  );
+
   it('reads an empty field as null (removes the handler)', () => {
     expect(parseHandler(' ')).toEqual({ ok: true, value: null });
   });
