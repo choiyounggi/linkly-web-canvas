@@ -216,6 +216,76 @@ describe('variant section', () => {
     expect(state().doc.nodes['row']!.variantStyles!['tone']).toBeUndefined();
   });
 
+  it('asks before removing the default option, saying what becomes the default and how many instances follow it', async () => {
+    const { state, user } = setup();
+    await user.click(within(axisRow('size')).getByRole('button', { name: 'size 옵션 md 빼기' }));
+    const box = dialog() as HTMLElement;
+    // inst1 chooses no size (it draws md); inst2 chooses lg.
+    expect(within(box).getByTestId('variant-remove-detail').textContent).toBe(
+      '기본값이 sm(으)로 바뀌어, 값을 고르지 않은 인스턴스 1곳의 모습이 바뀔 수 있습니다',
+    );
+    expect(state().doc.components['cmp_row']!.variants![0]!.default).toBe('md');
+    await user.click(within(box).getByRole('button', { name: '빼기' }));
+    expect(axesOf(state().doc)[0]).toEqual(['size', ['sm', 'lg'], 'sm']);
+  });
+
+  it('puts the focus on the section title once a confirmed removal took its button away', async () => {
+    const { state, user } = setup();
+    await user.click(within(axisRow('size')).getByRole('button', { name: 'size 축 빼기' }));
+    await user.click(within(dialog()!).getByRole('button', { name: '빼기' }));
+    expect(axesOf(state().doc).map(([name]) => name)).toEqual(['tone']);
+    const title = document.getElementById(section().getAttribute('aria-labelledby')!)!;
+    expect(title.textContent).toBe('변형');
+    expect(document.activeElement).toBe(title);
+  });
+
+  it('keeps what is typed in the last axis when the middle one is removed', async () => {
+    const { store, state, user } = setup();
+    const doc = state().doc;
+    act(() => {
+      store.getState().dispatch({
+        t: 'setComponent',
+        id: 'cmp_row',
+        patch: {
+          variants: [
+            ...doc.components['cmp_row']!.variants!,
+            { name: 'shape', options: ['a', 'b'], default: 'a' },
+          ],
+        },
+      });
+    });
+    await user.type(within(axisRow('shape')).getByLabelText('shape 새 옵션 이름'), 'round');
+    await user.click(within(axisRow('tone')).getByRole('button', { name: 'tone 축 빼기' }));
+    await user.click(within(dialog()!).getByRole('button', { name: '빼기' }));
+    expect(axesOf(state().doc).map(([name]) => name)).toEqual(['size', 'shape']);
+    expect(
+      within(axisRow('shape')).getByLabelText<HTMLInputElement>('shape 새 옵션 이름').value,
+    ).toBe('round');
+    expect(
+      within(axisRow('size')).getByLabelText<HTMLInputElement>('size 새 옵션 이름').value,
+    ).toBe('');
+  });
+
+  it('keeps the focus, and what is typed, in a field renamed with Enter', async () => {
+    const { user } = setup();
+    const input = within(axisRow('size')).getByLabelText<HTMLInputElement>('축 이름');
+    await user.clear(input);
+    await user.type(input, 'sca');
+    // Not confirmed yet: the row is still size's, with the draft in it.
+    expect(within(axisRow('size')).getByLabelText<HTMLInputElement>('축 이름').value).toBe('sca');
+    await user.type(input, 'le{Enter}');
+    const renamed = within(axisRow('scale')).getByLabelText<HTMLInputElement>('축 이름');
+    expect(renamed.value).toBe('scale');
+    expect(document.activeElement).toBe(renamed);
+
+    const option = within(axisRow('scale')).getByLabelText<HTMLInputElement>('scale 옵션 lg 이름');
+    await user.clear(option);
+    await user.type(option, 'large{Enter}');
+    expect(document.activeElement).toBe(
+      within(axisRow('scale')).getByLabelText('scale 옵션 large 이름'),
+    );
+  });
+
   it('lists 20 instances and "외 1곳" for 21', async () => {
     const doc = variantDocument();
     const ids = Array.from({ length: 21 }, (_, i) => `many${i}`);

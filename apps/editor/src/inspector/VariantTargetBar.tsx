@@ -40,7 +40,7 @@ export function VariantTargetBar({ axes }: { axes: readonly VariantDef[] }) {
             <select
               id={id}
               className={styles.input}
-              value={target?.[axis.name] ?? ''}
+              value={target !== null && Object.hasOwn(target, axis.name) ? target[axis.name] : ''}
               disabled={!desktop}
               aria-describedby={desktop ? undefined : blockedId}
               data-testid="variant-target-select"

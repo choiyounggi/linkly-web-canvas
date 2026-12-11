@@ -5,8 +5,10 @@
 // under the field it came from, which keeps what was typed.
 import type { ComponentDef, Op, VariantDef } from '@linkly/ir';
 import {
+  useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type FocusEvent,
   type KeyboardEvent,
@@ -88,10 +90,14 @@ export function VariantSection({ component }: { component: ComponentDef }) {
       ? removeAxisOp(current(), target.axis)
       : removeOptionOp(current(), target.axis, target.option);
 
-  /** Removes at once when nothing would be erased, else asks first. */
+  /** Removes at once when nothing would be erased or change, else asks first. */
   const remove = (target: Removal, source: string) => {
     const erased = variantRemoval(editor.getState().doc, current(), target.axis, target.option);
-    if (erased.styles === 0 && erased.instances.length === 0) {
+    if (
+      erased.styles === 0 &&
+      erased.instances.length === 0 &&
+      erased.defaultChange === undefined
+    ) {
       send(removeOp(target), source, '변형을 빼지 못했습니다');
     } else {
       setConfirming(target);
@@ -116,6 +122,17 @@ export function VariantSection({ component }: { component: ComponentDef }) {
       </div>
     ) : null;
 
+  // A rename remounts its row or option (they are keyed by name): the field
+  // that was focused when it committed gets the focus back under its new id.
+  const refocus = useRef<string | null>(null);
+  useEffect(() => {
+    const id = refocus.current;
+    if (id === null) return;
+    refocus.current = null;
+    document.getElementById(id)?.focus();
+  });
+  const headingRef = useRef<HTMLParagraphElement>(null);
+
   const axes = component.variants ?? [];
   return (
     <div
@@ -125,7 +142,8 @@ export function VariantSection({ component }: { component: ComponentDef }) {
       data-testid="variant-section"
       onFocus={onFocus}
     >
-      <p id={headingId} className={styles.label}>
+      {/* Focusable from code only: where focus goes once a removal it confirmed takes its button away. */}
+      <p id={headingId} ref={headingRef} className={styles.label} tabIndex={-1}>
         변형
       </p>
       {axes.length === 0 ? (
@@ -134,15 +152,18 @@ export function VariantSection({ component }: { component: ComponentDef }) {
         </p>
       ) : (
         <ul className={styles.exposedList} aria-label="변형 축">
-          {axes.map((axis, index) => (
-            // By position: a renamed axis keeps its row (and the focus in it).
+          {axes.map((axis) => (
+            // By name: removing another axis leaves this row, and what is typed in it, alone.
             <AxisRow
-              key={index}
-              baseId={`${baseId}-${index}`}
+              key={axis.name}
+              baseId={baseId}
               componentId={component.id}
               axis={axis}
               disabled={!allowed}
               send={send}
+              onRenamed={(id) => {
+                refocus.current = id;
+              }}
               alertFor={alertFor}
               onRemove={(option, source) =>
                 remove(
@@ -176,16 +197,21 @@ export function VariantSection({ component }: { component: ComponentDef }) {
               : `${confirming.axis} 옵션 ${confirming.option} 빼기`
           }
           message={`변형 스타일 ${removal.styles}개와 인스턴스 ${removal.instances.length}곳의 선택이 지워집니다`}
+          {...(removal.defaultChange !== undefined && {
+            detail: `기본값이 ${removal.defaultChange.to}(으)로 바뀌어, 값을 고르지 않은 인스턴스 ${removal.defaultChange.instances}곳의 모습이 바뀔 수 있습니다`,
+          })}
           items={removal.instances}
           confirmLabel="빼기"
           onCancel={() => setConfirming(null)}
           onConfirm={() => {
             setConfirming(null);
-            send(removeOp(confirming), `${baseId}-remove`, '변형을 빼지 못했습니다');
+            send(removeOp(confirming), headingId, '변형을 빼지 못했습니다');
+            // The button that asked may be gone with what it removed.
+            headingRef.current?.focus();
           }}
         />
       )}
-      {alertFor(`${baseId}-remove`)}
+      {alertFor(headingId)}
     </div>
   );
 }
@@ -196,23 +222,37 @@ function AxisRow({
   axis,
   disabled,
   send,
+  onRenamed,
   alertFor,
   onRemove,
 }: {
+  /** The section's id: the row's ids add its axis name (names are letters and digits). */
   baseId: string;
   componentId: string;
   axis: VariantDef;
   disabled: boolean;
   send: Send;
+  /** A rename confirmed with the focus in its field: the id that field has under the new name. */
+  onRenamed: (id: string) => void;
   alertFor: AlertFor;
   /** No option: the whole axis. `source`: the id of the button. */
   onRemove: (option: string | undefined, source: string) => void;
 }) {
   const editor = useEditorStoreApi();
-  const nameId = `${baseId}-name`;
-  const defaultId = `${baseId}-default`;
-  const removeId = `${baseId}-remove`;
+  const rowId = (name: string) => `${baseId}-axis-${name}`;
+  const optionIdOf = (option: string) => `${rowId(axis.name)}-option-${option}`;
+  const nameId = `${rowId(axis.name)}-name`;
+  const defaultId = `${rowId(axis.name)}-default`;
+  const removeId = `${rowId(axis.name)}-remove`;
   const minimal = axis.options.length <= MIN_OPTIONS;
+  /** Sends a rename from field `source`; the focus follows it when it was confirmed in place (Enter). */
+  const rename = (source: string, build: () => Op, renamedId: string, fallback: string) => {
+    const focused = document.activeElement?.id === source;
+    const sent = send(build, source, fallback);
+    if (sent && focused) onRenamed(renamedId);
+    // false keeps a refused name in the field.
+    return sent;
+  };
   return (
     <li className={styles.variantAxis} data-testid="variant-axis" data-axis={axis.name}>
       <div className={styles.field}>
@@ -225,9 +265,10 @@ function AxisRow({
           target={axis.name}
           parse={required}
           onCommit={(to) =>
-            send(
-              () => renameVariantOp(editor.getState().doc, componentId, { axis: axis.name, to }),
+            rename(
               nameId,
+              () => renameVariantOp(editor.getState().doc, componentId, { axis: axis.name, to }),
+              `${rowId(to)}-name`,
               '축 이름을 바꾸지 못했습니다',
             )
           }
@@ -235,12 +276,13 @@ function AxisRow({
         {alertFor(nameId)}
       </div>
       <ul className={styles.optionList} aria-label={`${axis.name} 옵션`}>
-        {axis.options.map((option, index) => {
-          const optionId = `${baseId}-option-${index}`;
+        {axis.options.map((option) => {
+          const optionId = optionIdOf(option);
           const removeOptionId = `${optionId}-remove`;
           return (
+            // By name, as the axis rows are.
             <li
-              key={index}
+              key={option}
               className={styles.optionRow}
               data-testid="variant-option"
               data-option={option}
@@ -255,14 +297,15 @@ function AxisRow({
                   target={`${axis.name}:${option}`}
                   parse={required}
                   onCommit={(to) =>
-                    send(
+                    rename(
+                      optionId,
                       () =>
                         renameVariantOp(editor.getState().doc, componentId, {
                           axis: axis.name,
                           option,
                           to,
                         }),
-                      optionId,
+                      optionIdOf(to),
                       '옵션 이름을 바꾸지 못했습니다',
                     )
                   }
@@ -286,7 +329,7 @@ function AxisRow({
         })}
       </ul>
       <AddOption
-        id={`${baseId}-new-option`}
+        id={`${rowId(axis.name)}-new-option`}
         axis={axis}
         disabled={disabled}
         send={(option, source) =>

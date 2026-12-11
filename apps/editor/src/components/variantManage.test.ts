@@ -104,6 +104,22 @@ describe('variantRemoval', () => {
     expect(variantRemoval(doc, row(doc), 'size', 'sm')).toEqual({ styles: 0, instances: [] });
   });
 
+  it('names the next default and counts the instances choosing nothing when the default option goes', () => {
+    const doc = variantDocument();
+    // inst1 chooses no size; inst2 chooses lg; a value outside the axis counts as none.
+    doc.nodes['inst1'] = { ...doc.nodes['inst1']!, props: { size: 'xl' } };
+    expect(variantRemoval(doc, row(doc), 'size', 'md')).toEqual({
+      styles: 0,
+      instances: [],
+      defaultChange: { to: 'sm', instances: 1 },
+    });
+    expect(variantRemoval(doc, row(doc), 'tone', 'light').defaultChange).toEqual({
+      to: 'dark',
+      instances: 2,
+    });
+    expect(variantRemoval(doc, row(doc), 'size').defaultChange).toBeUndefined();
+  });
+
   it('erases nothing for an axis the component lacks, or one without styles or values', () => {
     const doc = variantDocument();
     expect(variantRemoval(doc, row(doc), 'shape')).toEqual({ styles: 0, instances: [] });

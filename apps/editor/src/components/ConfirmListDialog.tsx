@@ -11,6 +11,7 @@ export function ConfirmListDialog({
   testId,
   title,
   message,
+  detail,
   items,
   confirmLabel,
   onConfirm,
@@ -20,6 +21,8 @@ export function ConfirmListDialog({
   testId: string;
   title: string;
   message: string;
+  /** A second sentence under `message`, part of the dialog's description. */
+  detail?: string;
   /** Listed up to OVERRIDE_LIST_MAX, then "외 N곳". */
   items: readonly Override[];
   confirmLabel: string;
@@ -66,9 +69,14 @@ export function ConfirmListDialog({
           <h2 id={titleId} className={styles.title}>
             {title}
           </h2>
-          <p id={textId} className={styles.message}>
-            {message}
-          </p>
+          <div id={textId}>
+            <p className={styles.message}>{message}</p>
+            {detail !== undefined && (
+              <p className={styles.message} data-testid={`${testId}-detail`}>
+                {detail}
+              </p>
+            )}
+          </div>
           {shown.length > 0 && (
             <ul className={styles.overrides} data-testid={`${testId}-overrides`}>
               {shown.map((item) => (

@@ -1,4 +1,5 @@
 import {
+  isVariantValue,
   variantStyleOf,
   type Breakpoint,
   type CanvasDocument,
@@ -95,22 +96,47 @@ const TEXT_ALIGN: SelectSpec = {
 export interface VariantEdit {
   /** The component's axes, in order. */
   variants: readonly VariantDef[];
-  /** The chosen options: shown over the base style in axis order. */
+  /** The chosen options; an axis left out is shown in its default option. */
   choice: VariantTarget;
   /** The axis of `choice` whose option layer edits go into. */
   axis: string;
 }
 
+/** The option `edit` draws on `axis`: the chosen one when valid, else the default (as the canvas does). */
+const optionOn = (edit: VariantEdit, axis: VariantDef): string => {
+  const value = Object.hasOwn(edit.choice, axis.name) ? edit.choice[axis.name] : undefined;
+  return isVariantValue(axis, value) ? value : axis.default;
+};
+
 /**
- * The base style with the layer of each chosen option merged over it, in
- * axis order (axes not chosen add nothing), as the instances choosing them get.
+ * The base style with the layer of every axis's option merged over it, in
+ * axis order (an axis not chosen: its default), as the canvas draws the
+ * original and as an instance choosing those options looks.
  */
 export const variantEditStyle = (node: CanvasNode, edit: VariantEdit): Style =>
-  variantStyleOf(
-    node,
-    edit.variants.filter((axis) => Object.hasOwn(edit.choice, axis.name)),
-    (axis) => edit.choice[axis.name] as string,
-  );
+  variantStyleOf(node, edit.variants, (axis) => optionOn(edit, axis));
+
+/**
+ * For each style key the layer of `edit.axis` cannot show because an axis
+ * after it (in axis order) sets that key in its option's layer to another
+ * value: the sentence naming the last such axis and option.
+ */
+function shadowNotes(node: CanvasNode, edit: VariantEdit): Map<StyleKey, string> {
+  const notes = new Map<StyleKey, string>();
+  const index = edit.variants.findIndex((axis) => axis.name === edit.axis);
+  const own = edit.variants[index];
+  if (own === undefined) return notes;
+  const written = node.variantStyles?.[own.name]?.[optionOn(edit, own)] ?? {};
+  for (const axis of edit.variants.slice(index + 1)) {
+    const option = optionOn(edit, axis);
+    const layer = node.variantStyles?.[axis.name]?.[option] ?? {};
+    for (const [key, value] of Object.entries(layer) as [StyleKey, unknown][]) {
+      if (written[key] !== undefined && sameValue(written[key], value)) continue;
+      notes.set(key, `다른 변형(${axis.name}=${option})이 이 값을 덮습니다`);
+    }
+  }
+  return notes;
+}
 
 export function StyleSection({
   node,
@@ -132,7 +158,11 @@ export function StyleSection({
   tokens: CanvasDocument['tokens'];
   dispatch: (op: Op) => void;
 }) {
-  const option = variant === null ? undefined : variant.choice[variant.axis];
+  const option =
+    variant !== null && Object.hasOwn(variant.choice, variant.axis)
+      ? variant.choice[variant.axis]
+      : undefined;
+  const shadowed = variant === null ? new Map<StyleKey, string>() : shadowNotes(node, variant);
   const style =
     variant !== null
       ? variantEditStyle(node, variant)
@@ -159,15 +189,19 @@ export function StyleSection({
     if (sameValue(value, style[key])) return;
     dispatch(opFor({ [key]: value } as Patch<Style>));
   };
-  /** Marks a field whose value comes from this breakpoint's, state's or option's own layer, with its reset. */
-  const override = (key: StyleKey) =>
-    layer?.[key] === undefined
-      ? {}
-      : {
-          overridden: true,
-          onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
-          ...(layered && { overrideNote: '덮어씀' }),
-        };
+  /**
+   * Marks a field whose value comes from this breakpoint's, state's or
+   * option's own layer, with its reset; and one whose option value another
+   * variant wins over.
+   */
+  const override = (key: StyleKey) => ({
+    ...(layer?.[key] !== undefined && {
+      overridden: true,
+      onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
+      ...(layered && { overrideNote: '덮어씀' }),
+    }),
+    ...(shadowed.has(key) && { note: shadowed.get(key) as string }),
+  });
   /** Where a typed value goes: a value not confirmed when this changes goes to the old one. */
   const target =
     variant !== null && option !== undefined

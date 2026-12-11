@@ -89,6 +89,25 @@ describe('variantTarget', () => {
     expect(state().variantTarget).toEqual({ size: 'lg' });
   });
 
+  it('moves writing to the axis chosen most recently of those left when the write axis is removed', () => {
+    const { state } = setup();
+    const variants = state().doc.components['cmp_row']!.variants!;
+    expect(
+      state().dispatch({
+        t: 'setComponent',
+        id: 'cmp_row',
+        patch: { variants: [...variants, { name: 'shape', options: ['a', 'b'], default: 'a' }] },
+      }),
+    ).toEqual({ ok: true });
+    state().setVariantTarget('size', 'lg');
+    state().setVariantTarget('tone', 'dark');
+    state().setVariantTarget('shape', 'b');
+    expect(state().variantWriteAxis).toBe('shape');
+    state().dispatch({ t: 'setComponent', id: 'cmp_row', patch: { variants } });
+    expect(state().variantTarget).toEqual({ size: 'lg', tone: 'dark' });
+    expect(state().variantWriteAxis).toBe('tone');
+  });
+
   it('drops an option renamed away, and keeps an untouched choice object as is', () => {
     const { state } = setup();
     state().setVariantTarget('size', 'lg');

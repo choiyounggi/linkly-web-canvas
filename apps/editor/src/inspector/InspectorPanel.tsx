@@ -126,6 +126,18 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
       : null;
   /** Why the last style edit was refused (e.g. too many variant combinations on this node). */
   const [styleFailure, setStyleFailure] = useState<ErrorText | null>(null);
+  // The refusal is about what the style section was editing: it goes when that changes.
+  const editing = [
+    JSON.stringify(variantTarget),
+    variantWriteAxis,
+    interactionState,
+    selected.join(' '),
+  ].join('|');
+  const [failureFor, setFailureFor] = useState(editing);
+  if (failureFor !== editing) {
+    setFailureFor(editing);
+    setStyleFailure(null);
+  }
   const setInteractionState = useEditorStore((state) => state.setInteractionState);
   const locked = useEditorStore((state) =>
     isEffectivelyLocked(state.doc.nodes, state.getParent, node.id),

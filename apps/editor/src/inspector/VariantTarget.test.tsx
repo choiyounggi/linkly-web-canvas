@@ -8,6 +8,7 @@ import { selectionStore } from '../selection/selectionStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { InspectorPanel, VARIANT_BLOCKS_STATES } from './InspectorPanel';
+import { variantEditStyle } from './StyleSection';
 
 function setup(doc: CanvasDocument = variantDocument(), selected = 'row') {
   const store = createEditorStore({ doc });
@@ -125,6 +126,80 @@ describe('variant edit target', () => {
     act(() => store.getState().setBreakpoint('tablet'));
     expect(select('size').disabled).toBe(true);
     expect(within(bar()).getByText('변형 스타일은 Desktop에서 고칩니다')).toBeTruthy();
+  });
+
+  it('shows what the canvas draws: an axis not chosen in its default option, with the note naming it', async () => {
+    const doc = variantDocument();
+    doc.components['cmp_row'] = {
+      ...doc.components['cmp_row']!,
+      variants: [
+        { name: 'size', options: ['sm', 'md', 'lg'], default: 'md' },
+        { name: 'tone', options: ['light', 'dark'], default: 'dark' },
+      ],
+    };
+    const { state, user } = setup(doc);
+    await user.selectOptions(select('size'), 'lg');
+    expect(state().variantTarget).toEqual({ size: 'lg' });
+    // size.lg's #00ff00 is the layer edited, but tone's default dark draws over it.
+    expect(valueOf('background')).toBe('#000000');
+    expect(valueOf('color')).toBe('#eeeeee');
+    expect(noteOf('background')).toBe('덮어씀');
+    const shadow = (key: string) => within(field(key)).queryByTestId('field-note')?.textContent;
+    expect(shadow('background')).toBe('다른 변형(tone=dark)이 이 값을 덮습니다');
+    expect(shadow('color')).toBe('다른 변형(tone=dark)이 이 값을 덮습니다');
+    expect(shadow('paddingTop')).toBeUndefined();
+    // Choosing tone light: nothing covers size.lg any more.
+    await user.selectOptions(select('tone'), 'light');
+    await user.click(within(screen.getByTestId('variant-write-axis')).getByLabelText('size'));
+    expect(valueOf('background')).toBe('#00ff00');
+    expect(shadow('background')).toBeUndefined();
+  });
+
+  it('variantEditStyle: every axis in order, a missing, inherited or unknown choice drawn as the default', () => {
+    const node = variantDocument().nodes['row']!;
+    const variants = [
+      { name: 'size', options: ['sm', 'md', 'lg'], default: 'md' },
+      { name: 'tone', options: ['light', 'dark'], default: 'dark' },
+    ];
+    const edit = (choice: Record<string, string>) =>
+      variantEditStyle(node, { variants, choice, axis: 'size' });
+    expect(edit({ size: 'lg' })).toEqual({ background: '#000000', color: '#eeeeee' });
+    expect(edit({ size: 'lg', tone: 'light' })).toEqual({
+      background: '#00ff00',
+      color: '#111111',
+    });
+    expect(edit({ size: 'xl', tone: 'toString' })).toEqual({
+      background: '#000000',
+      color: '#eeeeee',
+    });
+    expect(edit(Object.create({ tone: 'light' }) as Record<string, string>)).toEqual({
+      background: '#000000',
+      color: '#eeeeee',
+    });
+  });
+
+  it('drops the refusal sentence when the variant being edited changes', async () => {
+    const doc = variantDocument();
+    const letters = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    doc.components['cmp_row'] = {
+      ...doc.components['cmp_row']!,
+      variants: [
+        { name: 'one', options: letters, default: 'a' },
+        { name: 'two', options: letters, default: 'a' },
+        { name: 'three', options: ['x', 'y'], default: 'x' },
+      ],
+    };
+    doc.nodes['row'] = {
+      ...doc.nodes['row']!,
+      variantStyles: { one: { a: { opacity: 0.5 } }, two: { b: { opacity: 0.4 } } },
+    };
+    doc.nodes['inst2'] = { ...doc.nodes['inst2']!, props: { title: 'Bob' } };
+    const { user } = setup(doc);
+    await user.selectOptions(select('three'), 'y');
+    await setValue(user, 'background', '#123456');
+    expect(screen.queryByTestId('style-error')).not.toBeNull();
+    await user.selectOptions(select('one'), 'b');
+    expect(screen.queryByTestId('style-error')).toBeNull();
   });
 
   it('shows the sentence above the style section when a write passes 64 combinations', async () => {

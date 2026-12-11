@@ -5,6 +5,7 @@
 // the IR's: a refused op is reported, never checked again here.
 import {
   collectSubtree,
+  findInstances,
   isVariantValue,
   OpError,
   planRenameVariant,
@@ -67,6 +68,10 @@ export const addOptionOp = (
 ): SetComponentOp =>
   mapAxis(component, axis, (def) => ({ ...def, options: [...def.options, option] }));
 
+/** The default of `def` once `option` is removed: the first option left when it was the default. */
+const defaultWithout = (def: VariantDef, option: string): string =>
+  def.default === option ? (def.options.find((each) => each !== option) ?? '') : def.default;
+
 /**
  * Removes `option` from axis `axis`; when it was the default, the first
  * option left becomes the default. The IR drops its node styles and the
@@ -77,10 +82,11 @@ export const removeOptionOp = (
   axis: string,
   option: string,
 ): SetComponentOp =>
-  mapAxis(component, axis, (def) => {
-    const options = def.options.filter((each) => each !== option);
-    return { ...def, options, default: def.default === option ? (options[0] ?? '') : def.default };
-  });
+  mapAxis(component, axis, (def) => ({
+    ...def,
+    options: def.options.filter((each) => each !== option),
+    default: defaultWithout(def, option),
+  }));
 
 /** Makes `option` the default of axis `axis`. */
 export const setDefaultOp = (
@@ -106,6 +112,11 @@ export interface VariantRemoval {
   styles: number;
   /** The instances whose chosen value goes, in document order, each with that value. */
   instances: Override[];
+  /**
+   * Removing the default option: the option that becomes the default, and
+   * how many instances choose no option of their own (they change with it).
+   */
+  defaultChange?: { to: string; instances: number };
 }
 
 /** What removing axis `axis` (or only its `option`) of `component` would erase from `doc`. */
@@ -122,10 +133,20 @@ export function variantRemoval(
     const layers = node.variantStyles?.[axis] ?? {};
     styles += Object.keys(layers).filter((each) => option === undefined || each === option).length;
   }
+  const chosen = (props: Record<string, unknown>): unknown =>
+    Object.hasOwn(props, axis) ? props[axis] : undefined;
   const instances = instancesWith(doc, component.id, axis, (props) =>
-    option === undefined ? isVariantValue(def, props[axis]) : props[axis] === option,
+    option === undefined ? isVariantValue(def, chosen(props)) : chosen(props) === option,
   );
-  return { styles, instances };
+  if (option === undefined || def.default !== option) return { styles, instances };
+  const unchosen = findInstances(doc, component.id).filter(
+    (id) => !isVariantValue(def, chosen(doc.nodes[id]?.props ?? {})),
+  ).length;
+  return {
+    styles,
+    instances,
+    defaultChange: { to: defaultWithout(def, option), instances: unchosen },
+  };
 }
 
 /** Names the IR refused: what the rules are, in Korean. */
