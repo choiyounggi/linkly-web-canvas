@@ -359,3 +359,89 @@ textarea.input {
   font-size: var(--font-size-xs);
   color: var(--color-text);
 }
+
+/* A refused style edit, above the style section. */
+.styleError {
+  margin: var(--space-2) var(--space-4) 0;
+  font-size: var(--font-size-sm);
+  color: #b42318;
+}
+
+/* A label read by screen readers only (the field beside it already shows what it is). */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One variant axis in the component panel: name, options, 옵션 추가, default, 축 빼기. */
+.variantAxis {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.optionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.optionRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.variantAdd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.variantAddFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+
+/* The 변형 row above the state tabs: one select per axis, then the write axis. */
+.variantTarget {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.radioRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: var(--font-size-sm);
+}
+
+.radioRow > legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.radioRow > label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 24px;
+}

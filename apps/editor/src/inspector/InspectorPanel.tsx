@@ -1,11 +1,11 @@
 // The property panel body: what the right panel shows for the current
 // selection. Every confirmed edit is one dispatch, so one undo step.
-import type { CanvasNode, NodeId, NodeKind, Op } from '@linkly/ir';
-import { useEffect, useId } from 'react';
+import type { CanvasNode, NodeId, NodeKind, Op, VariantDef } from '@linkly/ir';
+import { useEffect, useId, useState } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore } from '../canvas/canvasStore';
 import { extractDialogStore } from '../components/componentActions';
-import { extractBlockReason } from '../components/componentModel';
+import { errorText, extractBlockReason, type ErrorText } from '../components/componentModel';
 import { isEffectivelyLocked, nodeLabel } from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
@@ -19,7 +19,8 @@ import { LocalInstanceSection } from './LocalInstanceSection';
 import { parseText } from './parse';
 import { findManifest, PropsSection } from './PropsSection';
 import { StateTabs } from './StateTabs';
-import { StyleSection } from './StyleSection';
+import { StyleSection, type VariantEdit } from './StyleSection';
+import { VariantTargetBar } from './VariantTargetBar';
 import styles from './Inspector.module.css';
 
 const KIND_LABEL: Record<NodeKind, string> = {
@@ -102,11 +103,41 @@ function ExtractBar({ selected }: { selected: readonly NodeId[] }) {
   );
 }
 
+const NO_AXES: readonly VariantDef[] = [];
+
+export const VARIANT_BLOCKS_STATES = '상태와 변형은 함께 고칠 수 없습니다';
+
 function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonly NodeId[] }) {
   const textId = useId();
   const dispatchOps = useEditorStore((state) => state.dispatch);
   const breakpoint = useEditorStore((state) => state.breakpoint);
   const interactionState = useEditorStore((state) => state.interactionState);
+  /** The axes of the component whose original is shown (none on a page). */
+  const axes = useEditorStore((state) =>
+    state.surface.kind === 'component'
+      ? (state.doc.components[state.surface.id]?.variants ?? NO_AXES)
+      : NO_AXES,
+  );
+  const variantTarget = useEditorStore((state) => state.variantTarget);
+  const variantWriteAxis = useEditorStore((state) => state.variantWriteAxis);
+  const variant: VariantEdit | null =
+    variantTarget !== null && variantWriteAxis !== null && axes.length > 0
+      ? { variants: axes, choice: variantTarget, axis: variantWriteAxis }
+      : null;
+  /** Why the last style edit was refused (e.g. too many variant combinations on this node). */
+  const [styleFailure, setStyleFailure] = useState<ErrorText | null>(null);
+  // The refusal is about what the style section was editing: it goes when that changes.
+  const editing = [
+    JSON.stringify(variantTarget),
+    variantWriteAxis,
+    interactionState,
+    selected.join(' '),
+  ].join('|');
+  const [failureFor, setFailureFor] = useState(editing);
+  if (failureFor !== editing) {
+    setFailureFor(editing);
+    setStyleFailure(null);
+  }
   const setInteractionState = useEditorStore((state) => state.setInteractionState);
   const locked = useEditorStore((state) =>
     isEffectivelyLocked(state.doc.nodes, state.getParent, node.id),
@@ -131,16 +162,32 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
 
   const component =
     node.component?.source === 'pack' ? `${node.component.pack}/${node.component.name}` : undefined;
+  const styleDispatch = (op: Op) => {
+    const result = dispatchOps(op);
+    setStyleFailure(result.ok ? null : errorText(result.error, '스타일을 바꾸지 못했습니다'));
+  };
   const styleSection = (
-    <StyleSection
-      node={node}
-      breakpoint={breakpoint}
-      state={styleState}
-      inFreeParent={inFreeParent}
-      tokens={tokens}
-      dispatch={dispatch}
-    />
+    <>
+      {styleFailure !== null && (
+        <div role="alert" className={styles.styleError} data-testid="style-error">
+          {styleFailure.message}
+          {styleFailure.detail !== undefined && (
+            <span className={styles.hint}> {styleFailure.detail}</span>
+          )}
+        </div>
+      )}
+      <StyleSection
+        node={node}
+        breakpoint={breakpoint}
+        state={styleState}
+        variant={variant}
+        inFreeParent={inFreeParent}
+        tokens={tokens}
+        dispatch={styleDispatch}
+      />
+    </>
   );
+  const variantBar = axes.length > 0 && <VariantTargetBar axes={axes} />;
 
   return (
     <div className={styles.panel}>
@@ -186,13 +233,20 @@ function NodeInspector({ node, selected }: { node: CanvasNode; selected: readonl
       {(node.layout.mode !== 'none' || node.kind === 'frame') && (
         <LayoutSection node={node} breakpoint={breakpoint} tokens={tokens} dispatch={dispatch} />
       )}
+      {variantBar}
       {locked ? (
         styleSection
       ) : (
         <StateTabs
           value={styleState}
           onChange={setInteractionState}
-          blocked={breakpoint === 'desktop' ? null : '상태 스타일은 Desktop에서 고칩니다'}
+          blocked={
+            variant !== null
+              ? VARIANT_BLOCKS_STATES
+              : breakpoint === 'desktop'
+                ? null
+                : '상태 스타일은 Desktop에서 고칩니다'
+          }
         >
           {styleSection}
         </StateTabs>

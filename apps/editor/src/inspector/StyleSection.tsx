@@ -1,13 +1,17 @@
-import type {
-  Breakpoint,
-  CanvasDocument,
-  CanvasNode,
-  InteractionState,
-  Op,
-  Patch,
-  Style,
+import {
+  isVariantValue,
+  variantStyleOf,
+  type Breakpoint,
+  type CanvasDocument,
+  type CanvasNode,
+  type InteractionState,
+  type Op,
+  type Patch,
+  type Style,
+  type VariantDef,
 } from '@linkly/ir';
 import { effectiveStyle, stateStyle, stateStyleOp, styleOpAt } from '../model/nodeModel';
+import type { VariantTarget } from '../store';
 import { SelectField, ValueField, type Option, type TokenKind } from './fields';
 import { parseColor, parseNumber, parseSize, sameValue, type Parsed } from './parse';
 import styles from './Inspector.module.css';
@@ -88,10 +92,57 @@ const TEXT_ALIGN: SelectSpec = {
   ],
 };
 
+/** The variant a component original's node is edited in (desktop, no state). */
+export interface VariantEdit {
+  /** The component's axes, in order. */
+  variants: readonly VariantDef[];
+  /** The chosen options; an axis left out is shown in its default option. */
+  choice: VariantTarget;
+  /** The axis of `choice` whose option layer edits go into. */
+  axis: string;
+}
+
+/** The option `edit` draws on `axis`: the chosen one when valid, else the default (as the canvas does). */
+const optionOn = (edit: VariantEdit, axis: VariantDef): string => {
+  const value = Object.hasOwn(edit.choice, axis.name) ? edit.choice[axis.name] : undefined;
+  return isVariantValue(axis, value) ? value : axis.default;
+};
+
+/**
+ * The base style with the layer of every axis's option merged over it, in
+ * axis order (an axis not chosen: its default), as the canvas draws the
+ * original and as an instance choosing those options looks.
+ */
+export const variantEditStyle = (node: CanvasNode, edit: VariantEdit): Style =>
+  variantStyleOf(node, edit.variants, (axis) => optionOn(edit, axis));
+
+/**
+ * For each style key the layer of `edit.axis` cannot show because an axis
+ * after it (in axis order) sets that key in its option's layer to another
+ * value: the sentence naming the last such axis and option.
+ */
+function shadowNotes(node: CanvasNode, edit: VariantEdit): Map<StyleKey, string> {
+  const notes = new Map<StyleKey, string>();
+  const index = edit.variants.findIndex((axis) => axis.name === edit.axis);
+  const own = edit.variants[index];
+  if (own === undefined) return notes;
+  const written = node.variantStyles?.[own.name]?.[optionOn(edit, own)] ?? {};
+  for (const axis of edit.variants.slice(index + 1)) {
+    const option = optionOn(edit, axis);
+    const layer = node.variantStyles?.[axis.name]?.[option] ?? {};
+    for (const [key, value] of Object.entries(layer) as [StyleKey, unknown][]) {
+      if (written[key] !== undefined && sameValue(written[key], value)) continue;
+      notes.set(key, `다른 변형(${axis.name}=${option})이 이 값을 덮습니다`);
+    }
+  }
+  return notes;
+}
+
 export function StyleSection({
   node,
   breakpoint,
   state = null,
+  variant = null,
   inFreeParent,
   tokens,
   dispatch,
@@ -100,33 +151,62 @@ export function StyleSection({
   breakpoint: Breakpoint;
   /** The state tab: its layer is shown over the base style and edited. Desktop only. */
   state?: InteractionState | null;
+  /** The variant whose option layer is edited, over the base style. Never with a state. */
+  variant?: VariantEdit | null;
   /** The parent places children by x / y. */
   inFreeParent: boolean;
   tokens: CanvasDocument['tokens'];
   dispatch: (op: Op) => void;
 }) {
-  const style = state === null ? effectiveStyle(node, breakpoint) : stateStyle(node, state);
+  const option =
+    variant !== null && Object.hasOwn(variant.choice, variant.axis)
+      ? variant.choice[variant.axis]
+      : undefined;
+  const shadowed = variant === null ? new Map<StyleKey, string>() : shadowNotes(node, variant);
+  const style =
+    variant !== null
+      ? variantEditStyle(node, variant)
+      : state === null
+        ? effectiveStyle(node, breakpoint)
+        : stateStyle(node, state);
   const layer =
-    state !== null
-      ? node.states?.[state]
-      : breakpoint === 'desktop'
-        ? undefined
-        : node.responsive?.[breakpoint];
-  const opFor = (patch: Patch<Style>) =>
-    state === null ? styleOpAt(node.id, breakpoint, patch) : stateStyleOp(node.id, state, patch);
+    variant !== null && option !== undefined
+      ? node.variantStyles?.[variant.axis]?.[option]
+      : state !== null
+        ? node.states?.[state]
+        : breakpoint === 'desktop'
+          ? undefined
+          : node.responsive?.[breakpoint];
+  const opFor = (patch: Patch<Style>): Op =>
+    variant !== null && option !== undefined
+      ? { t: 'setStyle', id: node.id, variant: { axis: variant.axis, option }, patch }
+      : state === null
+        ? styleOpAt(node.id, breakpoint, patch)
+        : stateStyleOp(node.id, state, patch);
+  /** A layer of its own over the base style (state or variant): marked 덮어씀. */
+  const layered = state !== null || variant !== null;
   const set = (key: StyleKey, value: unknown) => {
     if (sameValue(value, style[key])) return;
     dispatch(opFor({ [key]: value } as Patch<Style>));
   };
-  /** Marks a field whose value comes from this breakpoint's or state's own layer, with its reset. */
-  const override = (key: StyleKey) =>
-    layer?.[key] === undefined
-      ? {}
-      : {
-          overridden: true,
-          onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
-          ...(state !== null && { overrideNote: '덮어씀' }),
-        };
+  /**
+   * Marks a field whose value comes from this breakpoint's, state's or
+   * option's own layer, with its reset; and one whose option value another
+   * variant wins over.
+   */
+  const override = (key: StyleKey) => ({
+    ...(layer?.[key] !== undefined && {
+      overridden: true,
+      onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
+      ...(layered && { overrideNote: '덮어씀' }),
+    }),
+    ...(shadowed.has(key) && { note: shadowed.get(key) as string }),
+  });
+  /** Where a typed value goes: a value not confirmed when this changes goes to the old one. */
+  const target =
+    variant !== null && option !== undefined
+      ? `variant:${variant.axis}:${option}`
+      : (state ?? breakpoint);
 
   const textField = (spec: TextSpec) => (
     <ValueField
@@ -137,9 +217,9 @@ export function StyleSection({
       parse={spec.parse}
       tokens={tokens}
       onChange={(value) => set(spec.key, value)}
-      target={state ?? breakpoint}
-      // On a state tab a binding shown from the base style cannot be removed from here.
-      bindReadOnly={state !== null && layer?.[spec.key] === undefined}
+      target={target}
+      // On a state tab or a variant a binding shown from the base style cannot be removed from here.
+      bindReadOnly={layered && layer?.[spec.key] === undefined}
       {...(spec.tokenKind !== undefined && { tokenKind: spec.tokenKind })}
       {...override(spec.key)}
     />

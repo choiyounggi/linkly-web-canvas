@@ -383,6 +383,10 @@ const OP_ERROR_TEXT: Partial<Record<OpErrorCode, string>> = {
   PROP_TARGET_IN_USE: '다른 컴포넌트가 밖으로 내보낸 값을 담은 노드는 옮길 수 없습니다',
   UNKNOWN_INSTANCE_PROP: '컴포넌트가 내보내지 않은 값은 고칠 수 없습니다',
   HAS_VARIANT_STYLES: '변형별 스타일이 있는 노드는 새 컴포넌트로 묶을 수 없습니다',
+  UNKNOWN_VARIANT: '컴포넌트에 없는 변형입니다',
+  UNKNOWN_VARIANT_VALUE: '컴포넌트에 없는 변형 옵션은 고를 수 없습니다',
+  TOO_MANY_VARIANT_COMBINATIONS:
+    '한 요소에 스타일을 준 축들의 옵션 조합이 64개를 넘습니다. 다른 축의 변형 스타일을 줄이세요',
 };
 
 /** The Korean sentence for `error`; `fallback` with the raw message for anything else. */

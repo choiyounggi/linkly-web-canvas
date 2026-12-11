@@ -41,6 +41,7 @@ const EDITOR_CASES = [
   [{ type: 'startTextEdit', id: 'n1' }, 'id'],
   [{ type: 'cancelTextEdit' }, 'type'],
   [{ type: 'forceState', id: 'n1', state: 'hover' }, 'state'],
+  [{ type: 'previewVariant', choice: { size: 'lg' } }, 'choice'],
 ] as const;
 
 const RUNTIME_CASES = [
@@ -292,6 +293,32 @@ describe('forceState messages', () => {
         bp: 'tablet',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('previewVariant messages', () => {
+  const preview = (choice: unknown, extra: Record<string, unknown> = {}) =>
+    editorMessageSchema.safeParse({ ...ENVELOPE, type: 'previewVariant', choice, ...extra })
+      .success;
+
+  it('accepts options by axis, and an empty choice', () => {
+    expect(preview({ size: 'lg', tone: 'dark' })).toBe(true);
+    expect(preview({})).toBe(true);
+  });
+
+  it('accepts null (the base style)', () => {
+    expect(preview(null)).toBe(true);
+  });
+
+  it('rejects a missing choice, a non-string option, empty names and unknown fields', () => {
+    expect(editorMessageSchema.safeParse({ ...ENVELOPE, type: 'previewVariant' }).success).toBe(
+      false,
+    );
+    expect(preview({ size: 2 })).toBe(false);
+    expect(preview({ size: '' })).toBe(false);
+    expect(preview({ '': 'lg' })).toBe(false);
+    expect(preview(['lg'])).toBe(false);
+    expect(preview({ size: 'lg' }, { componentId: 'tag' })).toBe(false);
   });
 });
 

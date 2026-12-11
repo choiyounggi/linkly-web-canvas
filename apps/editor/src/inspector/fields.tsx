@@ -18,6 +18,8 @@ interface FieldProps {
   onReset?: () => void;
   /** Shown beside the label of an overridden field, e.g. 덮어씀. */
   overrideNote?: string;
+  /** One line under the control, e.g. that another layer wins over this value. */
+  note?: string;
   children: ReactNode;
 }
 
@@ -28,6 +30,7 @@ export function Field({
   overridden = false,
   onReset,
   overrideNote,
+  note,
   children,
 }: FieldProps) {
   const disabled = !useEditingAllowed();
@@ -64,6 +67,11 @@ export function Field({
         )}
       </div>
       {children}
+      {note !== undefined && (
+        <p className={styles.hint} data-testid="field-note">
+          {note}
+        </p>
+      )}
     </div>
   );
 }
@@ -82,6 +90,7 @@ interface SelectFieldProps {
   overridden?: boolean;
   onReset?: () => void;
   overrideNote?: string;
+  note?: string;
 }
 
 /** A select that edits on change. A value outside `options` shows as an empty choice. */
@@ -304,6 +313,8 @@ interface ValueFieldProps<T> {
   target?: string;
   /** A data binding is shown without 연결 해제 (it lives in a layer this field does not edit). */
   bindReadOnly?: boolean;
+  /** One line under the field; see Field. */
+  note?: string;
 }
 
 /**
@@ -324,12 +335,14 @@ export function ValueField<T>({
   overrideNote,
   target,
   bindReadOnly = false,
+  note,
 }: ValueFieldProps<T>) {
   const id = useId();
   const resetProps = {
     ...(overridden !== undefined && { overridden }),
     ...(onReset && { onReset }),
     ...(overrideNote !== undefined && { overrideNote }),
+    ...(note !== undefined && { note }),
   };
 
   if (isBind(value)) {

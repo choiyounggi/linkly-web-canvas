@@ -8,7 +8,7 @@ import {
 import { createEditorStore, type EditorStore } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
 import { createCanvasStore, type CanvasStore } from './canvasStore';
-import { componentDocument } from './componentTestDocument';
+import { componentDocument, variantDocument } from './componentTestDocument';
 import { createRuntimeBridge, type RuntimeBridge } from './runtimeBridge';
 
 const PALETTE = [
@@ -383,6 +383,67 @@ describe('the root follows the surface', () => {
     expect(removed.ok).toBe(true);
     expect(store.getState().surface).toEqual({ kind: 'page' });
     expect(posted.at(-1)).toEqual(message({ type: 'setRoot', rootId: 'root' }));
+  });
+});
+
+describe('variant preview (previewVariant)', () => {
+  const ROW = { kind: 'component', id: 'cmp_row' } as const;
+  const previews = () => posted.filter((m) => m.type === 'previewVariant').map((m) => m['choice']);
+
+  beforeEach(() => {
+    store.getState().loadDocument(variantDocument());
+  });
+
+  it('sends the target on the original, then null when every variant is chosen again', () => {
+    ready();
+    store.getState().setSurface(ROW);
+    store.getState().setVariantTarget('size', 'lg');
+    store.getState().setVariantTarget('tone', 'dark');
+    store.getState().setVariantTarget('size', null);
+    store.getState().setVariantTarget('tone', null);
+    expect(previews()).toEqual([
+      { size: 'lg' },
+      { size: 'lg', tone: 'dark' },
+      { tone: 'dark' },
+      null,
+    ]);
+  });
+
+  it('sends null on going back to the page, after the root', () => {
+    ready();
+    store.getState().setSurface(ROW);
+    store.getState().setVariantTarget('size', 'sm');
+    posted = [];
+    store.getState().setSurface({ kind: 'page' });
+    expect(types()).toEqual(['setRoot', 'previewVariant']);
+    expect(previews()).toEqual([null]);
+  });
+
+  it('sends the renamed-away option drop after the ops, and nothing for unrelated edits', () => {
+    ready();
+    store.getState().setSurface(ROW);
+    store.getState().setVariantTarget('size', 'lg');
+    store.getState().setVariantTarget('tone', 'dark');
+    posted = [];
+    store.getState().dispatch({ t: 'setText', id: 'name', text: 'Zed' });
+    expect(types()).toEqual(['applyOps']);
+    const variants = store.getState().doc.components['cmp_row']!.variants!;
+    store.getState().dispatch({
+      t: 'setComponent',
+      id: 'cmp_row',
+      patch: { variants: variants.filter((axis) => axis.name !== 'tone') },
+    });
+    expect(types()).toEqual(['applyOps', 'applyOps', 'previewVariant']);
+    expect(previews()).toEqual([{ size: 'lg' }]);
+  });
+
+  it('sends nothing before ready, and the target again to a runtime that restarts', () => {
+    store.getState().setSurface(ROW);
+    store.getState().setVariantTarget('size', 'lg');
+    expect(previews()).toEqual([]);
+    ready();
+    ready();
+    expect(previews()).toEqual([{ size: 'lg' }, { size: 'lg' }]);
   });
 });
 

@@ -92,11 +92,17 @@ function places(doc: CanvasDocument): Map<NodeId, string> {
   return out;
 }
 
-/** The instances of `componentId` that override prop `name`, in document order. */
-export function overridesOf(doc: CanvasDocument, componentId: string, name: string): Override[] {
-  const ids = findInstances(doc, componentId).filter((id) =>
-    Object.hasOwn(doc.nodes[id]?.props ?? {}, name),
-  );
+/**
+ * The instances of `componentId` whose props `has` holds for, in document
+ * order, each with its value of prop `name`.
+ */
+export function instancesWith(
+  doc: CanvasDocument,
+  componentId: string,
+  name: string,
+  has: (props: Record<string, unknown>) => boolean,
+): Override[] {
+  const ids = findInstances(doc, componentId).filter((id) => has(doc.nodes[id]?.props ?? {}));
   if (ids.length === 0) return [];
   const where = places(doc);
   return ids.map((id) => {
@@ -109,6 +115,10 @@ export function overridesOf(doc: CanvasDocument, componentId: string, name: stri
     };
   });
 }
+
+/** The instances of `componentId` that override prop `name`, in document order. */
+export const overridesOf = (doc: CanvasDocument, componentId: string, name: string): Override[] =>
+  instancesWith(doc, componentId, name, (props) => Object.hasOwn(props, name));
 
 /** How many overrides the confirmation lists before "외 N곳". */
 export const OVERRIDE_LIST_MAX = 20;

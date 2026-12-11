@@ -1,6 +1,6 @@
 import type { PaletteEntry } from '@linkly/canvas-runtime/protocol';
 import type { CanvasDocument, CanvasNode, Op } from '@linkly/ir';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
@@ -183,6 +183,59 @@ describe('local instance section', () => {
     expect(screen.getByText('밖에서 바꿀 수 있는 값이 없습니다')).toBeTruthy();
     act(() => selectionStore.getState().select(['ghost']));
     expect(screen.getByTestId('inspector-props-unknown').textContent).toContain('c_gone');
+  });
+});
+
+describe('variant values', () => {
+  /** makeDoc with UserRow's axis size (sm, md, lg; default md); inst1 chooses lg. */
+  const withSize = (): CanvasDocument => {
+    const doc = makeDoc();
+    doc.components['c_row'] = {
+      ...doc.components['c_row']!,
+      variants: [{ name: 'size', options: ['sm', 'md', 'lg'], default: 'md' }],
+    };
+    doc.nodes['inst1'] = { ...doc.nodes['inst1']!, props: { title: 'Over', size: 'lg' } };
+    return doc;
+  };
+  const sizeSelect = () =>
+    within(fieldEl('variant.size')).getByLabelText<HTMLSelectElement>('size');
+
+  it('shows the chosen option, and 기본(<default>) for an instance without one', () => {
+    setup({ doc: withSize() });
+    expect(sizeSelect().value).toBe('lg');
+    expect([...sizeSelect().options].map((option) => option.text)).toEqual([
+      '기본(md)',
+      'sm',
+      'md',
+      'lg',
+    ]);
+    act(() => selectionStore.getState().select(['inst2']));
+    expect(sizeSelect().value).toBe('');
+  });
+
+  it('sets the value with setProps, and removes it with null for the default', async () => {
+    const { dispatch, store, user } = setup({ doc: withSize() });
+    await user.selectOptions(sizeSelect(), 'sm');
+    await user.selectOptions(sizeSelect(), '');
+    expect(ops(dispatch)).toEqual([
+      { t: 'setProps', id: 'inst1', patch: { size: 'sm' } },
+      { t: 'setProps', id: 'inst1', patch: { size: null } },
+    ]);
+    expect(store.getState().doc.nodes['inst1']!.props).toEqual({ title: 'Over' });
+  });
+
+  it('is off for a locked instance and while loading; no select without axes', () => {
+    setup({ doc: withSize(), select: ['lockedInst'] });
+    expect(sizeSelect().disabled).toBe(true);
+    expect(sizeSelect().title).toBe('잠긴 인스턴스입니다');
+    act(() => selectionStore.getState().select(['inst2']));
+    expect(sizeSelect().disabled).toBe(false);
+    cleanup();
+    setup({ doc: withSize(), allowed: false });
+    expect(sizeSelect().disabled).toBe(true);
+    cleanup();
+    setup();
+    expect(screen.queryByTestId('instance-variants')).toBeNull();
   });
 });
 

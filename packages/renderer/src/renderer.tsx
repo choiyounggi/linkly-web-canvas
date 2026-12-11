@@ -18,7 +18,7 @@ import {
   useRenderer,
   type ForcedState,
 } from './context';
-import { createCssCache, type NodeError } from './css';
+import { createCssCache, type NodeError, type VariantChoice } from './css';
 import { NodeView } from './node-view';
 import type { DocumentSource } from './source';
 import type { ResolveBinding } from './values';
@@ -39,19 +39,33 @@ export interface CanvasRendererProps {
    * Ignored while the node is not drawn or sits inside a local instance.
    */
   forcedState?: ForcedState | null;
+  /**
+   * When `rootId` is a local component's root: draws that original with these
+   * options (an axis left out, or given an option it lacks, uses its default),
+   * as an instance choosing them looks. null: its base style.
+   */
+  variantPreview?: VariantChoice | null;
 }
 
 const noBinding: ResolveBinding = () => undefined;
 
 /** The single `<style>` for the canvas. Re-renders on every document change, not NodeViews. */
-function StyleSheet({ rootId, extraCss }: { rootId: NodeId; extraCss: string }) {
+function StyleSheet({
+  rootId,
+  extraCss,
+  preview,
+}: {
+  rootId: NodeId;
+  extraCss: string;
+  preview: VariantChoice | null;
+}) {
   const { subscribe, getDocument, report } = useRenderer();
   const doc = useSyncExternalStore(subscribe, getDocument, getDocument);
   const [cache] = useState(createCssCache);
   const [reported] = useState(() => new WeakSet<NodeError>());
   const { css, errors } = useMemo(
-    () => cache.build(doc, rootId, extraCss),
-    [cache, doc, rootId, extraCss],
+    () => cache.build(doc, rootId, extraCss, preview),
+    [cache, doc, rootId, extraCss, preview],
   );
   useEffect(() => {
     // A cached error keeps its object, so each failure is reported once.
@@ -72,6 +86,7 @@ export function CanvasRenderer({
   resolveBinding = noBinding,
   onNodeError,
   forcedState = null,
+  variantPreview = null,
 }: CanvasRendererProps) {
   const [forced] = useState(() => createForcedStateStore(forcedState));
   // Re-renders only the nodes that gain or lose the attribute.
@@ -100,7 +115,7 @@ export function CanvasRenderer({
     <RendererContext.Provider value={context}>
       <BindingContext.Provider value={resolveBinding}>
         <ForcedStateContext.Provider value={forced}>
-          <StyleSheet rootId={rootId} extraCss={extraCss} />
+          <StyleSheet rootId={rootId} extraCss={extraCss} preview={variantPreview} />
           <NodeView id={rootId} />
         </ForcedStateContext.Provider>
       </BindingContext.Provider>

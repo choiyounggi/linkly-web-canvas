@@ -139,3 +139,75 @@ describe('variant styles on the canvas', () => {
     expect(styleText()).not.toContain('.lc-big .lc-t-root');
   });
 });
+
+describe('variant preview of the original', () => {
+  /** Tag with tone defaulting to its second option, so a default is not the first option. */
+  const darkDefault: ComponentDef = {
+    ...tag,
+    variants: [tag.variants![0]!, { name: 'tone', options: ['light', 'dark'], default: 'dark' }],
+  };
+  const drawnStyle = (el: HTMLElement | null) => {
+    const style = getComputedStyle(el as HTMLElement);
+    return [style.backgroundColor, style.paddingTop];
+  };
+
+  it('draws the chosen option, and the default (not the first option) of an axis left out', () => {
+    const { el } = renderCanvas(tagDoc(darkDefault), {
+      rootId: 't-root',
+      variantPreview: { size: 'lg' },
+    });
+    expect(drawnStyle(el('t-root'))).toEqual(['rgb(0, 0, 0)', '20px']);
+  });
+
+  it('draws the base style for null, and the default for an option the axis lacks', () => {
+    const base = renderCanvas(tagDoc(darkDefault), { rootId: 't-root', variantPreview: null });
+    expect(drawnStyle(base.el('t-root'))).toEqual(['rgb(255, 255, 255)', '2px']);
+    cleanup();
+    const unknown = renderCanvas(tagDoc(), {
+      rootId: 't-root',
+      variantPreview: { size: 'xl', shape: 'round' },
+    });
+    expect(drawnStyle(unknown.el('t-root'))).toEqual(['rgb(255, 255, 255)', '2px']);
+  });
+
+  it('keeps the preview across document changes and follows the new styles', () => {
+    const { el, apply } = renderCanvas(tagDoc(), {
+      rootId: 't-root',
+      variantPreview: { size: 'lg', tone: 'dark' },
+    });
+    apply([{ t: 'setStyle', id: 't-root', patch: { paddingTop: 4 } }]);
+    expect(drawnStyle(el('t-root'))).toEqual(['rgb(0, 0, 0)', '20px']);
+    apply([
+      {
+        t: 'setStyle',
+        id: 't-root',
+        variant: { axis: 'tone', option: 'dark' },
+        patch: { background: 'rgb(1, 2, 3)' },
+      },
+    ]);
+    expect(drawnStyle(el('t-root'))).toEqual(['rgb(1, 2, 3)', '20px']);
+  });
+
+  it('adds preview rules only for a component root, marked for forced states', () => {
+    const doc = tagDoc();
+    const cache = createCssCache();
+    const page = cache.build(doc, 'root', '').css;
+    expect(cache.build(doc, 'root', '', { size: 'lg' }).css).toBe(page);
+    const original = cache.build(doc, 't-root', '', { size: 'lg' }).css;
+    expect(original).toContain('padding-top: 20px');
+    expect(original).not.toContain('.lc-big .lc-t-root');
+    const hovered = createCssCache().build(
+      {
+        ...doc,
+        nodes: {
+          ...doc.nodes,
+          't-root': { ...(doc.nodes['t-root'] as CanvasNode), states: { hover: { opacity: 0.5 } } },
+        },
+      },
+      't-root',
+      '',
+      { size: 'lg' },
+    ).css;
+    expect(hovered.split('[data-lc-force="hover"]').length).toBeGreaterThan(2);
+  });
+});

@@ -28,6 +28,7 @@ import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CommitInput } from './CommitInput';
 import type { Parsed } from './parse';
+import { VariantSection } from './VariantSection';
 import styles from './Inspector.module.css';
 
 const checked = (error: string | null, value: string): Parsed<string> =>
@@ -100,6 +101,7 @@ export function ComponentPanel({ componentId }: { componentId: string }) {
       </p>
       <ExposedList component={component} send={send} />
       <ExposeMore component={component} send={send} />
+      <VariantSection component={component} />
       <div className={styles.actionRow}>
         <button
           type="button"

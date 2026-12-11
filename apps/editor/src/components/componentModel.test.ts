@@ -447,6 +447,18 @@ describe('errorText', () => {
     expect(errorText(new OpError('PROP_TARGET_IN_USE', 'x'), 'f').message).toMatch(/옮길 수 없/);
   });
 
+  it('has a Korean sentence, without the raw message, for each variant error code', () => {
+    expect(errorText(new OpError('UNKNOWN_VARIANT', 'x'), 'f')).toEqual({
+      message: '컴포넌트에 없는 변형입니다',
+    });
+    expect(errorText(new OpError('UNKNOWN_VARIANT_VALUE', 'x'), 'f')).toEqual({
+      message: '컴포넌트에 없는 변형 옵션은 고를 수 없습니다',
+    });
+    expect(errorText(new OpError('TOO_MANY_VARIANT_COMBINATIONS', 'x'), 'f').message).toMatch(
+      /^한 요소에 스타일을 준 축들의 옵션 조합이 64개를 넘습니다/,
+    );
+  });
+
   it('falls back with the raw message for other errors and non-errors', () => {
     expect(
       errorText(new OpError('INVALID_OP', 'bad prop'), '컴포넌트를 만들지 못했습니다'),
