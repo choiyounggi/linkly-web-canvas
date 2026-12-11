@@ -838,9 +838,15 @@ function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
   if (op.patch.props !== undefined || op.patch.variants !== undefined) {
     const kept = new Set(next.props.map((prop) => prop.name));
     const axes = new Map(variants.map((axis) => [axis.name, axis]));
+    // An axis that goes away takes its values with it, even when a new
+    // exposed prop has its name: the old option is not that prop's value.
+    const gone = new Set(
+      (component.variants ?? []).map((axis) => axis.name).filter((name) => !axes.has(name)),
+    );
     const keeps = ([key, value]: [string, unknown]): boolean => {
       const axis = axes.get(key);
-      return kept.has(key) || (axis !== undefined && isVariantValue(axis, value));
+      if (axis !== undefined) return isVariantValue(axis, value);
+      return kept.has(key) && !gone.has(key);
     };
     for (const id of findInstances(doc, op.id)) {
       const props = (doc.nodes[id] as CanvasNode).props;

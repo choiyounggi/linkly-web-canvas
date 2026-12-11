@@ -6,11 +6,13 @@ import { resolveInstance } from './components';
 import { tokenUsages } from './document';
 import { OpError } from './errors';
 import { createSequentialIdGenerator, type IdGenerator } from './id';
+import { isValidPropName } from './names';
 import { applyOp, applyOps } from './ops';
-import { planDetachInstance, planExtractComponent } from './plans';
+import { planDetachInstance, planExtractComponent, planRenameVariant } from './plans';
 import { deepFreeze, node, sampleDocument } from './test-helpers';
 import type { CanvasDocument, CanvasNode, ComponentDef, Op, VariantDef } from './types';
 import { parseDocument, validateDocument } from './validate';
+import { chosenOption } from './variants';
 
 const SIZE: VariantDef = { name: 'size', options: ['sm', 'md', 'lg'], default: 'md' };
 const TONE: VariantDef = { name: 'tone', options: ['light', 'dark'], default: 'light' };
@@ -130,6 +132,20 @@ describe('variant axis definitions', () => {
     const op = addButton({ variants: [axis] }, plainNodes());
     expect(codeOf(() => applyOp(sampleDocument(), op))).toBe('INVALID_OP');
   });
+
+  it.each(['children', 'className', 'style'])(
+    'refuses %s as an axis name and as an exposed prop name with INVALID_OP',
+    (name) => {
+      const axis = { ...SIZE, name };
+      const add = addButton({ props: [], variants: [axis] }, plainNodes());
+      expect(codeOf(() => applyOp(sampleDocument(), add))).toBe('INVALID_OP');
+      const props = [{ name, target: { node: 'b_label', field: 'text' as const } }];
+      const expose: Op = { t: 'setComponent', id: 'btn', patch: { props } };
+      expect(codeOf(() => applyOp(withButton(), expose))).toBe('INVALID_OP');
+      expect(isValidPropName(name)).toBe(false);
+      expect(isValidPropName(`${name}Text`)).toBe(true);
+    },
+  );
 
   it('refuses a fourth axis', () => {
     const axes = ['a', 'b', 'c', 'd'].map((name) => ({ name, options: ['x', 'y'], default: 'x' }));
@@ -359,6 +375,22 @@ describe('setComponent and variant cleanup', () => {
     expect(applyOp(next, inverse).doc).toStrictEqual(doc);
   });
 
+  it('drops a removed axis value even when a new exposed prop takes its name; undo restores it', () => {
+    const labelAxis: VariantDef = { name: 'label', options: ['sm', 'md'], default: 'md' };
+    const doc = applyOps(sampleDocument(), [
+      addButton({ props: [], variants: [labelAxis] }, plainNodes()),
+      { t: 'insert', parent: 'free', index: 0, nodes: [instance('i_x', { label: 'sm' })] },
+    ]).doc;
+    const swap: Op = { t: 'setComponent', id: 'btn', patch: { props: BUTTON.props, variants: [] } };
+    const { doc: next, inverse } = applyOp(doc, swap);
+    expect(next.nodes['i_x']?.props).toEqual({});
+    expect(validateDocument(next)).toEqual([]);
+    expect(applyOp(next, inverse).doc.nodes['i_x']?.props).toEqual({ label: 'sm' });
+    expect(applyOp(next, inverse).doc).toStrictEqual(doc);
+    const given = applyOp(doc, { ...swap, instanceProps: { i_x: { label: 'Hi' } } }).doc;
+    expect(given.nodes['i_x']?.props).toEqual({ label: 'Hi' });
+  });
+
   it('changing only a default removes nothing', () => {
     const doc = withButton();
     const next = roundTrip(doc, setVariants([{ ...SIZE, default: 'lg' }, TONE]));
@@ -510,6 +542,27 @@ describe('resolveInstance with variants', () => {
   });
 });
 
+describe('chosenOption', () => {
+  it('uses a value that is one of the axis options', () => {
+    expect(chosenOption(SIZE, { size: 'lg' })).toBe('lg');
+  });
+
+  it.each<[string, unknown]>([
+    ['a number', 1],
+    ['null', null],
+    ["another axis's option", 'dark'],
+    ['an object', { token: 'sm' }],
+    ['an option in another case', 'SM'],
+  ])('falls back to the default for %s', (_, value) => {
+    expect(chosenOption(SIZE, { size: value })).toBe('md');
+  });
+
+  it('falls back to the default when the instance has no value', () => {
+    expect(chosenOption(SIZE, {})).toBe('md');
+    expect(chosenOption(SIZE, { tone: 'sm' })).toBe('md');
+  });
+});
+
 let plans = 0;
 const freshIds = (): IdGenerator => {
   const tag = `v${plans++}`;
@@ -541,6 +594,185 @@ describe('planDetachInstance with variants', () => {
       { t: 'insert' }
     >;
     expect(insert.nodes[0]?.style).toEqual({ background: '#fff', paddingTop: 12 });
+  });
+
+  it("keeps the instance's own variant styles (the outer component's axes) on the copy root", () => {
+    const doc = deepFreeze(withCard());
+    const ops = planDetachInstance(doc, { id: 'c_btn', newId: freshIds() });
+    const { doc: next, inverses } = applyOps(doc, ops);
+    expect(validateDocument(next)).toEqual([]);
+    const copyRoot = (ops[1] as Extract<Op, { t: 'insert' }>).nodes[0] as CanvasNode;
+    expect(next.nodes[copyRoot.id]?.variantStyles).toEqual({ size: { lg: { width: 200 } } });
+    expect(next.nodes['c_root']?.children).toEqual([copyRoot.id]);
+    expect(resolveInstance(next, 'i_card').nodes[copyRoot.id]?.style.width).toBe(200);
+    expect(applyOps(next, inverses).doc).toStrictEqual(doc);
+  });
+});
+
+/**
+ * withButton + component `card` (Card, axis size like Button's): c_root
+ * holds c_btn, an instance of Button with variant styles on Card's size
+ * (lg: width 200); instance i_card (size lg) in `free`.
+ */
+function withCard(): CanvasDocument {
+  const card: ComponentDef = {
+    id: 'card',
+    name: 'Card',
+    root: 'c_root',
+    props: [],
+    variants: [SIZE],
+  };
+  return applyOps(withButton(), [
+    {
+      t: 'addComponent',
+      component: card,
+      nodes: [
+        node('c_root', { children: ['c_btn'] }),
+        { ...instance('c_btn'), variantStyles: { size: { lg: { width: 200 } } } },
+      ],
+    },
+    {
+      t: 'insert',
+      parent: 'free',
+      index: 0,
+      nodes: [
+        node('i_card', {
+          kind: 'instance',
+          component: { source: 'local', id: 'card' },
+          layout: { mode: 'none' },
+          props: { size: 'lg' },
+        }),
+      ],
+    },
+  ]).doc;
+}
+
+/** resolveInstance's nodes without variantStyles, which a rename changes by design. */
+const resolvedWithoutVariantStyles = (doc: CanvasDocument, id: string): CanvasNode[] =>
+  Object.values(resolveInstance(doc, id).nodes).map((resolved) => {
+    const copy = { ...resolved };
+    delete copy.variantStyles;
+    return copy;
+  });
+
+describe('planRenameVariant', () => {
+  it('renames an axis with its node styles and instance values; undo restores it', () => {
+    const doc = deepFreeze(withButton());
+    const ops = planRenameVariant(doc, 'btn', { axis: 'size', to: 'scale' });
+    expect(ops).toHaveLength(1);
+    expect(ops[0]?.t).toBe('setComponent');
+    const next = roundTrip(doc, ops[0] as Op);
+    expect(next.components['btn']?.variants).toEqual([{ ...SIZE, name: 'scale' }, TONE]);
+    expect(next.nodes['b_root']?.variantStyles).toEqual({
+      scale: { sm: { paddingTop: 4 }, lg: { paddingTop: 16 } },
+      tone: { dark: { background: '#000' } },
+    });
+    expect(next.nodes['i_sm']?.props).toEqual({ scale: 'sm', tone: 'dark' });
+    expect(next.nodes['i_plain']?.props).toEqual({});
+    for (const id of ['i_sm', 'i_plain']) {
+      expect(resolvedWithoutVariantStyles(next, id)).toEqual(resolvedWithoutVariantStyles(doc, id));
+    }
+  });
+
+  it('renames an option and its layers and instance values; undo restores it', () => {
+    const doc = deepFreeze(withButton());
+    const ops = planRenameVariant(doc, 'btn', { axis: 'size', option: 'sm', to: 'small' });
+    expect(ops).toHaveLength(1);
+    const next = roundTrip(doc, ops[0] as Op);
+    expect(next.components['btn']?.variants?.[0]).toEqual({
+      name: 'size',
+      options: ['small', 'md', 'lg'],
+      default: 'md',
+    });
+    expect(next.nodes['b_root']?.variantStyles?.['size']).toEqual({
+      small: { paddingTop: 4 },
+      lg: { paddingTop: 16 },
+    });
+    expect(next.nodes['i_sm']?.props).toEqual({ size: 'small', tone: 'dark' });
+    expect(resolvedWithoutVariantStyles(next, 'i_sm')).toEqual(
+      resolvedWithoutVariantStyles(doc, 'i_sm'),
+    );
+  });
+
+  it('renames the default option and the default with it', () => {
+    const doc = applyOp(withButton(), {
+      t: 'setProps',
+      id: 'i_plain',
+      patch: { tone: 'light' },
+    }).doc;
+    const ops = planRenameVariant(doc, 'btn', { axis: 'tone', option: 'light', to: 'bright' });
+    const next = roundTrip(doc, ops[0] as Op);
+    expect(next.components['btn']?.variants?.[1]).toEqual({
+      name: 'tone',
+      options: ['bright', 'dark'],
+      default: 'bright',
+    });
+    expect(next.nodes['i_plain']?.props).toEqual({ tone: 'bright' });
+    expect(next.nodes['i_sm']?.props).toEqual({ size: 'sm', tone: 'dark' });
+    for (const id of ['i_sm', 'i_plain']) {
+      expect(resolvedWithoutVariantStyles(next, id)).toEqual(resolvedWithoutVariantStyles(doc, id));
+    }
+  });
+
+  it("renames an axis in an inner instance's variant styles too", () => {
+    const doc = withCard();
+    const next = roundTrip(
+      doc,
+      planRenameVariant(doc, 'card', { axis: 'size', to: 'scale' })[0] as Op,
+    );
+    expect(next.nodes['c_btn']?.variantStyles).toEqual({ scale: { lg: { width: 200 } } });
+    expect(next.nodes['i_card']?.props).toEqual({ scale: 'lg' });
+    expect(resolvedWithoutVariantStyles(next, 'i_card')).toEqual(
+      resolvedWithoutVariantStyles(doc, 'i_card'),
+    );
+  });
+
+  it('allows the same name, and the same name in another case', () => {
+    const doc = withButton();
+    const same = planRenameVariant(doc, 'btn', { axis: 'size', to: 'size' });
+    expect(applyOps(doc, same).doc).toEqual(doc);
+    const axis = roundTrip(
+      doc,
+      planRenameVariant(doc, 'btn', { axis: 'size', to: 'Size' })[0] as Op,
+    );
+    expect(axis.nodes['i_sm']?.props).toEqual({ Size: 'sm', tone: 'dark' });
+    const option = roundTrip(
+      doc,
+      planRenameVariant(doc, 'btn', { axis: 'size', option: 'sm', to: 'SM' })[0] as Op,
+    );
+    expect(option.nodes['i_sm']?.props).toEqual({ size: 'SM', tone: 'dark' });
+    expect(resolvedWithoutVariantStyles(option, 'i_sm')).toEqual(
+      resolvedWithoutVariantStyles(doc, 'i_sm'),
+    );
+  });
+
+  it.each<[string, Parameters<typeof planRenameVariant>[2], string]>([
+    ['an axis to another axis name, case ignored', { axis: 'size', to: 'Tone' }, 'DUPLICATE_NAME'],
+    ['an axis to an exposed prop name', { axis: 'size', to: 'label' }, 'DUPLICATE_NAME'],
+    ['an axis to a reserved name', { axis: 'size', to: 'children' }, 'INVALID_OP'],
+    ['an axis to an empty name', { axis: 'size', to: '' }, 'INVALID_OP'],
+    [
+      'an option to another option, case ignored',
+      { axis: 'size', option: 'sm', to: 'LG' },
+      'INVALID_OP',
+    ],
+    ['an option to a bad option name', { axis: 'size', option: 'sm', to: 'x-l' }, 'INVALID_OP'],
+    ['an axis the component lacks', { axis: 'shape', to: 'form' }, 'UNKNOWN_VARIANT'],
+    ['an option the axis lacks', { axis: 'size', option: 'xl', to: 'huge' }, 'UNKNOWN_VARIANT'],
+  ])('refuses renaming %s', (_, rename, code) => {
+    const doc = deepFreeze(withButton());
+    expect(codeOf(() => planRenameVariant(doc, 'btn', rename))).toBe(code);
+  });
+
+  it('refuses a component that does not exist, or has no axes', () => {
+    const doc = withButton();
+    expect(codeOf(() => planRenameVariant(doc, 'nope', { axis: 'size', to: 'scale' }))).toBe(
+      'INVALID_OP',
+    );
+    const plain = applyOp(sampleDocument(), addButton({ variants: [] }, plainNodes())).doc;
+    expect(codeOf(() => planRenameVariant(plain, 'btn', { axis: 'size', to: 'scale' }))).toBe(
+      'UNKNOWN_VARIANT',
+    );
   });
 });
 

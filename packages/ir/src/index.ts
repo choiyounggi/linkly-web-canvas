@@ -43,8 +43,10 @@ export {
 export {
   planDetachInstance,
   planExtractComponent,
+  planRenameVariant,
   type DetachInstanceOptions,
   type ExtractComponentOptions,
+  type VariantRename,
 } from './plans';
 export {
   isValidHandlerName,

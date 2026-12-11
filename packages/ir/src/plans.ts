@@ -1,8 +1,14 @@
 // Extract and detach as plans: each returns plain ops (addComponent, remove,
 // insert, …) for the editor to dispatch as one undo step. Undo needs nothing
 // new because every op already has its inverse. A plan never changes `doc`.
-import { componentNamedLike, isComponentName, resolveInstance, walk } from './components';
-import { findParent, lookup, rootIds } from './document';
+import {
+  componentNamedLike,
+  findInstances,
+  isComponentName,
+  resolveInstance,
+  walk,
+} from './components';
+import { collectSubtree, findParent, lookup, rootIds } from './document';
 import { OpError } from './errors';
 import type { IdGenerator } from './id';
 import { applyOps } from './ops';
@@ -17,7 +23,10 @@ import type {
   PropField,
   ResponsiveBreakpoint,
   Style,
+  VariantDef,
+  VariantStyles,
 } from './types';
+import { isVariantValue } from './variants';
 
 export interface ExtractComponentOptions {
   /** Siblings under one parent, in any order (at least one). */
@@ -241,7 +250,8 @@ export function planExtractComponent(doc: CanvasDocument, opts: ExtractComponent
  * its chosen options (the axis default where it chose none) baked into each
  * node's style, without variantStyles; its root gets the
  * instance's x, y, width and height (those it sets), and the instance's meta,
- * responsive and state styles merged over its own. Local instances inside
+ * responsive and state styles merged over its own, and the instance's own
+ * variantStyles (on the axes of the component it sits in) unbaked. Local instances inside
  * the component stay instances: this detaches one level.
  *
  * Throws OpError: NODE_NOT_FOUND, INVALID_OP when `id` is not an instance of
@@ -283,6 +293,11 @@ export function planDetachInstance(doc: CanvasDocument, opts: DetachInstanceOpti
     }
     copy.states = states;
   }
+  // An instance inside another component's tree may have variant styles on
+  // that component's axes; the copy takes its place there, so it keeps them.
+  if (instance.variantStyles !== undefined) {
+    copy.variantStyles = JSON.parse(JSON.stringify(instance.variantStyles)) as VariantStyles;
+  }
   return checkApplies(doc, [
     { t: 'remove', id: opts.id },
     {
@@ -290,6 +305,87 @@ export function planDetachInstance(doc: CanvasDocument, opts: DetachInstanceOpti
       parent: parent.id,
       index: parent.children.indexOf(opts.id),
       nodes: [copy, ...rest],
+    },
+  ]);
+}
+
+/** Rename variant axis `axis` (`{ axis, to }`) or its option `option` (`{ axis, option, to }`). */
+export type VariantRename =
+  { axis: string; to: string } | { axis: string; option: string; to: string };
+
+/** `record` with key `from` renamed `to`, in the same key order. */
+const renameKey = <T>(record: Record<string, T>, from: string, to: string): Record<string, T> =>
+  Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key === from ? to : key, value]),
+  );
+
+/**
+ * One setComponent op that renames an axis of component `componentId`, or one
+ * of its options (the default too when it is that option). The node variant
+ * styles and instance values under the old name move to the new one, so
+ * every instance resolves as before, and the op's inverse undoes it all. The
+ * new name follows the axis rules; renaming to the same name, or to the same
+ * name in another case, is allowed.
+ *
+ * Throws OpError: INVALID_OP when the component does not exist or the new
+ * name breaks an axis rule (form, an option repeated with case ignored),
+ * UNKNOWN_VARIANT for an axis or option the component lacks, DUPLICATE_NAME
+ * when a new axis name is another axis's or an exposed prop's (case ignored).
+ */
+export function planRenameVariant(
+  doc: CanvasDocument,
+  componentId: string,
+  rename: VariantRename,
+): Op[] {
+  const component = lookup(doc.components, componentId);
+  if (component === undefined) {
+    throw new OpError('INVALID_OP', `component ${componentId} does not exist`);
+  }
+  const variants = component.variants ?? [];
+  const axis = variants.find((candidate) => candidate.name === rename.axis);
+  if (axis === undefined) {
+    throw new OpError('UNKNOWN_VARIANT', `component ${componentId} has no axis ${rename.axis}`);
+  }
+  const option = 'option' in rename ? rename.option : undefined;
+  if (option !== undefined && !axis.options.includes(option)) {
+    throw new OpError('UNKNOWN_VARIANT', `axis ${axis.name} has no option ${option}`);
+  }
+  const { to } = rename;
+  const renamed: VariantDef =
+    option === undefined
+      ? { ...axis, name: to }
+      : {
+          ...axis,
+          options: axis.options.map((candidate) => (candidate === option ? to : candidate)),
+          default: axis.default === option ? to : axis.default,
+        };
+
+  const variantStyles: Record<NodeId, VariantStyles> = {};
+  for (const node of collectSubtree(doc, component.root)) {
+    const styles = node.variantStyles;
+    const layers = styles === undefined ? undefined : lookup(styles, axis.name);
+    if (styles === undefined || layers === undefined) continue;
+    variantStyles[node.id] =
+      option === undefined
+        ? renameKey(styles, axis.name, to)
+        : { ...styles, [axis.name]: renameKey(layers, option, to) };
+  }
+  const instanceProps: Record<NodeId, Record<string, unknown>> = {};
+  for (const id of findInstances(doc, componentId)) {
+    const value = (doc.nodes[id] as CanvasNode).props[axis.name];
+    if (!isVariantValue(axis, value)) continue;
+    // setComponent drops the value under the old axis name; put it back under the new one.
+    if (option === undefined) instanceProps[id] = { [to]: value };
+    else if (value === option) instanceProps[id] = { [axis.name]: to };
+  }
+
+  return checkApplies(doc, [
+    {
+      t: 'setComponent',
+      id: componentId,
+      patch: { variants: variants.map((candidate) => (candidate === axis ? renamed : candidate)) },
+      ...(Object.keys(variantStyles).length === 0 ? {} : { variantStyles }),
+      ...(Object.keys(instanceProps).length === 0 ? {} : { instanceProps }),
     },
   ]);
 }

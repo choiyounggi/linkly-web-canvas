@@ -17,13 +17,17 @@ export function isValidHandlerName(name: string): boolean {
 
 /**
  * Names a component prop cannot take on top of the handler rules: React keeps
- * `key` and `ref` for itself, and generated code reads `props.<name>`, which
- * for an `Object.prototype` member gives the inherited value when the prop is
- * not passed. A literal list, so browser and server agree.
+ * `key` and `ref` for itself, generated components do not pass `children`,
+ * `className` or `style` through as plain values, and generated code reads
+ * `props.<name>`, which for an `Object.prototype` member gives the inherited
+ * value when the prop is not passed. A literal list, so browser and server agree.
  */
 const RESERVED_PROP_NAMES = new Set([
   'key',
   'ref',
+  'children',
+  'className',
+  'style',
   '__proto__',
   'prototype',
   'constructor',

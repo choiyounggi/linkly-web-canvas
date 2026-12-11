@@ -49,6 +49,7 @@ describe('@linkly/ir entry', () => {
         'parseDocument',
         'planDetachInstance',
         'planExtractComponent',
+        'planRenameVariant',
         'resolveInstance',
         'responsiveBreakpointSchema',
         'sizeSchema',
