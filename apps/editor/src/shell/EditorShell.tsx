@@ -24,7 +24,11 @@ import {
   usePersistenceState,
   type Persistence,
 } from '../persistence';
-import { bindSelectionToDocument, selectionStore } from '../selection/selectionStore';
+import {
+  bindInteractionStateToSelection,
+  bindSelectionToDocument,
+  selectionStore,
+} from '../selection/selectionStore';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { EditingAllowedContext, isEditingAllowed } from './editingAllowed';
@@ -62,6 +66,8 @@ export function EditorShell({
   const leftPanel = useRef<LeftPanelHandle>(null);
   // Deleted or reloaded nodes, and nodes outside a new surface, leave the selection.
   useEffect(() => bindSelectionToDocument(selectionStore, editorStore), [editorStore]);
+  // A state tab belongs to the node it was opened on.
+  useEffect(() => bindInteractionStateToSelection(selectionStore, editorStore), [editorStore]);
   // The banner's delete message lasts until the next change.
   useEffect(() => {
     const unbind = bindSurfaceSession(surfaceSessionStore, editorStore);

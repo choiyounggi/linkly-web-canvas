@@ -4,12 +4,20 @@ import {
   useCallback,
   useEffect,
   useInsertionEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react';
-import { BindingContext, RendererContext, useRenderer } from './context';
+import {
+  BindingContext,
+  createForcedStateStore,
+  ForcedStateContext,
+  RendererContext,
+  useRenderer,
+  type ForcedState,
+} from './context';
 import { createCssCache, type NodeError } from './css';
 import { NodeView } from './node-view';
 import type { DocumentSource } from './source';
@@ -26,6 +34,11 @@ export interface CanvasRendererProps {
   resolveBinding?: ResolveBinding;
   /** A node that threw, failed to compile its CSS, or does not exist (nodeId null: tokens). */
   onNodeError?: (error: NodeError) => void;
+  /**
+   * Draws this node as if in this state (`data-lc-force` on its element).
+   * Ignored while the node is not drawn or sits inside a local instance.
+   */
+  forcedState?: ForcedState | null;
 }
 
 const noBinding: ResolveBinding = () => undefined;
@@ -58,7 +71,13 @@ export function CanvasRenderer({
   extraCss = '',
   resolveBinding = noBinding,
   onNodeError,
+  forcedState = null,
 }: CanvasRendererProps) {
+  const [forced] = useState(() => createForcedStateStore(forcedState));
+  // Re-renders only the nodes that gain or lose the attribute.
+  useLayoutEffect(() => {
+    forced.set(forcedState);
+  }, [forced, forcedState]);
   const onNodeErrorRef = useRef(onNodeError);
   // Before any child's componentDidCatch or effect in the same commit reads it.
   useInsertionEffect(() => {
@@ -80,8 +99,10 @@ export function CanvasRenderer({
   return (
     <RendererContext.Provider value={context}>
       <BindingContext.Provider value={resolveBinding}>
-        <StyleSheet rootId={rootId} extraCss={extraCss} />
-        <NodeView id={rootId} />
+        <ForcedStateContext.Provider value={forced}>
+          <StyleSheet rootId={rootId} extraCss={extraCss} />
+          <NodeView id={rootId} />
+        </ForcedStateContext.Provider>
       </BindingContext.Provider>
     </RendererContext.Provider>
   );

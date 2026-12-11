@@ -370,6 +370,75 @@ describe('states', () => {
     );
   });
 
+  it('writes a hover background as a :hover rule', () => {
+    const css = childCss({ background: '#fff' }, undefined, {
+      states: { hover: { background: { token: 'color.primary' } } },
+    });
+    expect(css).toBe(
+      '.c {\n  background: #fff;\n}\n\n.c:hover {\n  background: var(--color-primary);\n}',
+    );
+  });
+
+  it('drops only the base-equal declarations of a state', () => {
+    const css = childCss({ background: '#fff', color: 'black' }, undefined, {
+      states: { hover: { background: '#fff', color: 'red' } },
+    });
+    expect(css).toBe(
+      '.c {\n  background: #fff;\n  color: black;\n}\n\n.c:hover {\n  color: red;\n}',
+    );
+  });
+
+  it('keeps a base-equal value that must win back over an earlier state', () => {
+    // Focused and pressed: active comes after focus, so its white must beat focus red.
+    const css = childCss({ background: 'white' }, undefined, {
+      states: { focus: { background: 'red' }, active: { background: 'white' } },
+    });
+    expect(css).toBe(
+      [
+        '.c {\n  background: white;\n}',
+        '.c:focus-visible {\n  background: red;\n}',
+        '.c:active {\n  background: white;\n}',
+      ].join('\n\n'),
+    );
+  });
+
+  it('drops a base-equal value when the earlier state set it to the base too', () => {
+    const css = childCss({ background: 'white' }, undefined, {
+      states: { hover: { background: 'white' }, active: { background: 'white' } },
+    });
+    expect(css).toBe('.c {\n  background: white;\n}');
+  });
+
+  it('adds the data-lc-force selector to every state only with forceStateAttribute', () => {
+    const a = node('a', {
+      style: { width: 200 },
+      responsive: { tablet: { width: 'fill' } },
+      states: { hover: { opacity: 0.5 }, disabled: { opacity: 0.2 }, focus: { width: 300 } },
+    });
+    const doc = docOf([node('p', { layout: row(), children: ['a'] }), a], TOKENS);
+    const plain = compileNodeCss(doc, 'a', { className: 'c' });
+    const forced = compileNodeCss(doc, 'a', { className: 'c', forceStateAttribute: true });
+    expect(plain).not.toContain('data-lc-force');
+    expect(compileNodeCss(doc, 'a', { className: 'c', forceStateAttribute: false })).toBe(plain);
+    expect(forced).toContain('.c:hover, .c[data-lc-force="hover"] {');
+    expect(forced).toContain(
+      '.c:disabled, .c[aria-disabled="true"], .c[data-lc-force="disabled"] {',
+    );
+    expect(forced).toContain(
+      '  .c:focus-visible, .c[data-lc-force="focus"] {\n    flex: 0 1 auto;',
+    );
+    // Same rules otherwise.
+    expect(forced.replace(/, \.c\[data-lc-force="[a-z]+"\]/g, '')).toBe(plain);
+  });
+
+  it('still rejects an invalid class name with forceStateAttribute', () => {
+    const doc = docOf([node('a', { states: { hover: { opacity: 0.5 } } })], TOKENS);
+    expect(
+      styleError(() => compileNodeCss(doc, 'a', { className: '1x', forceStateAttribute: true }))
+        .code,
+    ).toBe('INVALID_CLASS_NAME');
+  });
+
   it('rejects a bind inside a state', () => {
     expect(
       styleError(() => childCss({}, undefined, { states: { hover: { color: { bind: 'x' } } } }))
@@ -439,11 +508,39 @@ describe('responsive', () => {
     );
   });
 
-  it('repeats a value equal to the base so it still beats a lower layer', () => {
+  it('writes no state rule for a value equal to the base', () => {
     const css = childCss({ background: '#fff' }, undefined, {
       states: { hover: { background: '#fff' } },
     });
-    expect(css).toContain('.c:hover {\n  background: #fff;\n}');
+    expect(css).toBe('.c {\n  background: #fff;\n}');
+  });
+
+  it('writes no base-equal state value inside a breakpoint that leaves that property alone', () => {
+    const css = childCss({ background: '#fff' }, undefined, {
+      responsive: { tablet: { paddingTop: 4 } },
+      states: { hover: { background: '#fff' } },
+    });
+    expect(css).toBe(
+      [
+        '.c {\n  background: #fff;\n}',
+        '@media (max-width: 1023px) {\n  .c {\n    padding-top: 4px;\n  }\n}',
+      ].join('\n\n'),
+    );
+  });
+
+  it('writes a base-equal state value inside a breakpoint that changes the base', () => {
+    // No desktop hover rule, so at tablet hover must restore #fff over blue.
+    const css = childCss({ background: '#fff' }, undefined, {
+      responsive: { tablet: { background: 'blue' } },
+      states: { hover: { background: '#fff' } },
+    });
+    expect(css).toBe(
+      [
+        '.c {\n  background: #fff;\n}',
+        '@media (max-width: 1023px) {\n  .c {\n    background: blue;\n  }\n\n' +
+          '  .c:hover {\n    background: #fff;\n  }\n}',
+      ].join('\n\n'),
+    );
   });
 
   it('redoes a state over the breakpoint style when the breakpoint changes what it derives', () => {

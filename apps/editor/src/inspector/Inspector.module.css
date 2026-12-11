@@ -292,3 +292,70 @@ textarea.input {
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
+
+/* The style state tabs: a segmented row above the style section. */
+.stateTabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.stateTablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.stateTab {
+  flex: 1 1 auto;
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.stateTab[aria-selected='true'] {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.stateTab:not([aria-disabled='true']):hover {
+  color: var(--color-text);
+}
+
+.stateTab[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.stateTab:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.stateNote {
+  margin: var(--space-2) var(--space-4) 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-weak);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+}
+
+.overrideNote {
+  margin-right: auto;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-weak);
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+}

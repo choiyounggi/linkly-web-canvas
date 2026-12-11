@@ -142,6 +142,7 @@ export function CanvasArea({
       nonce,
       store,
       canvasStore,
+      selectedId: () => selectionStore.getState().selected.at(-1),
       onTextEditEnd: (end) => {
         commands.finishTextEdit(end);
         // The edit had focus inside the iframe: give it back to the editor page

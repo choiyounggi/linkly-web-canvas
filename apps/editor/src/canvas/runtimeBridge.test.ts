@@ -1,5 +1,10 @@
 import { message, type RuntimeMessageBody } from '@linkly/canvas-runtime/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  bindInteractionStateToSelection,
+  createSelectionStore,
+  type SelectionStore,
+} from '../selection/selectionStore';
 import { createEditorStore, type EditorStore } from '../store';
 import { frame, smallDocument, text } from '../store/testDocument';
 import { createCanvasStore, type CanvasStore } from './canvasStore';
@@ -378,6 +383,95 @@ describe('the root follows the surface', () => {
     expect(removed.ok).toBe(true);
     expect(store.getState().surface).toEqual({ kind: 'page' });
     expect(posted.at(-1)).toEqual(message({ type: 'setRoot', rootId: 'root' }));
+  });
+});
+
+describe('state preview (forceState)', () => {
+  let selection: SelectionStore;
+  let unbind: () => void;
+
+  beforeEach(() => {
+    bridge?.dispose();
+    selection = createSelectionStore();
+    unbind = bindInteractionStateToSelection(selection, store);
+    bridge = createRuntimeBridge({
+      iframe,
+      nonce: NONCE,
+      store,
+      canvasStore: canvas,
+      selectedId: () => selection.getState().selected.at(-1),
+    });
+    selection.getState().select(['a']);
+  });
+  afterEach(() => unbind());
+
+  const forces = () =>
+    posted.filter((m) => m.type === 'forceState').map((m) => [m['id'], m['state']]);
+
+  it('sends the selected node and state, then clears it on the base tab', () => {
+    ready();
+    store.getState().setInteractionState('hover');
+    store.getState().setInteractionState('active');
+    store.getState().setInteractionState(null);
+    expect(forces()).toEqual([
+      ['a', 'hover'],
+      ['a', 'active'],
+      [null, null],
+    ]);
+    expect(posted.at(-1)).toEqual(message({ type: 'forceState', id: null, state: null }));
+  });
+
+  it('clears the preview when the selection, the surface or the breakpoint changes', () => {
+    ready();
+    store.getState().setInteractionState('focus');
+    selection.getState().select(['b']);
+    expect(forces()).toEqual([
+      ['a', 'focus'],
+      [null, null],
+    ]);
+    store.getState().setInteractionState('hover');
+    store.getState().setBreakpoint('tablet');
+    expect(forces().slice(-2)).toEqual([
+      ['b', 'hover'],
+      [null, null],
+    ]);
+  });
+
+  it('clears the preview when another node joins the selection with the same primary', () => {
+    ready();
+    store.getState().setInteractionState('hover');
+    selection.getState().select(['b', 'a']);
+    expect(forces()).toEqual([
+      ['a', 'hover'],
+      [null, null],
+    ]);
+  });
+
+  it('sends the preview again to a runtime that sends ready again', () => {
+    ready();
+    store.getState().setInteractionState('hover');
+    ready();
+    expect(types()).toEqual(['load', 'forceState', 'load', 'forceState']);
+    expect(forces()).toEqual([
+      ['a', 'hover'],
+      ['a', 'hover'],
+    ]);
+  });
+
+  it('sends nothing before ready, nothing without a selection, and the state on ready', () => {
+    store.getState().setInteractionState('disabled');
+    expect(forces()).toEqual([]);
+    ready();
+    expect(types()).toEqual(['load', 'forceState']);
+    expect(forces()).toEqual([['a', 'disabled']]);
+
+    selection.getState().clear();
+    store.getState().setInteractionState('hover');
+    // No node to preview on: the runtime already has none, so nothing is sent.
+    expect(forces()).toEqual([
+      ['a', 'disabled'],
+      [null, null],
+    ]);
   });
 });
 

@@ -1,5 +1,13 @@
-import type { Breakpoint, CanvasDocument, CanvasNode, Op, Patch, Style } from '@linkly/ir';
-import { effectiveStyle, styleOpAt } from '../model/nodeModel';
+import type {
+  Breakpoint,
+  CanvasDocument,
+  CanvasNode,
+  InteractionState,
+  Op,
+  Patch,
+  Style,
+} from '@linkly/ir';
+import { effectiveStyle, stateStyle, stateStyleOp, styleOpAt } from '../model/nodeModel';
 import { SelectField, ValueField, type Option, type TokenKind } from './fields';
 import { parseColor, parseNumber, parseSize, sameValue, type Parsed } from './parse';
 import styles from './Inspector.module.css';
@@ -83,30 +91,41 @@ const TEXT_ALIGN: SelectSpec = {
 export function StyleSection({
   node,
   breakpoint,
+  state = null,
   inFreeParent,
   tokens,
   dispatch,
 }: {
   node: CanvasNode;
   breakpoint: Breakpoint;
+  /** The state tab: its layer is shown over the base style and edited. Desktop only. */
+  state?: InteractionState | null;
   /** The parent places children by x / y. */
   inFreeParent: boolean;
   tokens: CanvasDocument['tokens'];
   dispatch: (op: Op) => void;
 }) {
-  const style = effectiveStyle(node, breakpoint);
-  const layer = breakpoint === 'desktop' ? undefined : node.responsive?.[breakpoint];
+  const style = state === null ? effectiveStyle(node, breakpoint) : stateStyle(node, state);
+  const layer =
+    state !== null
+      ? node.states?.[state]
+      : breakpoint === 'desktop'
+        ? undefined
+        : node.responsive?.[breakpoint];
+  const opFor = (patch: Patch<Style>) =>
+    state === null ? styleOpAt(node.id, breakpoint, patch) : stateStyleOp(node.id, state, patch);
   const set = (key: StyleKey, value: unknown) => {
     if (sameValue(value, style[key])) return;
-    dispatch(styleOpAt(node.id, breakpoint, { [key]: value } as Patch<Style>));
+    dispatch(opFor({ [key]: value } as Patch<Style>));
   };
-  /** Marks a field whose value comes from this breakpoint's own layer, with its reset. */
+  /** Marks a field whose value comes from this breakpoint's or state's own layer, with its reset. */
   const override = (key: StyleKey) =>
     layer?.[key] === undefined
       ? {}
       : {
           overridden: true,
-          onReset: () => dispatch(styleOpAt(node.id, breakpoint, { [key]: null } as Patch<Style>)),
+          onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
+          ...(state !== null && { overrideNote: '덮어씀' }),
         };
 
   const textField = (spec: TextSpec) => (
@@ -118,7 +137,9 @@ export function StyleSection({
       parse={spec.parse}
       tokens={tokens}
       onChange={(value) => set(spec.key, value)}
-      target={breakpoint}
+      target={state ?? breakpoint}
+      // On a state tab a binding shown from the base style cannot be removed from here.
+      bindReadOnly={state !== null && layer?.[spec.key] === undefined}
       {...(spec.tokenKind !== undefined && { tokenKind: spec.tokenKind })}
       {...override(spec.key)}
     />

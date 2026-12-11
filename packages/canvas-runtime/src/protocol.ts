@@ -5,7 +5,7 @@
 // This file is the only part of the runtime the editor may import
 // (dependency rule editor-canvas-runtime-protocol-only), so it imports zod and
 // @linkly/ir only: no React, no renderer, no packs.
-import { documentSchema, opSchema, sizeSchema } from '@linkly/ir';
+import { documentSchema, interactionStateSchema, opSchema, sizeSchema } from '@linkly/ir';
 import { z } from 'zod';
 
 export const CHANNEL = 'linkly-canvas';
@@ -160,6 +160,18 @@ export const cancelTextEditMessageSchema = z.strictObject({
   type: z.literal('cancelTextEdit'),
 });
 
+/**
+ * Draws node `id` as if in `state` (the inspector's state tab), until the next
+ * forceState. A null in either field shows every node in its own state; an id
+ * the runtime does not draw is ignored.
+ */
+export const forceStateMessageSchema = z.strictObject({
+  ...envelope,
+  type: z.literal('forceState'),
+  id: nodeIdSchema.nullable(),
+  state: interactionStateSchema.nullable(),
+});
+
 export const editorMessageSchema = z.discriminatedUnion('type', [
   loadMessageSchema,
   applyOpsMessageSchema,
@@ -167,6 +179,7 @@ export const editorMessageSchema = z.discriminatedUnion('type', [
   hitTestMessageSchema,
   startTextEditMessageSchema,
   cancelTextEditMessageSchema,
+  forceStateMessageSchema,
 ]);
 export type EditorMessage = z.infer<typeof editorMessageSchema>;
 

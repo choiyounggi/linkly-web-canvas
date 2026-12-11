@@ -95,7 +95,10 @@ function compileOverrides(doc: CanvasDocument, instance: CanvasNode, targets: No
     if (own === undefined || style === undefined || style === own.style) continue;
     const nodes = { ...doc.nodes, [id]: { ...own, style } };
     const cls = nodeClassName(id);
-    const css = compileNodeCss({ ...doc, nodes }, id, { className: cls });
+    const css = compileNodeCss({ ...doc, nodes }, id, {
+      className: cls,
+      forceStateAttribute: true,
+    });
     if (css !== '') out.push(scoped(css, cls, `.${scope}`));
   }
   return out.join('\n');
@@ -133,7 +136,10 @@ export function createCssCache() {
   ): Entry => {
     const base = { node, parentLayout, tokens: doc.tokens };
     try {
-      const css = compileNodeCss(doc, node.id, { className: nodeClassName(node.id) });
+      const css = compileNodeCss(doc, node.id, {
+        className: nodeClassName(node.id),
+        forceStateAttribute: true,
+      });
       return { ...base, css, error: undefined };
     } catch (error) {
       return { ...base, css: '', error: { nodeId: node.id, error } };

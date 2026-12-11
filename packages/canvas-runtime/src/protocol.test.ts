@@ -40,6 +40,7 @@ const EDITOR_CASES = [
   [{ type: 'hitTest', requestId: 1, x: 10, y: 20 }, 'x'],
   [{ type: 'startTextEdit', id: 'n1' }, 'id'],
   [{ type: 'cancelTextEdit' }, 'type'],
+  [{ type: 'forceState', id: 'n1', state: 'hover' }, 'state'],
 ] as const;
 
 const RUNTIME_CASES = [
@@ -258,6 +259,39 @@ describe('describeIssue', () => {
     const result = editorMessageSchema.safeParse(42);
     expect(result.success).toBe(false);
     if (!result.success) expect(describeIssue(result.error)).toMatch(/^\(root\): /);
+  });
+});
+
+describe('forceState messages', () => {
+  const force = (id: unknown, state: unknown) =>
+    editorMessageSchema.safeParse({ ...ENVELOPE, type: 'forceState', id, state }).success;
+
+  it('accepts every interaction state', () => {
+    for (const state of ['hover', 'active', 'focus', 'disabled']) {
+      expect(force('n1', state)).toBe(true);
+    }
+  });
+
+  it('accepts null for both fields (no forced state)', () => {
+    expect(force(null, null)).toBe(true);
+  });
+
+  it('rejects an unknown state, an empty id, a missing field and extra fields', () => {
+    expect(force('n1', 'pressed')).toBe(false);
+    expect(force('n1', 'HOVER')).toBe(false);
+    expect(force('', 'hover')).toBe(false);
+    expect(
+      editorMessageSchema.safeParse({ ...ENVELOPE, type: 'forceState', id: 'n1' }).success,
+    ).toBe(false);
+    expect(
+      editorMessageSchema.safeParse({
+        ...ENVELOPE,
+        type: 'forceState',
+        id: 'n1',
+        state: 'hover',
+        bp: 'tablet',
+      }).success,
+    ).toBe(false);
   });
 });
 

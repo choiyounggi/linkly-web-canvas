@@ -450,6 +450,92 @@ describe('startRuntime', () => {
   });
 });
 
+describe('forceState', () => {
+  const hoverable = (id: string): CanvasNode => ({
+    ...button(id, id),
+    states: { hover: { width: 300 } },
+  });
+
+  const loaded = () => {
+    const ctx = setup();
+    ctx.send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1', 'b2']), hoverable('b1'), hoverable('b2')]),
+      rootId: 'root',
+      docVersion: 0,
+      loadId: 1,
+    });
+    const el = (id: string) => ctx.container.querySelector<HTMLElement>(`[data-lc-id="${id}"]`);
+    const forced = () =>
+      [...ctx.container.querySelectorAll('[data-lc-force]')].map((e) => [
+        e.getAttribute('data-lc-id'),
+        e.getAttribute('data-lc-force'),
+      ]);
+    return { ...ctx, el, forced };
+  };
+
+  it('marks the node and draws its state rule', () => {
+    const { send, el, forced } = loaded();
+    expect(getComputedStyle(el('b1')!).width).toBe('120px');
+    send({ type: 'forceState', id: 'b1', state: 'hover' });
+    expect(forced()).toEqual([['b1', 'hover']]);
+    expect(getComputedStyle(el('b1')!).width).toBe('300px');
+    expect(getComputedStyle(el('b2')!).width).toBe('120px');
+  });
+
+  it('keeps the mark through applyOps and a new load', () => {
+    const { send, forced } = loaded();
+    send({ type: 'forceState', id: 'b1', state: 'active' });
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setProps', id: 'b1', patch: { label: 'changed' } }],
+      docVersion: 1,
+    });
+    expect(forced()).toEqual([['b1', 'active']]);
+    send({
+      type: 'load',
+      doc: docOf([frame('root', ['b1']), hoverable('b1')]),
+      rootId: 'root',
+      docVersion: 5,
+      loadId: 2,
+    });
+    expect(forced()).toEqual([['b1', 'active']]);
+  });
+
+  it('clears when either the id or the state is null', () => {
+    const { send, forced } = loaded();
+    send({ type: 'forceState', id: 'b1', state: 'hover' });
+    send({ type: 'forceState', id: 'b1', state: null });
+    expect(forced()).toEqual([]);
+    send({ type: 'forceState', id: 'b2', state: 'focus' });
+    send({ type: 'forceState', id: null, state: 'hover' });
+    expect(forced()).toEqual([]);
+  });
+
+  it('clears with null and ignores an id it does not draw, without an error', () => {
+    const { send, forced, ofType } = loaded();
+    send({ type: 'forceState', id: 'b2', state: 'focus' });
+    send({ type: 'forceState', id: null, state: null });
+    expect(forced()).toEqual([]);
+    send({ type: 'forceState', id: 'ghost', state: 'hover' });
+    expect(forced()).toEqual([]);
+    send({ type: 'applyOps', ops: [{ t: 'remove', id: 'b1' }], docVersion: 1 });
+    send({ type: 'forceState', id: 'b1', state: 'hover' });
+    expect(forced()).toEqual([]);
+    expect(ofType('error')).toEqual([]);
+  });
+
+  it('refuses an unknown state with error (message) and keeps the previous mark', () => {
+    const { deliver, send, forced, ofType } = loaded();
+    send({ type: 'forceState', id: 'b1', state: 'hover' });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    deliver(message({ type: 'forceState', id: 'b2', state: 'pressed' } as never));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(ofType('error')).toEqual([expect.objectContaining({ scope: 'message' })]);
+    expect(forced()).toEqual([['b1', 'hover']]);
+  });
+});
+
 describe('local instances', () => {
   const text = (id: string, value: string): CanvasNode => ({
     id,
