@@ -1,5 +1,12 @@
-import { UserListView } from './UserList.view';
+import { UserListView, type UserListViewProps } from './UserList.view';
 
 export function UserList() {
-  return <UserListView />;
+  // TODO: API 연결
+  const archivedUsers: UserListViewProps['archivedUsers'] = [];
+  // TODO: API 연결
+  const users: UserListViewProps['users'] = [
+    { name: 'Jane Doe', email: 'jane@example.com', role: '관리자' },
+    { name: 'John Roe', email: 'john@example.com', role: '멤버' },
+  ];
+  return <UserListView archivedUsers={archivedUsers} users={users} />;
 }

@@ -1,4 +1,4 @@
-import { sizeSchema } from '@linkly/ir';
+import { isValidEventName, sizeSchema } from '@linkly/ir';
 import { z } from 'zod';
 import type {
   ComponentManifest,
@@ -129,6 +129,7 @@ const dataSpec = z.strictObject({
   ...base,
   shape: z.enum(['array', 'object']),
   fields: keyedRecord(propNameSchema, dataFieldType).exactOptional(),
+  fieldsFrom: propNameSchema.exactOptional(),
 });
 
 export const propSpecSchema: z.ZodType<PropSpec> = z.discriminatedUnion('type', [
@@ -173,6 +174,31 @@ export const componentManifestSchema: z.ZodType<ComponentManifest> = z
           path: ['slots', name],
           message: `${JSON.stringify(name)} is also a prop`,
         });
+      }
+    }
+    for (const [name, spec] of Object.entries(manifest.props)) {
+      // node.events keys follow the IR's rule (setEvent refuses any other), so an event
+      // prop named otherwise could never be wired.
+      if (spec.type === 'event' && !isValidEventName(name)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['props', name],
+          message: 'an event prop is named on + a capital letter (onClick)',
+        });
+      }
+      if (spec.type !== 'data' || spec.fieldsFrom === undefined) continue;
+      const from = spec.fieldsFrom;
+      const target = Object.hasOwn(manifest.props, from) ? manifest.props[from] : undefined;
+      const problem =
+        from === name
+          ? 'names the prop itself'
+          : target?.type !== 'data' || target.shape !== 'array'
+            ? `${JSON.stringify(from)} is not an array data prop of this component`
+            : target.fields?.['key'] !== 'string'
+              ? `${JSON.stringify(from)} has no key: 'string' field`
+              : undefined;
+      if (problem !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['props', name, 'fieldsFrom'], message: problem });
       }
     }
   });

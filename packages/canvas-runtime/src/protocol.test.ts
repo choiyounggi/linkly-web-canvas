@@ -241,6 +241,18 @@ describe('palette entries', () => {
     expect(buildPalette(createRegistry())).toEqual([]);
   });
 
+  it('carries a data prop’s fieldsFrom (Table rows → columns) and refuses a non-string one', () => {
+    const table = palette.find((entry) => entry.name === 'Table');
+    expect(table?.props['rows']).toEqual({
+      type: 'data',
+      label: '행',
+      shape: 'array',
+      fieldsFrom: 'columns',
+    });
+    const rows = { type: 'data', shape: 'array', fieldsFrom: 1 };
+    expect(paletteEntrySchema.safeParse({ ...PALETTE_ENTRY, props: { rows } }).success).toBe(false);
+  });
+
   it("keeps PalettePropSpec in step with the registry's PropSpec", () => {
     expectTypeOf<PropSpec>().toEqualTypeOf<PalettePropSpec>();
     expect(palette.length).toBeGreaterThan(0);

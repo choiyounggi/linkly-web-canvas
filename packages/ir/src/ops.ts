@@ -53,7 +53,8 @@ import type {
   VariantDef,
   VariantStyles,
 } from './types';
-import { isValidHandlerName, isValidPropName } from './names';
+import { isValidEventName, isValidPropName } from './names';
+import { propsSampleProblem, sampleProblemText } from './samples';
 import {
   isVariantValue,
   prunedVariantStyles,
@@ -223,6 +224,30 @@ function setOptional<
   return isEmpty(value) ? omit(node, key) : { ...node, [key]: value };
 }
 
+/** INVALID_SAMPLE when a binding in `props` carries a sample that breaks the rules of samples.ts. */
+const checkSamples = (props: Readonly<Record<string, unknown>>, where: string): void => {
+  const found = propsSampleProblem(props);
+  if (found !== undefined) {
+    throw new OpError(
+      'INVALID_SAMPLE',
+      `${where}.${found.prop}.sample: ${sampleProblemText(found.problem)}`,
+    );
+  }
+};
+
+/** INVALID_OP unless `event` is an event name and `handler` a name the generated view can take as a prop. */
+const checkEvent = (event: string, handler: string, where: string): void => {
+  if (!isValidEventName(event)) {
+    throw new OpError('INVALID_OP', `${where}: event ${JSON.stringify(event)} is not onX`);
+  }
+  if (!isValidPropName(handler)) {
+    throw new OpError(
+      'INVALID_OP',
+      `${where}.${event}: handler ${JSON.stringify(handler)} is not a JS identifier a prop may have`,
+    );
+  }
+};
+
 const checkTokens = (doc: CanvasDocument, values: object, where: string): void => {
   for (const [key, value] of Object.entries(values)) {
     if (isTokenRef(value) && !Object.hasOwn(doc.tokens, value.token)) {
@@ -298,10 +323,9 @@ function checkNewSubtree(
       checkOverrides(used, node.id, node.props);
     }
     for (const [event, handler] of Object.entries(node.events ?? {})) {
-      if (!isValidHandlerName(handler)) {
-        throw new OpError('INVALID_OP', `${node.id}.events.${event}: bad handler ${handler}`);
-      }
+      checkEvent(event, handler, `${node.id}.events`);
     }
+    checkSamples(node.props, `${node.id}.props`);
   }
 }
 
@@ -608,6 +632,7 @@ function setText(doc: CanvasDocument, op: SetTextOp): ApplyResult {
 function setProps(doc: CanvasDocument, op: SetPropsOp): ApplyResult {
   const node = getNode(doc, op.id);
   checkTokens(doc, op.patch, `setProps ${op.id}`);
+  checkSamples(op.patch, `setProps ${op.id}`);
   const componentId = localComponentOf(node);
   const component = componentId === undefined ? undefined : lookup(doc.components, componentId);
   if (component !== undefined) {
@@ -623,9 +648,7 @@ function setProps(doc: CanvasDocument, op: SetPropsOp): ApplyResult {
 
 function setEvent(doc: CanvasDocument, op: SetEventOp): ApplyResult {
   const node = getNode(doc, op.id);
-  if (op.handler !== null && !isValidHandlerName(op.handler)) {
-    throw new OpError('INVALID_OP', `handler ${JSON.stringify(op.handler)} is not a JS identifier`);
-  }
+  if (op.handler !== null) checkEvent(op.event, op.handler, `setEvent ${op.id}`);
   const { next, undo, changed } = patchRecord(node.events ?? {}, { [op.event]: op.handler });
   const inverse: SetEventOp = {
     t: 'setEvent',
@@ -954,6 +977,7 @@ function setComponent(doc: CanvasDocument, op: SetComponentOp): ApplyResult {
       throw new OpError('INVALID_OP', `instanceProps: ${id} is not an instance of ${op.id}`);
     }
     checkTokens(doc, patch, `setComponent ${op.id} instanceProps ${id}`);
+    checkSamples(patch, `setComponent ${op.id} instanceProps ${id}`);
     const result = patchRecord(finalProps.get(id) ?? node.props, patch);
     checkOverrides(next, id, result.next);
     finalProps.set(id, result.next);

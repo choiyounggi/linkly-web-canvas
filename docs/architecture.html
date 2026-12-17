@@ -483,7 +483,7 @@ type Op =
   | { t: 'setStyle'; id: NodeId; bp?: Breakpoint; state?: State; patch: Partial&lt;Style&gt; }
   | { t: 'setLayout'; id: NodeId; bp?: Breakpoint; layout: Layout | null } <span class="c">// bp 없으면 기본 레이아웃, bp와 null이면 그 화면 크기 레이아웃 해제</span>
   | { t: 'setText'; id: NodeId; text: string }
-  | { t: 'setEvent'; id: NodeId; event: string; handler: string }
+  | { t: 'setEvent'; id: NodeId; event: string; handler: string | null }  <span class="c">// null은 연결 해제. event는 onX, handler는 prop 이름이 될 수 있는 JS 식별자</span>
   | { t: 'setToken'; name: string; value: TokenValue }
   | { t: 'extractComponent'; ids: NodeId[]; name: string };</pre>
 </section>
@@ -504,7 +504,7 @@ type Op =
         <tr><td>노드 3개 선택 → 컴포넌트로 만들기</td><td><code>extractComponent</code></td><td>새 파일 <code>components/UserRow/</code> + 원래 자리는 <code>&lt;UserRow /&gt;</code></td></tr>
         <tr><td>토큰 <code>color.primary</code> 값 수정</td><td><code>setToken</code></td><td><code>tokens.css</code> 한 줄만 바뀌고 쓰는 곳 전체에 반영</td></tr>
         <tr><td>버튼 이벤트에 <code>onCreate</code> 입력</td><td><code>setEvent</code></td><td>View props에 <code>onCreate?: () =&gt; void</code> 추가</td></tr>
-        <tr><td>표 컬럼을 이름·이메일·권한으로 정의</td><td><code>props.columns</code> + <code>bind</code></td><td><code>type UserRow = { name: string; email: string; role: string }</code> 생성</td></tr>
+        <tr><td>표 컬럼을 이름·이메일·권한으로 정의하고 행을 <code>users</code>에 연결</td><td><code>setProps({ columns: [{ key: 'name', … }, …] })</code> + <code>setProps({ rows: { bind: 'users', sample: [] } })</code></td><td>View props에 <code>users: Array&lt;{ name: string; email: string; role: string }&gt;</code> (rows의 <code>fieldsFrom: 'columns'</code>로 열 <code>key</code>마다 string 필드. 예시 데이터가 있으면 그 값에서 추론)</td></tr>
       </tbody>
     </table>
   </div>
@@ -540,10 +540,8 @@ import { Button } from '@/design/components/Button/Button.view';
 import { SearchInput } from '@/design/components/SearchInput/SearchInput.view';
 import { Table } from '@/design/components/Table/Table.view';
 
-export type UserRow = { id: string; name: string; email: string; role: string };
-
 export interface UserManagementViewProps {
-  users: UserRow[];
+  users: Array&lt;{ id: string; name: string; email: string; role: string }&gt;;  <span class="c">// 인라인 타입: 예시 데이터 또는 열 정의(fieldsFrom)에서</span>
   loading?: boolean;
   onSearch?: (keyword: string) =&gt; void;
   onCreate?: () =&gt; void;
@@ -703,7 +701,7 @@ export default [
         <tr><td><code>number</code></td><td>number</td><td>숫자 입력</td><td><code>max={10}</code></td></tr>
         <tr><td><code>ReactNode</code>, <code>children</code></td><td>slot</td><td>캔버스에 드롭 영역 표시</td><td>JSX 자식</td></tr>
         <tr><td><code>(…) =&gt; void</code></td><td>event</td><td>핸들러 이름 입력</td><td>View prop <code>onRowClick</code></td></tr>
-        <tr><td>배열, 객체</td><td>data</td><td>예시 데이터 + 바인딩</td><td>View prop + 타입 생성</td></tr>
+        <tr><td>배열, 객체</td><td>data</td><td>값 직접 입력(행 편집기) 또는 바인딩 + 예시 데이터 <code>props.rows = { bind: 'users', sample: [...] }</code> (<code>sample</code>은 <code>node.props</code> 값에서만)</td><td>View prop + 인라인 타입 (fields → 예시 데이터 추론 → <code>fieldsFrom</code> 열 → <code>Record&lt;string, unknown&gt;</code>)</td></tr>
         <tr><td>ref, render prop, 제네릭 등</td><td>미지원</td><td>숨김 (기본값 유지)</td><td>생략</td></tr>
       </tbody>
     </table>

@@ -2,7 +2,7 @@
 // Every parser takes the raw text and either gives the value or the message
 // shown under the field. An empty field means "no value" (null) unless the
 // caller wraps the parser with `required`.
-import { isValidHandlerName, type Size } from '@linkly/ir';
+import { isValidPropName, type Size } from '@linkly/ir';
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -74,8 +74,9 @@ export function parseHandler(text: string): Parsed<string | null> {
   const trimmed = text.trim();
   if (trimmed === '') return ok(null);
   if (!IDENTIFIER.test(trimmed)) return fail(HANDLER_ERROR);
-  // The IR's own check: the spec's reserved words plus a few globals it also refuses.
-  return isValidHandlerName(trimmed) ? ok(trimmed) : fail(RESERVED_ERROR);
+  // The IR's own check: the handler becomes a prop of the generated view, so on top of the
+  // reserved words it refuses the names a prop may not have (key, children, className, …).
+  return isValidPropName(trimmed) ? ok(trimmed) : fail(RESERVED_ERROR);
 }
 
 /** A dotted path into the page data, e.g. `user.name`. */

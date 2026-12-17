@@ -3,11 +3,15 @@ import ts from 'typescript';
 
 const f = ts.factory;
 
-/** `{ token: string }` or `{ bind: string }` with nothing else (the renderer's rule). */
+/**
+ * `{ token: string }` or `{ bind: string }` with nothing else (the renderer's
+ * rule); a binding in props may also carry `sample`.
+ */
 export function refName(value: unknown, key: 'token' | 'bind'): string | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
   const keys = Object.keys(value);
-  if (keys.length !== 1 || keys[0] !== key) return undefined;
+  const extra = keys.length === 2 && key === 'bind' && keys.includes('sample');
+  if (!keys.includes(key) || (keys.length !== 1 && !extra)) return undefined;
   const name: unknown = (value as Record<string, unknown>)[key];
   return typeof name === 'string' ? name : undefined;
 }

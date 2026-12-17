@@ -8,9 +8,17 @@ export type ResponsiveBreakpoint = Exclude<Breakpoint, 'desktop'>;
 export type InteractionState = 'hover' | 'active' | 'focus' | 'disabled';
 
 export type TokenRef = { token: string };
-export type BindRef = { bind: string };
-/** A fixed value, a design-token reference, or a data binding. */
-export type Value<T> = T | TokenRef | BindRef;
+/** One row of example data: primitive values only. */
+export type SampleRow = Record<string, string | number | boolean | null>;
+/** Example data for a bound data prop: one row, or a list of rows (see samples.ts for the limits). */
+export type SampleValue = SampleRow | SampleRow[];
+/**
+ * A data binding. `sample` (what the canvas shows and the generated types
+ * follow until real data arrives) is allowed only on a value in `node.props`.
+ */
+export type BindRef = { bind: string; sample?: SampleValue };
+/** A fixed value, a design-token reference, or a data binding (without a sample). */
+export type Value<T> = T | TokenRef | Pick<BindRef, 'bind'>;
 
 export type ComponentRef =
   { source: 'local'; id: string } | { source: 'pack'; pack: string; name: string };

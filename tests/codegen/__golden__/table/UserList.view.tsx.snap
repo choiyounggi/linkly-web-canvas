@@ -1,10 +1,13 @@
 // 자동 생성 파일. 캔버스에서 수정하세요.
-// lc-hash: 4d9a9b5c1f12f1d0
+// lc-hash: 15d9d6bcf00f7a0d
 import styles from './UserList.module.css';
 import { Heading } from '@/design/components/Heading';
 import { Table } from '@/design/components/Table';
 
-export interface UserListViewProps {}
+export interface UserListViewProps {
+  archivedUsers: Array<{ name: string; email: string }>;
+  users: Array<{ name: string; email: string; role: string }>;
+}
 
 export function UserListView(props: UserListViewProps) {
   return (
@@ -17,10 +20,7 @@ export function UserListView(props: UserListViewProps) {
           { key: 'email', header: '이메일' },
           { key: 'role', header: '권한' },
         ]}
-        rows={[
-          { name: 'Jane Doe', email: 'jane@example.com', role: '관리자' },
-          { name: 'John Roe', email: 'john@example.com', role: '멤버' },
-        ]}
+        rows={props.users}
         emptyText="사용자가 없습니다"
       />
       <h2 className={styles.text1}>보관된 사용자</h2>
@@ -30,7 +30,7 @@ export function UserListView(props: UserListViewProps) {
           { key: 'name', header: '이름' },
           { key: 'email', header: '이메일' },
         ]}
-        rows={[]}
+        rows={props.archivedUsers}
         emptyText="보관된 사용자가 없습니다"
       />
     </main>

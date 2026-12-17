@@ -1,6 +1,6 @@
 // The building blocks every section uses: the labelled field wrapper (with
 // the 기본값으로 button), selects, checkboxes, value chips and the token picker.
-import type { CanvasDocument, TokenValue } from '@linkly/ir';
+import { bindRefOf, type CanvasDocument, type TokenValue } from '@linkly/ir';
 import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { CommitInput } from './CommitInput';
@@ -341,7 +341,9 @@ const isRef = (value: unknown, key: 'token' | 'bind'): value is Record<typeof ke
   value !== null &&
   typeof (value as Record<string, unknown>)[key] === 'string';
 
-export const isBind = (value: unknown): value is { bind: string } => isRef(value, 'bind');
+/** `{ bind }`, or `{ bind, sample }` on a data prop; an object with any other key mixed in is not one. */
+export const isBind = (value: unknown): value is { bind: string; sample?: unknown } =>
+  bindRefOf(value) !== undefined;
 export const isToken = (value: unknown): value is { token: string } => isRef(value, 'token');
 
 interface ValueFieldProps<T> {

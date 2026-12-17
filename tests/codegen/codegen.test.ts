@@ -244,6 +244,84 @@ describe('codegen golden files (ui-kit)', () => {
     expect(developer).toContain("const users: UserListViewProps['users'] = [];");
   });
 
+  it('types table rows bound with example data: inferred, and from the columns when empty', async () => {
+    const page = await generateOnlyPage(loadFixture('table'));
+    const view = page.files[0]?.content ?? '';
+    expect(view).toContain('  users: Array<{ name: string; email: string; role: string }>;');
+    expect(view).toContain('  archivedUsers: Array<{ name: string; email: string }>;');
+    // The typed rows and the developer file's sample rows fit ui-kit's TableRow[].
+    expect(formatDiagnostics(typecheck({ ...uiKitSources(), ...asFiles(page) }))).toBe('');
+    const developer = page.files[3]?.content ?? '';
+    expect(developer).toContain("const archivedUsers: UserListViewProps['archivedUsers'] = [];");
+    expect(developer).toContain("{ name: 'Jane Doe', email: 'jane@example.com', role: '관리자' },");
+    // A sample that does not fit the columns' rows is refused before any code is written.
+    const doc = loadFixture('table');
+    const table = doc.nodes['n_table'] as CanvasDocument['nodes'][string];
+    table.props = { ...table.props, rows: { bind: 'users', sample: [{ id: 1 }, { id: 'x' }] } };
+    await expect(generateOnlyPage(doc)).rejects.toMatchObject({ code: 'INVALID_SAMPLE' });
+  });
+
+  it('writes the example from a use typed like the merged type, so one binding used twice type-checks', async () => {
+    // Card's `user` has no fields (`{}` types it Record<string, unknown>); Profile's has
+    // `name`. The binding narrows to `{ name: string }`, which Card's `{}` does not fit.
+    const userProp = (fields?: { name: 'string' }) => ({
+      type: 'data' as const,
+      label: '사용자',
+      shape: 'object' as const,
+      ...(fields !== undefined && { fields }),
+    });
+    const vendor = {
+      id: 'vendor',
+      manifests: [
+        {
+          ...manifests.Table,
+          name: 'Card',
+          importPath: '@/vendor/Card',
+          props: { user: userProp() },
+        },
+        {
+          ...manifests.Table,
+          name: 'Profile',
+          importPath: '@/vendor/Profile',
+          props: { user: userProp({ name: 'string' }) },
+        },
+      ] as ComponentManifest[],
+    };
+    const doc = loadFixture('table');
+    const base = doc.nodes['n_table'] as CanvasDocument['nodes'][string];
+    const add = (id: string, name: string, user: unknown) => {
+      doc.nodes[id] = {
+        ...base,
+        id,
+        component: { source: 'pack', pack: 'vendor', name },
+        props: { user } as CanvasDocument['nodes'][string]['props'],
+        meta: {},
+      };
+      (doc.nodes['n_root'] as CanvasDocument['nodes'][string]).children.push(id);
+    };
+    add('n_card', 'Card', { bind: 'user', sample: {} });
+    add('n_profile', 'Profile', { bind: 'user' });
+    const page = await generateOnlyPage(doc, registryWith([vendor]));
+    expect(page.files[0]?.content).toContain('  user: { name: string };');
+    expect(page.files[3]?.content).toContain(
+      "const user: UserListViewProps['user'] = { name: '' };",
+    );
+    const component = (name: string, type: string) =>
+      [
+        `export function ${name}(props: { user: ${type}; className?: string }) {`,
+        '  return <div className={props.className}>{Object.keys(props.user).length}</div>;',
+        '}',
+        '',
+      ].join('\n');
+    const diagnostics = typecheck({
+      ...uiKitSources(),
+      ...asFiles(page),
+      'src/vendor/Card.tsx': component('Card', 'Record<string, unknown>'),
+      'src/vendor/Profile.tsx': component('Profile', '{ name: string }'),
+    });
+    expect(formatDiagnostics(diagnostics)).toBe('');
+  });
+
   it('gives a path bound as an enum and as text the enum, keeps a number binding, and type-checks', async () => {
     const doc = loadFixture('dashboard');
     const nodeAt = (id: string) => doc.nodes[id] as CanvasDocument['nodes'][string];

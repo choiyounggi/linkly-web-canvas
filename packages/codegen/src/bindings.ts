@@ -6,18 +6,16 @@ import ts from 'typescript';
 import { CodegenError } from './errors';
 import { byCodeUnit } from './names';
 import { printNode } from './print';
-import { propertyName } from './values';
+import type { DataType } from './samples';
+import { literal as jsonLiteral, propertyName } from './values';
 
 const f = ts.factory;
 
-/** What one use of a binding needs. `node` is a slot (`ReactNode`). */
+/** What one use of a binding needs. `node` is a slot (`ReactNode`); data is a DataType. */
 export type BindType =
   | { kind: 'string' | 'number' | 'boolean' | 'node' }
   | { kind: 'literals'; options: readonly string[] }
-  | {
-      kind: 'array' | 'object';
-      fields?: Readonly<Record<string, DataFieldType>> | undefined;
-    };
+  | DataType;
 
 /** A prop's manifest default: what the canvas shows while a binding has no value. */
 export type BindDefault = string | number | boolean;
@@ -26,8 +24,11 @@ export type BindDefault = string | number | boolean;
 export interface BindTree {
   /** The first node (tree order) that used this path or a path below it. */
   nodeId: NodeId;
-  /** Each use of this path as a value, in tree order, with its prop's default if it has one. */
-  uses: { type: BindType; nodeId: NodeId; fallback?: BindDefault }[];
+  /**
+   * Each use of this path as a value, in tree order, with its prop's default
+   * if it has one and the binding's example data (`sample`) if it has some.
+   */
+  uses: { type: BindType; nodeId: NodeId; fallback?: BindDefault; sample?: unknown }[];
   /** The one type that fits every use (set once there is a use). */
   type?: BindType;
   children: Map<string, BindTree>;
@@ -62,12 +63,19 @@ export function defaultOf(spec: Exclude<PropSpec, { type: 'event' }>): BindDefau
   }
 }
 
-const sameFields = (
-  a: Readonly<Record<string, DataFieldType>>,
-  b: Readonly<Record<string, DataFieldType>>,
-): boolean =>
-  Object.keys(a).length === Object.keys(b).length &&
-  Object.entries(a).every(([name, field]) => Object.hasOwn(b, name) && b[name] === field);
+const sameKeys = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((key) => b.includes(key));
+
+/** Same fields, types and optional fields (the order does not matter). */
+const sameFields = (a: DataType, b: DataType): boolean => {
+  const aFields = a.fields ?? {};
+  const bFields = b.fields ?? {};
+  return (
+    sameKeys(Object.keys(aFields), Object.keys(bFields)) &&
+    Object.entries(aFields).every(([name, field]) => bFields[name] === field) &&
+    sameKeys(a.optional ?? [], b.optional ?? [])
+  );
+};
 
 /**
  * The narrower of two types when one fits where the other is expected, so a
@@ -88,15 +96,15 @@ export function narrowerType(a: BindType, b: BindType): BindType | undefined {
   if (a.kind !== b.kind) return undefined;
   if (a.kind !== 'array' && a.kind !== 'object') return a;
   // Data of one shape: fields fit `Record<string, unknown>`, so they are narrower.
-  const bFields = (b as typeof a).fields;
+  const bData = b as typeof a;
   if (a.fields === undefined) return b;
-  if (bFields === undefined) return a;
-  return sameFields(a.fields, bFields) ? a : undefined;
+  if (bData.fields === undefined) return a;
+  return sameFields(a, bData) ? a : undefined;
 }
 
 /**
  * Records that `node` uses `parts` as `type`; `fallback` is the prop's
- * default (see bindExample). Throws INVALID_BINDING when a
+ * default and `sample` the binding's example data (see bindExample). Throws INVALID_BINDING when a
  * path is used both as a value and as an object with fields (`user` and
  * `user.name`), and BIND_TYPE_CONFLICT when no one type fits all its uses
  * (see narrowerType).
@@ -107,6 +115,7 @@ export function addBinding(
   type: BindType,
   nodeId: NodeId,
   fallback?: BindDefault,
+  sample?: unknown,
 ): void {
   let level = roots;
   let tree: BindTree | undefined;
@@ -143,7 +152,12 @@ export function addBinding(
       nodeId,
     );
   }
-  leaf.uses.push({ type, nodeId, ...(fallback !== undefined && { fallback }) });
+  leaf.uses.push({
+    type,
+    nodeId,
+    ...(fallback !== undefined && { fallback }),
+    ...(sample !== undefined && { sample }),
+  });
   leaf.type = merged;
 }
 
@@ -159,13 +173,16 @@ const FIELD_TYPE: Record<DataFieldType, ts.KeywordTypeSyntaxKind> = {
   boolean: ts.SyntaxKind.BooleanKeyword,
 };
 
-const fieldsType = (fields: Readonly<Record<string, DataFieldType>>): ts.TypeNode =>
+const fieldsType = (
+  fields: Readonly<Record<string, DataFieldType>>,
+  optional: readonly string[] = [],
+): ts.TypeNode =>
   objectType(
     Object.entries(fields).map(([name, field]) =>
       f.createPropertySignature(
         undefined,
         propertyName(name),
-        undefined,
+        optional.includes(name) ? f.createToken(ts.SyntaxKind.QuestionToken) : undefined,
         keyword(FIELD_TYPE[field]),
       ),
     ),
@@ -198,11 +215,11 @@ function typeNodes(type: BindType): ts.TypeNode[] {
     case 'array':
       return [
         f.createTypeReferenceNode('Array', [
-          type.fields === undefined ? anyRecord() : fieldsType(type.fields),
+          type.fields === undefined ? anyRecord() : fieldsType(type.fields, type.optional),
         ]),
       ];
     case 'object':
-      return [type.fields === undefined ? anyRecord() : fieldsType(type.fields)];
+      return [type.fields === undefined ? anyRecord() : fieldsType(type.fields, type.optional)];
   }
 }
 
@@ -211,6 +228,14 @@ const sortedEntries = (map: Map<string, BindTree>): [string, BindTree][] =>
 
 /** `string`, `'a' | 'b'`: a type as the generated file writes it, for messages. */
 const describe = (type: BindType): string => typeNodes(type).map(printNode).join(' | ');
+
+/** The same type, data fields in any order; `Record<string, unknown>` is not `{}`. */
+function sameType(a: BindType, b: BindType): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind !== 'array' && a.kind !== 'object') return describe(a) === describe(b);
+  const bData = b as typeof a;
+  return (a.fields === undefined) === (bData.fields === undefined) && sameFields(a, bData);
+}
 
 /** A leaf's type (a union of literals for an enum), an object type for fields read below. */
 export function bindTypeNode(tree: BindTree): ts.TypeNode {
@@ -287,11 +312,18 @@ function literal(value: BindDefault): ts.Expression {
     : f.createNumericLiteral(value);
 }
 
+/** A row without its null values: a field null in the sample is optional (`?:`), not nullable. */
+const withoutNulls = (row: unknown): unknown =>
+  typeof row === 'object' && row !== null && !Array.isArray(row)
+    ? Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null))
+    : row;
+
 /**
  * The developer file's example value for a binding, so a just-exported app
- * shows what the canvas showed: for a leaf, the default of the first use (tree
- * order) whose prop has one that is a value of the binding's type; otherwise
- * an empty value of that type.
+ * shows what the canvas showed: for a leaf, the example data (`sample`) of the
+ * first use (tree order) that has some; else the default of the first use
+ * whose prop has one that is a value of the binding's type; otherwise an
+ * empty value of that type.
  */
 export function bindExample(tree: BindTree): ts.Expression {
   if (tree.children.size > 0) {
@@ -303,6 +335,13 @@ export function bindExample(tree: BindTree): ts.Expression {
     );
   }
   const type = tree.type as BindType;
+  // A sample fits only the type its own use gave: `{}` typed Record<…> does not fit
+  // the fields another use of the same binding narrowed it to.
+  const sampled = tree.uses.find((use) => use.sample !== undefined && sameType(use.type, type));
+  if (sampled !== undefined) {
+    const { sample } = sampled;
+    return jsonLiteral(Array.isArray(sample) ? sample.map(withoutNulls) : withoutNulls(sample));
+  }
   const fallback = tree.uses.find(
     (use) => use.fallback !== undefined && fits(use.fallback, type),
   )?.fallback;

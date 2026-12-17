@@ -6,7 +6,8 @@ import {
   walk,
 } from './components';
 import { lookup, nodeTokenRefs, responsiveLayoutProblem } from './document';
-import { isValidHandlerName, isValidPropName } from './names';
+import { isValidEventName, isValidHandlerName, isValidPropName } from './names';
+import { propsSampleProblem, sampleProblemText } from './samples';
 import { documentSchema } from './schema';
 import { isValidTokenName, TOKEN_NAME_MAX, tokenVarName } from './tokens';
 import type { CanvasDocument, CanvasNode, ComponentDef, NodeId, VariantDef } from './types';
@@ -41,7 +42,8 @@ export type ValidationCode =
   | 'UNKNOWN_VARIANT_VALUE'
   | 'INVALID_TOKEN_NAME'
   | 'TOKEN_NAME_COLLISION'
-  | 'INVALID_RESPONSIVE_LAYOUT';
+  | 'INVALID_RESPONSIVE_LAYOUT'
+  | 'INVALID_SAMPLE';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -50,7 +52,7 @@ export interface ValidationIssue {
   message: string;
 }
 
-export { isValidHandlerName, isValidPropName };
+export { isValidEventName, isValidHandlerName, isValidPropName };
 
 /**
  * Structural and reference checks on a schema-valid document. Returns an
@@ -124,12 +126,20 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
       add('INVALID_RESPONSIVE_LAYOUT', [...at, 'responsiveLayout'], layoutProblem);
     }
     for (const [event, handler] of Object.entries(node.events ?? {})) {
-      if (!isValidHandlerName(handler)) {
+      if (!isValidEventName(event)) {
+        add('INVALID_EVENT_HANDLER', [...at, 'events', event], `event ${event} is not onX`);
+      } else if (!isValidPropName(handler)) {
         add(
           'INVALID_EVENT_HANDLER',
           [...at, 'events', event],
-          `handler ${JSON.stringify(handler)} is not a JS identifier`,
+          `handler ${JSON.stringify(handler)} is not a JS identifier a prop may have`,
         );
+      }
+    }
+    for (const [prop, value] of Object.entries(node.props)) {
+      const found = propsSampleProblem({ [prop]: value });
+      if (found !== undefined) {
+        add('INVALID_SAMPLE', [...at, 'props', prop, 'sample'], sampleProblemText(found.problem));
       }
     }
   }

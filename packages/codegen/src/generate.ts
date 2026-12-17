@@ -1,7 +1,7 @@
 import {
+  bindRefOf,
   collectSubtree,
   findParent,
-  isValidHandlerName,
   isValidPropName,
   isVariantValue,
   styledAxes,
@@ -42,6 +42,7 @@ import {
   pageComponentName,
 } from './names';
 import { formatTsx, printNode, printStatements } from './print';
+import { dataTypeOf } from './samples';
 import { eventType, nativeEventType } from './signature';
 import { isVoidTag, safeTag } from './tags';
 import {
@@ -371,6 +372,7 @@ function useBinding(
   parts: string[],
   type: BindType,
   fallback?: BindDefault,
+  sample?: unknown,
 ): void {
   if (ctx.component !== undefined) {
     throw unsupported(
@@ -386,16 +388,20 @@ function useBinding(
       node.id,
     );
   }
-  addBinding(ctx.binds, parts, type, node.id, fallback);
+  addBinding(ctx.binds, parts, type, node.id, fallback, sample);
 }
 
-/** A prop value; a binding is recorded as needing `type`, with the prop's default `fallback`. */
+/**
+ * A prop value; a binding is recorded as needing `type`, with the prop's
+ * default `fallback` and the binding's example data `sample`.
+ */
 function resolveProp(
   ctx: Context,
   node: CanvasNode,
   value: unknown,
   type: BindType,
   fallback?: BindDefault,
+  sample?: unknown,
 ): Resolved {
   const resolved = resolve(value, ctx.doc.tokens, (path) => {
     throw new CodegenError(
@@ -404,7 +410,7 @@ function resolveProp(
       node.id,
     );
   });
-  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts, type, fallback);
+  if (resolved.kind === 'bind') useBinding(ctx, node, resolved.parts, type, fallback, sample);
   return resolved;
 }
 
@@ -416,8 +422,9 @@ function propAttr(
   value: unknown,
   type: BindType,
   fallback?: BindDefault,
+  sample?: unknown,
 ): ts.JsxAttribute[] {
-  const resolved = resolveProp(ctx, node, value, type, fallback);
+  const resolved = resolveProp(ctx, node, value, type, fallback, sample);
   if (resolved.kind === 'omit') return [];
   if (resolved.kind === 'bind') {
     return [attr(name, f.createJsxExpression(undefined, propsAccess(resolved.parts)))];
@@ -444,10 +451,11 @@ function eventAttrs(
   for (const [event, handler] of events) {
     const eventKind = typeOf(event);
     if (eventKind === undefined) continue;
-    if (!isValidHandlerName(handler) || ctx.binds.has(handler)) {
+    // The handler becomes a prop of the view, so the names a prop may not have are refused too.
+    if (!isValidPropName(handler) || ctx.binds.has(handler)) {
       throw new CodegenError(
         'INVALID_BINDING',
-        `handler ${JSON.stringify(handler)} of ${event} on node ${node.id} is not a free JS identifier`,
+        `handler ${JSON.stringify(handler)} of ${event} on node ${node.id} is not a free JS identifier a prop may have`,
         node.id,
       );
     }
@@ -615,6 +623,41 @@ function exposedPackAttr(
   );
 }
 
+/**
+ * What a binding in pack prop `name` needs, and its example data: a data
+ * prop's type comes from dataTypeOf (its spec, sample and sibling props).
+ * INVALID_SAMPLE for a sample that does not fit, or one on a prop that is not data.
+ */
+function packPropUse(
+  node: CanvasNode,
+  name: string,
+  spec: Exclude<PropSpec, { type: 'event' }>,
+  value: unknown,
+): { type: BindType; sample?: unknown } {
+  const ref = bindRefOf(value);
+  const sample = ref !== undefined && 'sample' in ref ? ref.sample : undefined;
+  if (spec.type !== 'data') {
+    if (sample !== undefined) {
+      throw new CodegenError(
+        'INVALID_SAMPLE',
+        `node ${node.id} prop ${name}: only a data prop takes example data`,
+        node.id,
+      );
+    }
+    return { type: bindTypeOf(spec) };
+  }
+  if (ref === undefined) return { type: bindTypeOf(spec) };
+  const result = dataTypeOf(spec, value, node.props);
+  if (!result.ok) {
+    throw new CodegenError(
+      'INVALID_SAMPLE',
+      `node ${node.id} prop ${name}: ${result.message}`,
+      node.id,
+    );
+  }
+  return { type: result.type, ...(sample !== undefined && { sample }) };
+}
+
 function packDrafts(
   ctx: Context,
   node: CanvasNode,
@@ -656,7 +699,9 @@ function packDrafts(
       continue;
     }
     if (!Object.hasOwn(node.props, name)) continue;
-    attrs.push(...propAttr(ctx, node, name, node.props[name], bindTypeOf(spec), defaultOf(spec)));
+    const value = node.props[name];
+    const { type, sample } = packPropUse(node, name, spec, value);
+    attrs.push(...propAttr(ctx, node, name, value, type, defaultOf(spec), sample));
   }
   attrs.push(
     ...eventAttrs(ctx, node, (event) => {

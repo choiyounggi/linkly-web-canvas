@@ -58,6 +58,13 @@ export interface DataPropSpec extends PropSpecBase {
   type: 'data';
   shape: 'array' | 'object';
   fields?: Record<string, DataFieldType>;
+  /**
+   * Another `shape: 'array'` data prop of the same manifest whose fields
+   * include `key: 'string'` (Table `rows` → `columns`). While this prop's
+   * binding has no example data, the generated type has one string field per
+   * `key` of that prop's value.
+   */
+  fieldsFrom?: string;
 }
 
 export type PropSpec =

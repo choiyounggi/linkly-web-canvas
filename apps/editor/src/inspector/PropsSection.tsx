@@ -2,6 +2,8 @@ import type { CanvasNode, Op } from '@linkly/ir';
 import type { PaletteEntry, PalettePropSpec } from '@linkly/canvas-runtime/protocol';
 import { useId } from 'react';
 import { CommitInput } from './CommitInput';
+import { DataRowsEditor } from './DataRowsEditor';
+import { SampleEditor } from './SampleEditor';
 import { CheckboxField, Chip, Field, isBind, isToken, SelectField } from './fields';
 import { parseDataPath, parseHandler, parseNumber, parseText, sameValue } from './parse';
 import styles from './Inspector.module.css';
@@ -56,7 +58,14 @@ export function PropsSection({
           <p className={styles.hint}>고칠 수 있는 속성이 없습니다</p>
         ) : (
           Object.entries(manifest.entry.props).map(([key, spec]) => (
-            <PropField key={key} node={node} name={key} spec={spec} dispatch={dispatch} />
+            <PropField
+              key={key}
+              node={node}
+              name={key}
+              spec={spec}
+              specs={manifest.entry.props}
+              dispatch={dispatch}
+            />
           ))
         ))}
     </section>
@@ -155,11 +164,14 @@ function PropField({
   node,
   name,
   spec,
+  specs,
   dispatch,
 }: {
   node: CanvasNode;
   name: string;
   spec: PalettePropSpec;
+  /** Every prop of the component, for data props that refer to one another (fieldsFrom). */
+  specs: Readonly<Record<string, PalettePropSpec>>;
   dispatch: Dispatch;
 }) {
   const id = useId();
@@ -183,6 +195,15 @@ function PropField({
           actionLabel={`${label} 연결 해제`}
           onAction={() => setProp(null)}
         />
+        {spec.type === 'data' && isBind(current) && (
+          <SampleEditor
+            label={label}
+            value={current}
+            spec={spec}
+            siblingProps={node.props}
+            onApply={setProp}
+          />
+        )}
       </Field>
     );
   }
@@ -215,7 +236,25 @@ function PropField({
     }
     case 'data':
       return (
-        <Field field={field} label={label} htmlFor={id}>
+        // With a rows editor, the prop's label heads the rows and the path input has its own.
+        <Field field={field} label={label} {...(spec.fields === undefined && { htmlFor: id })}>
+          {spec.fields !== undefined && (
+            <DataRowsEditor
+              label={label}
+              fields={spec.fields}
+              value={current}
+              // Another prop's fields come from these rows' keys (Table rows → columns).
+              needsKeys={Object.values(specs).some(
+                (other) => other.type === 'data' && other.fieldsFrom === name,
+              )}
+              onSet={setProp}
+            />
+          )}
+          {spec.fields !== undefined && (
+            <label className={styles.label} htmlFor={id}>
+              데이터 연결 경로
+            </label>
+          )}
           <CommitInput
             id={id}
             value=""

@@ -238,6 +238,43 @@ textarea.input {
   gap: var(--space-2);
 }
 
+/* Data props: the rows editor (값 직접 입력) and the example data box of a binding. */
+.rowsEditor,
+.sampleEditor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dataRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.dataCell {
+  display: flex;
+  flex: 1 1 96px;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.dataRowActions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.sampleEditor code {
+  overflow-wrap: anywhere;
+}
+
 .extractBar {
   display: flex;
   flex-direction: column;

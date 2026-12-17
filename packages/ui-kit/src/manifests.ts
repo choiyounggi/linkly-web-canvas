@@ -211,7 +211,7 @@ export const manifests = {
         shape: 'array',
         fields: { key: 'string', header: 'string' },
       },
-      rows: { type: 'data', label: '행', shape: 'array' },
+      rows: { type: 'data', label: '행', shape: 'array', fieldsFrom: 'columns' },
       emptyText: text(EMPTY_TEXT, '데이터가 없습니다'),
     },
     style: STYLE,
