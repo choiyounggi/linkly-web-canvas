@@ -1,0 +1,33 @@
+{
+  "id": "beta",
+  "version": "2.1.0",
+  "components": [
+    {
+      "component": null,
+      "manifest": {
+        "name": "BetaBadge",
+        "label": "베타 배지",
+        "category": "베타",
+        "importPath": "beta-lib",
+        "props": { "label": { "type": "text", "default": "베타" } },
+        "style": { "target": "wrapper" },
+        "defaultSize": { "width": "hug", "height": "hug" },
+        "canHaveChildren": false
+      }
+    },
+    {
+      "component": null,
+      "manifest": {
+        "name": "BetaNote",
+        "label": "베타 메모",
+        "category": "베타",
+        "importPath": "beta-lib",
+        "props": { "text": { "type": "text", "default": "메모", "multiline": true } },
+        "style": { "target": "wrapper" },
+        "defaultSize": { "width": 200, "height": "hug" },
+        "canHaveChildren": false
+      }
+    }
+  ],
+  "dependencies": { "beta-lib": "2.1.0" }
+}

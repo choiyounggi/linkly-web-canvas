@@ -5,7 +5,13 @@
 // This file is the only part of the runtime the editor may import
 // (dependency rule editor-canvas-runtime-protocol-only), so it imports zod and
 // @linkly/ir only: no React, no renderer, no packs.
-import { documentSchema, interactionStateSchema, opSchema, sizeSchema } from '@linkly/ir';
+import {
+  documentSchema,
+  interactionStateSchema,
+  opSchema,
+  packRefSchema,
+  sizeSchema,
+} from '@linkly/ir';
 import { z } from 'zod';
 
 export const CHANNEL = 'linkly-canvas';
@@ -185,6 +191,35 @@ export const previewVariantMessageSchema = z.strictObject({
   choice: z.record(z.string().min(1), z.string().min(1)).nullable(),
 });
 
+/** One pinned pack's files, as the editor fetched them for `loadPacks`. */
+export const packFilesSchema = z.strictObject({
+  id: z.string().min(1),
+  ref: packRefSchema,
+  /** `pack.js`, checked against `ref.sha256` before it runs. */
+  code: z.string(),
+  /** `pack.css`, sent only when `ref.cssSha256` pins one. */
+  css: z.string().exactOptional(),
+  /** `pack.json`, unchecked: the runtime checks it with componentPackSchema. */
+  data: z.unknown(),
+});
+export type PackFiles = z.infer<typeof packFilesSchema>;
+
+/**
+ * Every pack the document pins (ui-kit aside), each once. A pack the runtime
+ * loaded before and this list leaves out is removed; one listed with the ref
+ * it already has is kept as it is. The runtime answers with `packsLoaded`.
+ */
+export const loadPacksMessageSchema = z.strictObject({
+  ...envelope,
+  type: z.literal('loadPacks'),
+  packs: z
+    .array(packFilesSchema)
+    .refine(
+      (packs) => new Set(packs.map(({ id }) => id)).size === packs.length,
+      'lists a pack id twice',
+    ),
+});
+
 export const editorMessageSchema = z.discriminatedUnion('type', [
   loadMessageSchema,
   applyOpsMessageSchema,
@@ -194,6 +229,7 @@ export const editorMessageSchema = z.discriminatedUnion('type', [
   cancelTextEditMessageSchema,
   forceStateMessageSchema,
   previewVariantMessageSchema,
+  loadPacksMessageSchema,
 ]);
 export type EditorMessage = z.infer<typeof editorMessageSchema>;
 
@@ -249,10 +285,14 @@ export const hitMessageSchema = z.strictObject({
  */
 export const INVALID_LOAD_CODE = 'invalid-load';
 
+/**
+ * scope 'pack': a loaded pack misbehaved while drawing (its theme could not be
+ * built); the canvas still draws, without that theme.
+ */
 export const errorMessageSchema = z.strictObject({
   ...runtimeEnvelope,
   type: z.literal('error'),
-  scope: z.enum(['op', 'render', 'message']),
+  scope: z.enum(['op', 'render', 'message', 'pack']),
   nodeId: nodeIdSchema.exactOptional(),
   code: z.string().exactOptional(),
   message: z.string(),
@@ -276,6 +316,40 @@ export const textEditEndMessageSchema = z.strictObject({
   committed: z.boolean(),
 });
 
+/**
+ * Why one pack of `loadPacks` was not loaded. HASH_MISMATCH: its code or CSS
+ * is not the pinned file (the code is not run). IMPORT_FAILED: its code threw
+ * or is not a module. INVALID_PACK: its pack.json breaks the pack rules, names
+ * another id or version, or a file is too large. MISSING_EXPORT: the code
+ * lacks a component, provider or theme factory pack.json names.
+ */
+export const PACK_FAILURE_CODES = [
+  'HASH_MISMATCH',
+  'IMPORT_FAILED',
+  'INVALID_PACK',
+  'MISSING_EXPORT',
+] as const;
+export type PackFailureCode = (typeof PACK_FAILURE_CODES)[number];
+
+export const packFailureSchema = z.strictObject({
+  id: z.string().min(1),
+  code: z.enum(PACK_FAILURE_CODES),
+  message: z.string(),
+});
+export type PackFailure = z.infer<typeof packFailureSchema>;
+
+/**
+ * The answer to one `loadPacks`: the ids now loaded, the ones that failed, and
+ * the palette of everything registered (ui-kit first, as in `ready`).
+ */
+export const packsLoadedMessageSchema = z.strictObject({
+  ...runtimeEnvelope,
+  type: z.literal('packsLoaded'),
+  loaded: z.array(z.string().min(1)),
+  failed: z.array(packFailureSchema),
+  palette: z.array(paletteEntrySchema),
+});
+
 export const runtimeMessageSchema = z.discriminatedUnion('type', [
   readyMessageSchema,
   rectsMessageSchema,
@@ -283,6 +357,7 @@ export const runtimeMessageSchema = z.discriminatedUnion('type', [
   errorMessageSchema,
   needLoadMessageSchema,
   textEditEndMessageSchema,
+  packsLoadedMessageSchema,
 ]);
 export type RuntimeMessage = z.infer<typeof runtimeMessageSchema>;
 
