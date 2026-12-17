@@ -4,7 +4,7 @@ import { RegistryError } from './errors';
 import { createRegistry } from './registry';
 import { componentPackSchema, formatIssues, themeSpecSchema } from './schema';
 import { pack } from './test-helpers';
-import { buildTheme, fillTheme } from './theme';
+import { buildTheme, fillTheme, isThemeColor } from './theme';
 import { isExactVersion } from './index';
 import type { ComponentPack, ProviderSpec, ThemeSpec } from './types';
 
@@ -93,6 +93,52 @@ describe('buildTheme', () => {
   it('throws INVALID_THEME_TOKEN for a color token in a string field', () => {
     const tokens = { ...TOKENS, 'font.body': { type: 'color', value: '#000' } as TokenValue };
     expect(errorOf(() => buildTheme(MUI_THEME, tokens)).code).toBe('INVALID_THEME_TOKEN');
+  });
+
+  it.each([
+    ['#rgb', '#36f'],
+    ['#rgba', '#36fa'],
+    ['#rrggbb', '#3366FF'],
+    ['#rrggbbaa', '#3366ff80'],
+    ['rgb()', 'rgb(51, 102, 255)'],
+    ['rgba()', 'RGBA(51 102 255 / 0.5)'],
+    ['hsl()', 'hsl(220, 100%, 60%)'],
+    ['hsla()', 'hsla(220.5, 100%, 60%, .5)'],
+  ])('accepts a %s color token value', (_form, color) => {
+    expect(isThemeColor(color)).toBe(true);
+    expect(
+      buildTheme(MUI_THEME, { ...TOKENS, 'color.primary': { type: 'color', value: color } }),
+    ).toMatchObject({ palette: { primary: { main: color } } });
+  });
+
+  it.each([
+    ['a color name', 'red'],
+    ['a CSS variable', 'var(--x)'],
+    ['transparent', 'transparent'],
+    ['the empty string', ''],
+    ['a 5-digit hex', '#12345'],
+    ['rgb() with nothing inside', 'rgb()'],
+    ['rgb() with a nested call', 'rgb(var(--r), 0, 0)'],
+    ['hsl() with deg', 'hsl(220deg, 100%, 60%)'],
+  ])(
+    'throws INVALID_THEME_TOKEN naming the token and value for %s (T4.5 error case)',
+    (_case, color) => {
+      expect(isThemeColor(color)).toBe(false);
+      const error = errorOf(() =>
+        buildTheme(MUI_THEME, { ...TOKENS, 'color.primary': { type: 'color', value: color } }),
+      );
+      expect(error.code).toBe('INVALID_THEME_TOKEN');
+      expect(error.message).toContain('color.primary');
+      expect(error.message).toContain(JSON.stringify(color));
+    },
+  );
+
+  it('does not check the value of a color token no path uses', () => {
+    const tokens: Record<string, TokenValue> = {
+      ...TOKENS,
+      'color.unused': { type: 'color', value: 'var(--x)' },
+    };
+    expect(buildTheme(MUI_THEME, tokens)).toEqual(buildTheme(MUI_THEME, TOKENS));
   });
 
   it('throws INVALID_PACK for a spec that breaks the rules instead of building a broken object', () => {

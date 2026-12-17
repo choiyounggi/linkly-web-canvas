@@ -4,12 +4,23 @@ import { formatIssues, themeSpecSchema } from './schema';
 import type { ThemeSpec } from './types';
 
 /**
+ * A color a theme library can compute with (MUI darkens and lightens it):
+ * `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb()`/`rgba()`/`hsl()`/`hsla()`
+ * holding only digits, `%`, `,`, `/`, `.` and spaces. Not names (`red`),
+ * `var(--x)`, `transparent` or the empty string.
+ */
+export const isThemeColor = (value: string): boolean =>
+  /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) ||
+  /^(?:rgba?|hsla?)\((?=[^)]*\d)[\d%,/.\s]+\)$/i.test(value);
+
+/**
  * The library theme object `spec` makes from the design tokens: each path of
  * `spec.map` gets its token's value (a number token's number without its
  * unit). A path whose token does not exist is left out, so no tokens give
  * `{}` (the library's default theme). Throws `RegistryError('INVALID_THEME_TOKEN')`
- * when a token's type is not the path's `type`, and `INVALID_PACK` for a spec
- * that breaks the ThemeSpec rules.
+ * when a token's type is not the path's `type` or a color token's value is not
+ * an `isThemeColor` color, and `INVALID_PACK` for a spec that breaks the
+ * ThemeSpec rules.
  */
 export function buildTheme(
   spec: ThemeSpec,
@@ -37,6 +48,12 @@ export function fillTheme(
       throw new RegistryError(
         'INVALID_THEME_TOKEN',
         `${path} takes a ${type} token, but ${token} is a ${value.type} token`,
+      );
+    }
+    if (value.type === 'color' && !isThemeColor(value.value)) {
+      throw new RegistryError(
+        'INVALID_THEME_TOKEN',
+        `${path} takes a color such as #3366ff or rgb(51, 102, 255), but ${token} is ${JSON.stringify(value.value)}`,
       );
     }
     const parts = path.split('.');
