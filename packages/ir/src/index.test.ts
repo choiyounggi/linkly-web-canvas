@@ -40,6 +40,7 @@ describe('@linkly/ir entry', () => {
         'interactionStateSchema',
         'isValidHandlerName',
         'isValidPropName',
+        'layoutAt',
         'layoutSchema',
         'nodeMetaPatchSchema',
         'nodeMetaSchema',

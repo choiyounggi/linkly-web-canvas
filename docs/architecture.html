@@ -456,6 +456,7 @@ interface CanvasNode {
   layout: Layout;
   style: Style;                                   <span class="c">// desktop 기본값</span>
   responsive?: Partial&lt;Record&lt;Breakpoint, Partial&lt;Style&gt;&gt;&gt;;
+  responsiveLayout?: Partial&lt;Record&lt;Breakpoint, Layout&gt;&gt;; <span class="c">// 그 화면 크기부터 쓰는 레이아웃 전체 (mobile → tablet → layout 순으로 찾음)</span>
   states?: Partial&lt;Record&lt;State, Partial&lt;Style&gt;&gt;&gt;;
   events?: Record&lt;string, string&gt;;               <span class="c">// { onClick: 'onCreate' } → View prop 이름</span>
   children: NodeId[];
@@ -480,6 +481,7 @@ type Op =
   | { t: 'move'; id: NodeId; parent: NodeId; index: number }
   | { t: 'remove'; id: NodeId }
   | { t: 'setStyle'; id: NodeId; bp?: Breakpoint; state?: State; patch: Partial&lt;Style&gt; }
+  | { t: 'setLayout'; id: NodeId; bp?: Breakpoint; layout: Layout | null } <span class="c">// bp 없으면 기본 레이아웃, bp와 null이면 그 화면 크기 레이아웃 해제</span>
   | { t: 'setText'; id: NodeId; text: string }
   | { t: 'setEvent'; id: NodeId; event: string; handler: string | null }  <span class="c">// null은 연결 해제. event는 onX, handler는 prop 이름이 될 수 있는 JS 식별자</span>
   | { t: 'setToken'; name: string; value: TokenValue }
@@ -497,7 +499,7 @@ type Op =
         <tr><td>팔레트의 Button을 Stack 안 세 번째 자리에 드롭</td><td><code>insert(parent, index: 2)</code></td><td>JSX 세 번째 자식으로 <code>&lt;Button&gt;</code> 추가</td></tr>
         <tr><td>모서리 핸들로 크기 조절</td><td><code>setStyle({ width: 120 })</code></td><td><code>.button { width: 120px }</code>, 너비 모드가 Fixed로 바뀜</td></tr>
         <tr><td>텍스트 더블클릭 후 고쳐 쓰기</td><td><code>setText</code></td><td>JSX 안의 문구 변경</td></tr>
-        <tr><td>Mobile 탭에서 Stack 방향을 세로로</td><td><code>setStyle(bp: 'mobile')</code></td><td><code>@media (max-width: 767px) { flex-direction: column }</code></td></tr>
+        <tr><td>Mobile 탭에서 Stack 방향을 세로로</td><td><code>setLayout(bp: 'mobile')</code> → <code>responsiveLayout.mobile</code></td><td><code>@media (max-width: 767px) { flex-direction: column }</code></td></tr>
         <tr><td>hover 탭에서 배경색 변경</td><td><code>setStyle(state: 'hover')</code></td><td><code>.button:hover { … }</code></td></tr>
         <tr><td>노드 3개 선택 → 컴포넌트로 만들기</td><td><code>extractComponent</code></td><td>새 파일 <code>components/UserRow/</code> + 원래 자리는 <code>&lt;UserRow /&gt;</code></td></tr>
         <tr><td>토큰 <code>color.primary</code> 값 수정</td><td><code>setToken</code></td><td><code>tokens.css</code> 한 줄만 바뀌고 쓰는 곳 전체에 반영</td></tr>

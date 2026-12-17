@@ -480,6 +480,59 @@ describe('canvas overlay on a component original', () => {
   });
 });
 
+describe('canvas overlay outside-parent mark', () => {
+  const outsideRects = { ...RECTS, q: r(380, 300, 50, 50) };
+  const box = () => screen.getByTestId('canvas-selection');
+
+  it('marks the one selected node drawn outside its free parent', () => {
+    setup({ rects: outsideRects });
+    act(() => selectionStore.getState().select(['q']));
+    expect(box().dataset['outside']).toBe('true');
+  });
+
+  it('does not mark a node inside, several selected nodes, or a stack parent', () => {
+    const { store, canvas } = setup();
+    act(() => selectionStore.getState().select(['q']));
+    expect(box().dataset['outside']).toBeUndefined();
+    act(() => {
+      canvas.setState({ rects: outsideRects });
+      selectionStore.getState().select(['q', 'p']);
+    });
+    expect(screen.getAllByTestId('canvas-selection').every((el) => !el.dataset['outside'])).toBe(
+      true,
+    );
+    // f is free on desktop only: on mobile it is a stack, so q is not "outside" there.
+    act(() => {
+      store.getState().dispatch({
+        t: 'setLayout',
+        id: 'f',
+        bp: 'mobile',
+        layout: {
+          mode: 'stack',
+          direction: 'column',
+          gap: 0,
+          align: 'start',
+          justify: 'start',
+          wrap: false,
+        },
+      });
+      store.setState({ breakpoint: 'mobile' });
+      selectionStore.getState().select(['q']);
+    });
+    expect(box().dataset['outside']).toBeUndefined();
+  });
+
+  it('marks it on mobile where the parent is free only there', () => {
+    const doc = document_();
+    doc.nodes['s'] = { ...doc.nodes['s']!, responsiveLayout: { mobile: { mode: 'free' } } };
+    const { store } = setup({ doc, rects: { ...RECTS, t3: r(0, 60, 500, 30) } });
+    act(() => selectionStore.getState().select(['t3']));
+    expect(box().dataset['outside']).toBeUndefined();
+    act(() => store.setState({ breakpoint: 'mobile' }));
+    expect(box().dataset['outside']).toBe('true');
+  });
+});
+
 describe('dropTargetAt', () => {
   it('drops into the container under the point, with its insertion line', () => {
     const doc = document_();
@@ -487,6 +540,16 @@ describe('dropTargetAt', () => {
     const found = dropTargetAt(doc, 'root', RECTS, { x: 10, y: 40 }, getParent);
     expect(found?.target).toEqual({ parent: 's', index: 1 });
     expect(found?.line).not.toBeNull();
+  });
+
+  it('uses the container layout of the breakpoint: free on mobile gives x / y and no line', () => {
+    const doc = document_();
+    doc.nodes['s'] = { ...doc.nodes['s']!, responsiveLayout: { mobile: { mode: 'free' } } };
+    const { getParent } = createEditorStore({ doc }).getState();
+    const mobile = dropTargetAt(doc, 'root', RECTS, { x: 10, y: 40 }, getParent, [], 'mobile');
+    expect(mobile).toEqual({ target: { parent: 's', index: 3, x: 10, y: 40 }, line: null });
+    const desktop = dropTargetAt(doc, 'root', RECTS, { x: 10, y: 40 }, getParent, [], 'desktop');
+    expect(desktop?.target).toEqual({ parent: 's', index: 1 });
   });
 
   it('finds no place in a leaf root (a component made from one Text), so no line either', () => {

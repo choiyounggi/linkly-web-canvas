@@ -515,6 +515,26 @@ describe('style and breakpoints', () => {
     expect(fieldEl('style.width').dataset['overridden']).toBeUndefined();
   });
 
+  it('names the breakpoint beside a field its layer changes (Tablet에서 바꿈, Mobile에서 바꿈)', () => {
+    setup({ breakpoint: 'tablet' });
+    expect(within(fieldEl('style.height')).getByTestId('override-note').textContent).toBe(
+      'Tablet에서 바꿈',
+    );
+    expect(within(fieldEl('style.width')).queryByTestId('override-note')).toBeNull();
+  });
+
+  it('shows Mobile에서 바꿈 only for the mobile layer on mobile', () => {
+    const doc = makeDoc();
+    doc.nodes['w'] = widget({ responsive: { tablet: { height: 40 }, mobile: { width: 90 } } });
+    setup({ doc, breakpoint: 'mobile' });
+    expect(within(fieldEl('style.width')).getByTestId('override-note').textContent).toBe(
+      'Mobile에서 바꿈',
+    );
+    // The tablet layer's height shows on mobile but is not this breakpoint's layer.
+    expect(textbox('style.height').value).toBe('40');
+    expect(within(fieldEl('style.height')).queryByTestId('override-note')).toBeNull();
+  });
+
   it('on desktop has no overridden fields and edits the base style', async () => {
     const { dispatch, user } = setup();
     expect(fieldEl('style.height').dataset['overridden']).toBeUndefined();
@@ -651,16 +671,10 @@ describe('layout', () => {
     ]);
   });
 
-  it('notes on tablet that layout applies to every screen size', () => {
+  it('no longer says on tablet that layout applies to every screen size', () => {
     setup({ select: ['f'], breakpoint: 'tablet' });
-    expect(screen.getByTestId('inspector-layout-note').textContent).toBe(
-      '레이아웃은 모든 화면 크기에 함께 적용됩니다',
-    );
-  });
-
-  it('has no note on desktop', () => {
-    setup({ select: ['f'] });
     expect(screen.queryByTestId('inspector-layout-note')).toBeNull();
+    expect(screen.queryByText('레이아웃은 모든 화면 크기에 함께 적용됩니다')).toBeNull();
   });
 });
 

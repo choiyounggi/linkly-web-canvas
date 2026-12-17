@@ -91,12 +91,22 @@ interface SelectFieldProps {
   onReset?: () => void;
   overrideNote?: string;
   note?: string;
+  /** Shown but not editable here (the reason goes in `note`). */
+  locked?: boolean;
 }
 
 /** A select that edits on change. A value outside `options` shows as an empty choice. */
-export function SelectField({ field, label, value, options, onChange, ...rest }: SelectFieldProps) {
+export function SelectField({
+  field,
+  label,
+  value,
+  options,
+  onChange,
+  locked = false,
+  ...rest
+}: SelectFieldProps) {
   const id = useId();
-  const disabled = !useEditingAllowed();
+  const disabled = !useEditingAllowed() || locked;
   const known = options.some((option) => option.value === value);
   return (
     <Field field={field} label={label} htmlFor={id} {...rest}>
@@ -131,6 +141,7 @@ export function CheckboxField({
   onChange: (checked: boolean) => void;
   overridden?: boolean;
   onReset?: () => void;
+  overrideNote?: string;
 }) {
   const id = useId();
   const disabled = !useEditingAllowed();

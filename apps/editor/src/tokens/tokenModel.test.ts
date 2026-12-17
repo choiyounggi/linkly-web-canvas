@@ -185,6 +185,11 @@ describe('tokenUsageLines', () => {
 
   it('labels layout gaps and props, and falls back to the path', () => {
     expect(usageFieldLabel(['layout', 'rowGap'])).toBe('행 간격');
+    expect(usageFieldLabel(['responsiveLayout', 'mobile', 'gap'])).toBe('간격 (모바일)');
+    expect(usageFieldLabel(['responsiveLayout', 'tablet', 'columnGap'])).toBe('열 간격 (태블릿)');
+    expect(usageFieldLabel(['responsiveLayout', 'mobile', 'columns'])).toBe(
+      'responsiveLayout.mobile.columns',
+    );
     expect(usageFieldLabel(['props', 'tone'])).toBe('tone');
     expect(usageFieldLabel(['style', 'zIndex'])).toBe('style.zIndex');
     expect(usageFieldLabel(['states', 'hover', 'shadow'])).toBe('그림자 (마우스 올림)');

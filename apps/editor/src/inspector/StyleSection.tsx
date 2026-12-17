@@ -13,6 +13,7 @@ import {
 import { effectiveStyle, stateStyle, stateStyleOp, styleOpAt } from '../model/nodeModel';
 import type { VariantTarget } from '../store';
 import { SelectField, ValueField, type Option, type TokenKind } from './fields';
+import { breakpointNote } from './LayoutSection';
 import { parseColor, parseCssText, parseNumber, parseSize, sameValue, type Parsed } from './parse';
 import styles from './Inspector.module.css';
 
@@ -214,6 +215,7 @@ export function StyleSection({
       overridden: true,
       onReset: () => dispatch(opFor({ [key]: null } as Patch<Style>)),
       ...(layered && { overrideNote: '덮어씀' }),
+      ...(!layered && breakpoint !== 'desktop' && { overrideNote: breakpointNote(breakpoint) }),
     }),
     ...(shadowed.has(key) && { note: shadowed.get(key) as string }),
   });

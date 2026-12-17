@@ -7,6 +7,7 @@ import {
   lookup,
   nodeTokenRefs,
   renameNodeTokenRefs,
+  responsiveLayoutProblem,
   rootIds,
   tokenUsages,
 } from './document';
@@ -217,11 +218,9 @@ function patchRecord<T extends object>(
 const isEmpty = (record: object): boolean => Object.keys(record).length === 0;
 
 /** Sets `node[key]` to `value`, or removes the key when `value` is empty. */
-function setOptional<K extends 'responsive' | 'states' | 'variantStyles' | 'events' | 'meta'>(
-  node: CanvasNode,
-  key: K,
-  value: NonNullable<CanvasNode[K]>,
-): CanvasNode {
+function setOptional<
+  K extends 'responsive' | 'responsiveLayout' | 'states' | 'variantStyles' | 'events' | 'meta',
+>(node: CanvasNode, key: K, value: NonNullable<CanvasNode[K]>): CanvasNode {
   return isEmpty(value) ? omit(node, key) : { ...node, [key]: value };
 }
 
@@ -313,6 +312,8 @@ function checkNewSubtree(
     if (node.kind === 'instance' && node.component === undefined) {
       throw new OpError('INVALID_OP', `instance ${node.id} has no component`);
     }
+    const layoutProblem = responsiveLayoutProblem(node);
+    if (layoutProblem !== undefined) throw new OpError('INVALID_RESPONSIVE_LAYOUT', layoutProblem);
     const usedId = localComponentOf(node);
     if (usedId !== undefined) {
       const used = usedId === adding?.id ? adding : lookup(doc.components, usedId);
@@ -585,12 +586,38 @@ function setVariantStyle(
   return { doc: replaceNode(doc, next), inverse };
 }
 
+/**
+ * Base layout without `bp`; with `bp`, that breakpoint's layout (null removes
+ * it, and removing the last one removes `responsiveLayout`). Values equal to
+ * a lower layer are kept as given. INVALID_RESPONSIVE_LAYOUT for a breakpoint
+ * layout of mode 'none' or on an instance or a node whose base layout is
+ * 'none', and for a base 'none' on a node that has breakpoint layouts.
+ */
 function setLayout(doc: CanvasDocument, op: SetLayoutOp): ApplyResult {
   const node = getNode(doc, op.id);
-  checkTokens(doc, op.layout, `setLayout ${op.id}`);
-  const inverse: SetLayoutOp = { t: 'setLayout', id: op.id, layout: node.layout };
-  if (sameJson(node.layout, op.layout)) return { doc, inverse };
-  return { doc: replaceNode(doc, { ...node, layout: op.layout }), inverse };
+  const where = op.bp === undefined ? `setLayout ${op.id}` : `setLayout ${op.id} ${op.bp}`;
+  if (op.layout !== null) checkTokens(doc, op.layout, where);
+  if (op.bp === undefined) {
+    if (op.layout === null) throw new OpError('INVALID_OP', `${where}: layout cannot be null`);
+    const inverse: SetLayoutOp = { t: 'setLayout', id: op.id, layout: node.layout };
+    if (sameJson(node.layout, op.layout)) return { doc, inverse };
+    if (op.layout.mode === 'none' && node.responsiveLayout !== undefined) {
+      throw new OpError(
+        'INVALID_RESPONSIVE_LAYOUT',
+        `${where}: remove the breakpoint layouts before setting layout none`,
+      );
+    }
+    return { doc: replaceNode(doc, { ...node, layout: op.layout }), inverse };
+  }
+  const layers = node.responsiveLayout ?? {};
+  const previous = layers[op.bp] ?? null;
+  const inverse: SetLayoutOp = { t: 'setLayout', id: op.id, bp: op.bp, layout: previous };
+  if (sameJson(previous, op.layout)) return { doc, inverse };
+  const nextLayers = op.layout === null ? omit(layers, op.bp) : { ...layers, [op.bp]: op.layout };
+  const next = setOptional(node, 'responsiveLayout', nextLayers);
+  const problem = responsiveLayoutProblem(next);
+  if (problem !== undefined) throw new OpError('INVALID_RESPONSIVE_LAYOUT', `${where}: ${problem}`);
+  return { doc: replaceNode(doc, next), inverse };
 }
 
 function setText(doc: CanvasDocument, op: SetTextOp): ApplyResult {

@@ -105,6 +105,43 @@ describe('nudgeOps', () => {
     ]);
   });
 
+  it('uses the parent layout of the breakpoint: free only on mobile moves x/y in the mobile layer', () => {
+    const doc = sample();
+    doc.nodes['s'] = { ...doc.nodes['s']!, responsiveLayout: { mobile: { mode: 'free' } } };
+    expect(nudgeOps(doc, ['t2'], parents(doc), 'mobile', 'ArrowRight', 1)).toEqual([
+      { t: 'setStyle', id: 't2', bp: 'mobile', patch: { x: 1 } },
+    ]);
+    // On desktop the same parent is a column stack: ArrowRight is its cross axis.
+    expect(nudgeOps(doc, ['t2'], parents(doc), 'desktop', 'ArrowRight', 1)).toEqual([]);
+    // And a parent free on desktop but a stack on mobile reorders there.
+    doc.nodes['f'] = {
+      ...doc.nodes['f']!,
+      responsiveLayout: {
+        mobile: {
+          mode: 'stack',
+          direction: 'row',
+          gap: 0,
+          align: 'start',
+          justify: 'start',
+          wrap: false,
+        },
+      },
+    };
+    expect(
+      childrenAfter(doc, nudgeOps(doc, ['p'], parents(doc), 'mobile', 'ArrowRight', 1), 'f'),
+    ).toEqual(['q', 'p']);
+  });
+
+  it('duplicates with the 10px offset in the breakpoint layer where the parent is free there', () => {
+    const doc = sample();
+    doc.nodes['s'] = { ...doc.nodes['s']!, responsiveLayout: { mobile: { mode: 'free' } } };
+    let n = 0;
+    const { ops } = duplicateOps(doc, ['t1'], parents(doc), 'mobile', () => `copy${++n}`);
+    const inserted = ops[0]?.t === 'insert' ? ops[0].nodes[0] : undefined;
+    expect(inserted?.responsive).toEqual({ mobile: { x: 10, y: 10 } });
+    expect(inserted?.style).toEqual(doc.nodes['t1']?.style);
+  });
+
   it('reorders in a stack along its main axis and ignores the cross axis', () => {
     const doc = sample();
     const down = nudgeOps(doc, ['t1', 't2'], parents(doc), 'desktop', 'ArrowDown', 1);

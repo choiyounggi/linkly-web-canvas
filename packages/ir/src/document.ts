@@ -1,6 +1,6 @@
 import { OpError } from './errors';
 import { createId, type IdGenerator } from './id';
-import type { CanvasDocument, CanvasNode, NodeId, TokenRef } from './types';
+import type { Breakpoint, CanvasDocument, CanvasNode, Layout, NodeId, TokenRef } from './types';
 
 export interface CreateEmptyDocumentOptions {
   /** Defaults to createId; inject a deterministic one in tests. */
@@ -78,6 +78,40 @@ export function collectSubtree(doc: CanvasDocument, id: NodeId): CanvasNode[] {
   return out;
 }
 
+/**
+ * The layout a node uses at `bp`: mobile falls back to tablet, tablet to the
+ * base `layout`. The result is one of the node's own layout objects.
+ */
+export function layoutAt(
+  node: Pick<CanvasNode, 'layout' | 'responsiveLayout'>,
+  bp: Breakpoint,
+): Layout {
+  const layers = node.responsiveLayout;
+  if (bp === 'mobile') return layers?.mobile ?? layers?.tablet ?? node.layout;
+  if (bp === 'tablet') return layers?.tablet ?? node.layout;
+  return node.layout;
+}
+
+/**
+ * Why `node`'s responsiveLayout breaks the rules (a breakpoint layout of mode
+ * 'none', or one on an instance or on a node whose base layout is 'none'), or
+ * undefined when it has none or they are fine.
+ */
+export function responsiveLayoutProblem(node: CanvasNode): string | undefined {
+  const layers = node.responsiveLayout;
+  if (layers === undefined) return undefined;
+  if (node.kind === 'instance') {
+    return `instance ${node.id} cannot have breakpoint layouts (it uses its component's)`;
+  }
+  if (node.layout.mode === 'none') {
+    return `node ${node.id} has layout none, so it cannot have breakpoint layouts`;
+  }
+  for (const [bp, layout] of Object.entries(layers)) {
+    if (layout.mode === 'none') return `node ${node.id} ${bp} layout cannot be none`;
+  }
+  return undefined;
+}
+
 /** A `{ token }` object with no other keys. */
 export function isTokenRef(value: unknown): value is TokenRef {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -91,7 +125,10 @@ export interface TokenUsage {
   path: string[];
 }
 
-/** Every token reference in one node: style, responsive, states, variant styles, layout and top-level props. */
+/**
+ * Every token reference in one node: style, responsive, states, variant
+ * styles, layout, breakpoint layouts and top-level props.
+ */
 export function nodeTokenRefs(node: CanvasNode): { name: string; path: string[] }[] {
   const out: { name: string; path: string[] }[] = [];
   const scan = (record: object, path: string[]): void => {
@@ -108,6 +145,9 @@ export function nodeTokenRefs(node: CanvasNode): { name: string; path: string[] 
     }
   }
   scan(node.layout, ['layout']);
+  for (const [bp, layout] of Object.entries(node.responsiveLayout ?? {})) {
+    scan(layout, ['responsiveLayout', bp]);
+  }
   scan(node.props, ['props']);
   return out;
 }
@@ -158,6 +198,9 @@ export function renameNodeTokenRefs(node: CanvasNode, from: string, to: string):
     put('variantStyles', styles);
   }
   put('layout', rename(node.layout));
+  if (node.responsiveLayout !== undefined) {
+    put('responsiveLayout', renameEach(node.responsiveLayout));
+  }
   put('props', rename(node.props));
   return changed ? next : node;
 }

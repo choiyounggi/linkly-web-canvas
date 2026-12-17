@@ -575,6 +575,62 @@ describe('generatePage: class names (T2.2)', () => {
     expect(css(page)).toContain('.button1:hover {');
     expect(css(page)).toContain('@media (max-width: 767px) {\n  .button1 {');
   });
+
+  it('writes a mobile column layout inside the mobile @media rule', async () => {
+    const stack = {
+      mode: 'stack',
+      direction: 'row',
+      gap: 8,
+      align: 'start',
+      justify: 'start',
+      wrap: false,
+    } as const;
+    const page = await generate(
+      pageDoc(
+        ['row'],
+        [
+          node('row', {
+            meta: { name: 'Row' },
+            layout: stack,
+            responsiveLayout: { mobile: { ...stack, direction: 'column' } },
+            children: ['a'],
+          }),
+          text('a', 'x', { style: { width: 'fill' } }),
+        ],
+      ),
+    );
+    expect(css(page)).toContain('.row {\n  display: flex;\n  flex-direction: row;');
+    expect(css(page)).toContain(
+      '@media (max-width: 767px) {\n  .row {\n    flex-direction: column;\n  }\n}',
+    );
+    expect(css(page)).toContain(
+      '@media (max-width: 767px) {\n  .text1 {\n    flex: 0 1 auto;\n    align-self: stretch;\n    min-width: auto;\n  }\n}',
+    );
+  });
+
+  it('writes no @media rule for a breakpoint layout equal to the one below', async () => {
+    const stack = {
+      mode: 'stack',
+      direction: 'row',
+      gap: 8,
+      align: 'start',
+      justify: 'start',
+      wrap: false,
+    } as const;
+    const page = await generate(
+      pageDoc(
+        ['row'],
+        [
+          node('row', {
+            meta: { name: 'Row' },
+            layout: stack,
+            responsiveLayout: { mobile: { ...stack } },
+          }),
+        ],
+      ),
+    );
+    expect(css(page)).not.toContain('@media');
+  });
 });
 
 describe('generatePage: CSS Module types', () => {
