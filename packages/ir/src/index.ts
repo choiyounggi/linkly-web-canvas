@@ -12,6 +12,7 @@ export {
   nodeMetaSchema,
   nodeSchema,
   opSchema,
+  packRefSchema,
   pageSchema,
   responsiveBreakpointSchema,
   sizeSchema,
@@ -35,6 +36,7 @@ export {
   type TokenUsage,
 } from './document';
 export { applyOp, applyOps, type ApplyManyResult, type ApplyResult } from './ops';
+export { BUILTIN_PACK_ID, isExactVersion, PACK_ID_MAX } from './packs';
 export {
   describeTokenUsages,
   isValidTokenName,

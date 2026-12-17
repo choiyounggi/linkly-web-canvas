@@ -24,6 +24,7 @@ import {
   walk,
 } from './components';
 import { OpError } from './errors';
+import { packIdProblem, packRefProblems, packUsages } from './packs';
 import { opSchema } from './schema';
 import type {
   AddComponentOp,
@@ -44,6 +45,7 @@ import type {
   SetEventOp,
   SetLayoutOp,
   SetMetaOp,
+  SetPackOp,
   SetPropsOp,
   SetStyleOp,
   SetTextOp,
@@ -111,6 +113,8 @@ export function applyOp(doc: CanvasDocument, op: Op): ApplyResult {
       return setToken(doc, op);
     case 'renameToken':
       return renameToken(doc, op);
+    case 'setPack':
+      return setPack(doc, op);
     case 'addPage':
       return addPage(doc, op);
     case 'removePage':
@@ -717,6 +721,41 @@ function setToken(doc: CanvasDocument, op: SetTokenOp): ApplyResult {
   const tokens =
     op.value === null ? omit(doc.tokens, op.name) : { ...doc.tokens, [op.name]: op.value };
   return { doc: { ...doc, tokens }, inverse };
+}
+
+/**
+ * Pins, re-pins or (ref null) unpins a pack. INVALID_PACK_REF for a bad id or
+ * ref, PACK_IN_USE when unpinning a pack an instance uses. Unpinning the last
+ * pack removes `packs`; unpinning a pack that is not pinned changes nothing.
+ */
+function setPack(doc: CanvasDocument, op: SetPackOp): ApplyResult {
+  const idProblem = packIdProblem(op.id);
+  if (idProblem !== undefined) throw new OpError('INVALID_PACK_REF', idProblem);
+  if (op.ref !== null) {
+    const problems = packRefProblems(op.ref);
+    if (problems.length > 0) {
+      throw new OpError(
+        'INVALID_PACK_REF',
+        `pack ${op.id}: ${problems.map((p) => p.message).join('; ')}`,
+      );
+    }
+  }
+  const packs = doc.packs ?? {};
+  const previous = lookup(packs, op.id) ?? null;
+  const inverse: SetPackOp = { t: 'setPack', id: op.id, ref: previous };
+  if (sameJson(previous, op.ref)) return { doc, inverse };
+  if (op.ref === null) {
+    const usages = packUsages(doc, op.id);
+    if (usages.length > 0) {
+      const shown = usages.slice(0, 5).join(', ');
+      const more = usages.length > 5 ? ` and ${usages.length - 5} more` : '';
+      throw new OpError('PACK_IN_USE', `pack ${op.id} is used by ${shown}${more}`);
+    }
+    const rest = omit(packs, op.id);
+    const next = Object.keys(rest).length === 0 ? omit(doc, 'packs') : { ...doc, packs: rest };
+    return { doc: next, inverse };
+  }
+  return { doc: { ...doc, packs: { ...packs, [op.id]: op.ref } }, inverse };
 }
 
 /**

@@ -10,6 +10,7 @@ import type {
   Layout,
   NodeMeta,
   Op,
+  PackRef,
   Page,
   Patch,
   PropField,
@@ -250,12 +251,21 @@ const storedComponentDefSchema = componentDefSchema.extend({
   props: z.array(componentPropDefSchema).default([]),
 });
 
+/** The shape only: the version, adapter and hash rules are checked by setPack and validateDocument. */
+export const packRefSchema = z.strictObject({
+  version: z.string(),
+  adapter: z.string(),
+  sha256: z.string(),
+  cssSha256: z.string().exactOptional(),
+});
+
 export const documentSchema = z.strictObject({
   schemaVersion: z.literal(1),
   pages: safeRecord(pageSchema),
   nodes: safeRecord(nodeSchema),
   components: safeRecord(storedComponentDefSchema),
   tokens: safeRecord(tokenValueSchema),
+  packs: safeRecord(packRefSchema).exactOptional(),
 });
 
 const id = z.string().min(1);
@@ -300,6 +310,8 @@ export const opSchema = z.discriminatedUnion('t', [
   z.strictObject({ t: z.literal('setMeta'), id, patch: nodeMetaPatchSchema }),
   z.strictObject({ t: z.literal('setToken'), name: safeName, value: tokenValueSchema.nullable() }),
   z.strictObject({ t: z.literal('renameToken'), from: safeName, to: safeName }),
+  // The id rules are checked by setPack (INVALID_PACK_REF).
+  z.strictObject({ t: z.literal('setPack'), id: z.string(), ref: packRefSchema.nullable() }),
   z.strictObject({ t: z.literal('addPage'), page: pageSchema, nodes: z.array(nodeSchema).min(1) }),
   z.strictObject({ t: z.literal('removePage'), id }),
   z.strictObject({
@@ -342,6 +354,7 @@ export type SchemaTypeChecks = [
   Assert<Same<z.infer<typeof nodeMetaPatchSchema>, Patch<NodeMeta>>>,
   Assert<Same<z.infer<typeof nodeSchema>, CanvasNode>>,
   Assert<Same<z.infer<typeof tokenValueSchema>, TokenValue>>,
+  Assert<Same<z.infer<typeof packRefSchema>, PackRef>>,
   Assert<Same<z.infer<typeof pageSchema>, Page>>,
   Assert<Same<z.infer<typeof propFieldSchema>, PropField>>,
   Assert<Same<z.infer<typeof componentPropDefSchema>, ComponentPropDef>>,

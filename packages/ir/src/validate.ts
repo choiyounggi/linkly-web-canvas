@@ -7,6 +7,7 @@ import {
 } from './components';
 import { lookup, nodeTokenRefs, responsiveLayoutProblem } from './document';
 import { isValidEventName, isValidHandlerName, isValidPropName } from './names';
+import { packIdProblem, packRefProblems } from './packs';
 import { propsSampleProblem, sampleProblemText } from './samples';
 import { documentSchema } from './schema';
 import { isValidTokenName, TOKEN_NAME_MAX, tokenVarName } from './tokens';
@@ -43,7 +44,8 @@ export type ValidationCode =
   | 'INVALID_TOKEN_NAME'
   | 'TOKEN_NAME_COLLISION'
   | 'INVALID_RESPONSIVE_LAYOUT'
-  | 'INVALID_SAMPLE';
+  | 'INVALID_SAMPLE'
+  | 'INVALID_PACK_REF';
 
 export interface ValidationIssue {
   code: ValidationCode;
@@ -202,7 +204,22 @@ export function validateDocument(doc: CanvasDocument): ValidationIssue[] {
 
   validateComponents(doc, add);
   validateTokenNames(doc, add);
+  validatePacks(doc, add);
   return issues;
+}
+
+/** Each pinned pack's id and ref follow the setPack rules. */
+function validatePacks(
+  doc: CanvasDocument,
+  add: (code: ValidationCode, path: (string | number)[], message: string) => void,
+): void {
+  for (const [id, ref] of Object.entries(doc.packs ?? {})) {
+    const idProblem = packIdProblem(id);
+    if (idProblem !== undefined) add('INVALID_PACK_REF', ['packs', id], idProblem);
+    for (const { field, message } of packRefProblems(ref)) {
+      add('INVALID_PACK_REF', ['packs', id, field], message);
+    }
+  }
 }
 
 /** Each token name follows isValidTokenName and becomes a CSS variable no other token does. */
