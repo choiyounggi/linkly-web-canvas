@@ -32,11 +32,11 @@ function kitPack(extra: Partial<ComponentPack> = {}): ComponentPack {
     ),
     source: {
       files: {
-        'components/Button.tsx': BUTTON_SOURCE,
-        'components/Card.tsx': CARD_SOURCE,
-        'kit.css': '.kit {}\n',
+        'src/design/components/Button.tsx': BUTTON_SOURCE,
+        'src/design/components/Card.tsx': CARD_SOURCE,
+        'src/design/kit.css': '.kit {}\n',
       },
-      globalCss: ['kit.css'],
+      globalCss: ['src/design/kit.css'],
     },
     ...extra,
   };
@@ -444,12 +444,16 @@ describe('generateProject: design files and packs', () => {
   });
 
   it('names the node whose @/design/ component has no source file', async () => {
-    const pack0 = kitPack({ source: { files: { 'components/Card.tsx': CARD_SOURCE } } });
+    const pack0 = kitPack({
+      source: { files: { 'src/design/components/Card.tsx': CARD_SOURCE } },
+    });
     const doc = pageDoc(['x', 'b'], [pack('x', 'Card', {}, 'kit'), pack('b', 'Button', {}, 'kit')]);
     const error = await errorOf(generateProject(doc, { registry: registryOf(pack0) }));
     expect(error.code).toBe('PACK_SOURCE_MISSING');
     expect(error.nodeId).toBe('b');
-    expect(error.message).toContain('components/Button.tsx');
+    expect(error.message).toContain(
+      'none of the source files src/design/components/Button.tsx, src/design/components/Button.ts, src/design/components/Button/index.tsx',
+    );
   });
 
   it('names the node when the pack has no source at all', async () => {
@@ -463,8 +467,11 @@ describe('generateProject: design files and packs', () => {
   it('rejects a pack source that would overwrite a generated file', async () => {
     const pack0 = kitPack({
       source: {
-        files: { 'components/Button.tsx': BUTTON_SOURCE, 'tokens.css': ':root {}' },
-        globalCss: ['tokens.css'],
+        files: {
+          'src/design/components/Button.tsx': BUTTON_SOURCE,
+          'src/design/tokens.css': ':root {}',
+        },
+        globalCss: ['src/design/tokens.css'],
       },
     });
     const error = await errorOf(generateProject(usingButton(), { registry: registryOf(pack0) }));
@@ -475,8 +482,11 @@ describe('generateProject: design files and packs', () => {
   it('rejects a pack file that differs from a generated file only in case', async () => {
     const pack0 = kitPack({
       source: {
-        files: { 'components/Button.tsx': BUTTON_SOURCE, 'Tokens.css': ':root {}' },
-        globalCss: ['Tokens.css'],
+        files: {
+          'src/design/components/Button.tsx': BUTTON_SOURCE,
+          'src/design/Tokens.css': ':root {}',
+        },
+        globalCss: ['src/design/Tokens.css'],
       },
     });
     const error = await errorOf(generateProject(usingButton(), { registry: registryOf(pack0) }));
@@ -494,13 +504,13 @@ describe('generateProject: design files and packs', () => {
           manifest({ name: 'Tag', importPath: '@/design/components/button' }),
         ),
       ],
-      source: { files: { 'components/button.tsx': BUTTON_SOURCE } },
+      source: { files: { 'src/design/components/button.tsx': BUTTON_SOURCE } },
     });
     const doc = pageDoc(['b', 't'], [pack('b', 'Button', {}, 'kit'), pack('t', 'Tag', {}, 'kit2')]);
     const error = await errorOf(generateProject(doc, { registry: registryOf(kitPack(), other) }));
     expect(error.code).toBe('PACK_SOURCE_CONFLICT');
     expect(error.message).toBe(
-      'PACK_SOURCE_CONFLICT: packs kit and kit2 have the source files components/Button.tsx and components/button.tsx',
+      'PACK_SOURCE_CONFLICT: packs kit and kit2 have the source files src/design/components/Button.tsx and src/design/components/button.tsx',
     );
   });
 
@@ -513,7 +523,7 @@ describe('generateProject: design files and packs', () => {
           manifest({ name: 'Tag', importPath: '@/design/components/Button.tsx/Tag' }),
         ),
       ],
-      source: { files: { 'components/Button.tsx/Tag.tsx': BUTTON_SOURCE } },
+      source: { files: { 'src/design/components/Button.tsx/Tag.tsx': BUTTON_SOURCE } },
     });
     const doc = pageDoc(['b', 't'], [pack('b', 'Button', {}, 'kit'), pack('t', 'Tag', {}, 'kit2')]);
     const error = await errorOf(generateProject(doc, { registry: registryOf(kitPack(), other) }));
@@ -622,7 +632,7 @@ describe('generateProject: design files and packs', () => {
 describe('generateProject: package.json', () => {
   it('has the base dependencies and the used packs’, the generator’s react pin winning', async () => {
     const lib = libPack('lib', {
-      dependencies: { react: '^18.0.0', 'lib-lib': '2.0.0', typescript: '^5.0.0' },
+      dependencies: { react: '18.3.1', 'lib-lib': '2.0.0', typescript: '5.9.3' },
     });
     const doc = pageDoc(['c'], [pack('c', 'Chart', {}, 'lib')]);
     const project = await generateProject(doc, { registry: registryOf(lib) });
@@ -654,7 +664,7 @@ describe('generateProject: package.json', () => {
   });
 
   it('leaves a generator devDependency a pack asks for (typescript) in devDependencies at 6.0.3', async () => {
-    const lib = libPack('lib', { dependencies: { typescript: '^5.0.0', vite: '^7.0.0' } });
+    const lib = libPack('lib', { dependencies: { typescript: '5.9.3', vite: '7.0.0' } });
     const doc = pageDoc(['c'], [pack('c', 'Chart', {}, 'lib')]);
     const project = await generateProject(doc, { registry: registryOf(lib) });
     const pkg = JSON.parse(fileOf(project, 'package.json').content) as Record<

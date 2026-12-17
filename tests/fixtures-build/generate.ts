@@ -7,8 +7,7 @@ import { generateProject, planProjectWrite } from '../../packages/codegen/src/in
 import { parseDocument, type CanvasDocument } from '../../packages/ir/src/index';
 import { createRegistry, defineComponent } from '../../packages/registry/src/index';
 import { manifests } from '../../packages/ui-kit/src/manifests';
-import { UI_KIT_SOURCES } from '../../packages/ui-kit/src/sources.generated';
-import { UI_KIT_CSS } from '../../packages/ui-kit/src/styles';
+import { uiKitPackData } from '../../packages/ui-kit/src/data';
 import { fileInside, outputDir } from './lib';
 
 export interface PageInfo {
@@ -26,10 +25,7 @@ export interface PageInfo {
  * the root type check, which has no DOM lib (tests/codegen does the same).
  */
 const uiKitPack = {
-  id: '@linkly/ui-kit',
-  version: '0.1.0',
-  dependencies: { react: '^19.0.0' },
-  source: { files: { ...UI_KIT_SOURCES, 'ui-kit.css': UI_KIT_CSS }, globalCss: ['ui-kit.css'] },
+  ...uiKitPackData,
   components: Object.values(manifests).map((m) => defineComponent({ displayName: m.name }, m)),
 };
 

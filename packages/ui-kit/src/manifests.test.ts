@@ -1,6 +1,7 @@
 import {
   componentManifestSchema,
   createRegistry,
+  isExactVersion,
   PRIORITY_CATEGORIES,
   RegistryError,
   type ComponentManifest,
@@ -160,12 +161,13 @@ describe('ui-kit manifests', () => {
 });
 
 describe('uiKitPack', () => {
-  it('has the planned id, version and dependencies, and no providers or themeBridge', () => {
+  it('has the planned id, version and exact dependencies, and no providers or theme', () => {
     expect(uiKitPack.id).toBe('@linkly/ui-kit');
     expect(uiKitPack.version).toBe('0.1.0');
-    expect(uiKitPack.dependencies).toEqual({ react: '^19.0.0' });
+    expect(uiKitPack.dependencies).toEqual({ react: '19.3.1' });
+    expect(isExactVersion(uiKitPack.dependencies['react']!)).toBe(true);
     expect(uiKitPack).not.toHaveProperty('providers');
-    expect(uiKitPack).not.toHaveProperty('themeBridge');
+    expect(uiKitPack).not.toHaveProperty('theme');
   });
 
   it('registers, and list() orders categories 레이아웃 → 기본 → 폼 → 데이터', () => {

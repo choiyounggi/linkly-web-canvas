@@ -26,6 +26,9 @@ describe('@linkly/registry entry', () => {
         'defineComponent',
         'propNameSchema',
         'propSpecSchema',
+        'themeSpecSchema',
+        'buildTheme',
+        'isExactVersion',
       ].sort(),
     );
   });

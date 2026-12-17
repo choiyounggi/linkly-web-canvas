@@ -66,8 +66,9 @@ export interface GeneratedFile {
    * `generated`: rewritten on every generation, starts with an lc-hash header.
    * `developer`: written only when missing, then owned by the developer.
    * `merged`: `package.json` only; missing dependencies are added to the one on disk.
+   * `replaced`: `linkly.packs.json` only; no header (JSON), rewritten whatever is on disk.
    */
-  kind: 'generated' | 'developer' | 'merged';
+  kind: 'generated' | 'developer' | 'merged' | 'replaced';
 }
 
 export interface GeneratedPage {

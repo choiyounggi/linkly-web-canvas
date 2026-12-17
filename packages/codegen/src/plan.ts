@@ -51,6 +51,9 @@ export interface ProjectWritePlan extends WritePlan {
  * otherwise only the dependencies it lacks are added (other fields and key
  * order stay); one it has at another version is kept and noted. A
  * package.json that is not a JSON object is an `INVALID_JSON` conflict.
+ * `linkly.packs.json` (kind `replaced`) is written whenever its content
+ * differs, edited by hand or not. A file the project no longer generates
+ * (`linkly.packs.json` once the document pins no pack) is left on disk.
  */
 export async function planProjectWrite(
   project: GeneratedProject,
@@ -75,6 +78,15 @@ async function planFiles(
     }
     if (file.kind === 'developer') {
       plan.skipped.push(file.path);
+      continue;
+    }
+    if (file.kind === 'replaced') {
+      // The tool owns this file: a hand edit is overwritten, not a conflict.
+      if (normalizeNewlines(stripBom(existing)) === normalizeNewlines(file.content)) {
+        plan.unchanged.push(file.path);
+      } else {
+        plan.writes.push(file);
+      }
       continue;
     }
     if (file.kind === 'merged') {

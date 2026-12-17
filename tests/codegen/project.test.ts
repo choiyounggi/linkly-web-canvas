@@ -18,6 +18,7 @@ import {
   type Registry,
 } from '../../packages/registry/src/index';
 import { manifests } from '../../packages/ui-kit/src/manifests';
+import { uiKitPackData } from '../../packages/ui-kit/src/data';
 import { UI_KIT_SOURCES } from '../../packages/ui-kit/src/sources.generated';
 import { UI_KIT_CSS } from '../../packages/ui-kit/src/styles';
 import { formatDiagnostics, typecheck } from './typecheck';
@@ -36,10 +37,7 @@ function loadFixture(name: string, prefix = ''): CanvasDocument {
 /** The ui-kit pack as pack.ts builds it, components replaced by stand-ins. */
 function uiKitPack(): ComponentPack {
   return {
-    id: '@linkly/ui-kit',
-    version: '0.1.0',
-    dependencies: { react: '^19.0.0' },
-    source: { files: { ...UI_KIT_SOURCES, 'ui-kit.css': UI_KIT_CSS }, globalCss: ['ui-kit.css'] },
+    ...uiKitPackData,
     components: Object.values(manifests).map((m) => defineComponent({ displayName: m.name }, m)),
   };
 }

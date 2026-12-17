@@ -24,13 +24,25 @@ export const UI_KIT_COMPONENT_NAMES = [
   'List',
 ] as const satisfies readonly (keyof typeof manifests)[];
 
+/** Where exported projects get the ui-kit files; manifests import from `@/design/…`. */
+const DESIGN_DIR = 'src/design/';
+
 /** The first pack with `component: null` for each of the 12 components, in palette order. */
 export const uiKitPackData: ComponentPack<null> = {
   id: '@linkly/ui-kit',
   version: '0.1.0',
-  dependencies: { react: '^19.0.0' },
+  // The version codegen pins react at (BASE_DEPENDENCIES), which it uses instead of this.
+  dependencies: { react: '19.3.1' },
   // Exported projects get the component sources (only the ones a page uses) and the CSS.
-  source: { files: { ...UI_KIT_SOURCES, 'ui-kit.css': UI_KIT_CSS }, globalCss: ['ui-kit.css'] },
+  source: {
+    files: Object.fromEntries(
+      Object.entries({ ...UI_KIT_SOURCES, 'ui-kit.css': UI_KIT_CSS }).map(([path, text]) => [
+        `${DESIGN_DIR}${path}`,
+        text,
+      ]),
+    ),
+    globalCss: [`${DESIGN_DIR}ui-kit.css`],
+  },
   components: UI_KIT_COMPONENT_NAMES.map((name) => ({
     component: null,
     manifest: manifests[name],
