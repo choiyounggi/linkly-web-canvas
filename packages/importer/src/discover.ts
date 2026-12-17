@@ -61,19 +61,44 @@ interface RepoFile {
 
 const toPosix = (relative: string): string => relative.split(path.sep).join('/');
 
-/** Every .ts/.tsx file under `root`, sorted, skipping ignored folders and symbolic links. */
-async function walk(root: string): Promise<RepoFile[]> {
+/** `EACCES` for a file system error, else the error's text. */
+const errorCode = (error: unknown): string =>
+  typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : String(error);
+
+const unreadable = (error: unknown): string => `읽을 수 없습니다: ${errorCode(error)}`;
+const failure = (error: unknown): string =>
+  `분석하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`;
+
+/**
+ * Every .ts/.tsx file under `root`, sorted, skipping ignored folders and
+ * symbolic links. A folder or file that cannot be read (no permission,
+ * removed meanwhile) goes to `problems` and the walk goes on.
+ */
+async function walk(root: string, problems: DiscoverProblem[]): Promise<RepoFile[]> {
   const files: RepoFile[] = [];
+  const relative = (full: string): string => toPosix(path.relative(root, full)) || '.';
   const visit = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true });
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      problems.push({ file: relative(dir), message: unreadable(error) });
+      return;
+    }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
         if (!IGNORED_DIRS.has(entry.name)) await visit(full);
       } else if (entry.isFile() && SOURCE_FILE.test(entry.name)) {
-        const { size } = await lstat(full);
-        files.push({ path: toPosix(path.relative(root, full)), size });
+        try {
+          const { size } = await lstat(full);
+          files.push({ path: relative(full), size });
+        } catch (error) {
+          problems.push({ file: relative(full), message: unreadable(error) });
+        }
       }
     }
   };
@@ -90,13 +115,17 @@ const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 async function readRepoFile(
   root: string,
   relative: string,
-): Promise<{ text: string } | { tooBig: true } | undefined> {
+): Promise<{ text: string } | { tooBig: true } | { error: string } | undefined> {
   const full = path.join(root, relative);
   const info = await lstat(full).catch(() => undefined);
   if (info === undefined || !info.isFile()) return undefined;
   if ((await realpath(full).catch(() => undefined)) !== full) return undefined;
   if (info.size > MAX_BYTES) return { tooBig: true };
-  return { text: await readFile(full, 'utf8') };
+  try {
+    return { text: await readFile(full, 'utf8') };
+  } catch (error) {
+    return { error: unreadable(error) };
+  }
 }
 
 /**
@@ -237,15 +266,24 @@ function finish(drafts: Draft[], problems: DiscoverProblem[]): DiscoveredCompone
 const sortProblems = (problems: DiscoverProblem[]): DiscoverProblem[] =>
   problems.sort((a, b) => compare(a.file, b.file));
 
-async function fromConfig(text: string | undefined): Promise<DiscoverResult> {
-  const problems: DiscoverProblem[] = [];
-  if (text === undefined) {
-    return {
-      components: [],
-      problems: [{ file: CONFIG_FILE, message: TOO_BIG }],
-      source: 'config',
-    };
+/** The config's result; any failure while reading it is one problem and no components. */
+function fromConfig(read: { text: string } | { tooBig: true } | { error: string }): DiscoverResult {
+  const failed = (message: string): DiscoverResult => ({
+    components: [],
+    problems: [{ file: CONFIG_FILE, message }],
+    source: 'config',
+  });
+  if ('tooBig' in read) return failed(TOO_BIG);
+  if ('error' in read) return failed(read.error);
+  try {
+    return configResult(read.text);
+  } catch (error) {
+    return failed(`읽는 중 오류가 났습니다: ${String(error)}`);
   }
+}
+
+function configResult(text: string): DiscoverResult {
+  const problems: DiscoverProblem[] = [];
   const project = createProject(undefined);
   const file = project.createSourceFile(`/${CONFIG_FILE}`, text);
   const syntaxError = firstSyntaxError(project, file);
@@ -287,7 +325,7 @@ async function fromTypes(
   category: string,
 ): Promise<DiscoverResult> {
   const problems: DiscoverProblem[] = [];
-  const files = await walk(root);
+  const files = await walk(root, problems);
   const patterns = include.map(globToRegExp);
   const matched = files.filter((file) => matchesAny(file.path, patterns));
   if (matched.length > MAX_FILES) {
@@ -314,12 +352,19 @@ async function fromTypes(
   }
 
   const project = createProject(await readPaths(root));
-  // Read again with the same checks: a file may have changed since the walk.
+  // Read again with the same checks: a file may have changed since the walk. A file
+  // the parser cannot take (e.g. nested ten thousand brackets deep) is a problem, not a crash.
   const load = async (file: RepoFile): Promise<SourceFile | string> => {
     const read = await readRepoFile(root, file.path);
     if (read === undefined) return '파일을 읽지 못했습니다';
-    if (!('text' in read)) return TOO_BIG;
-    return project.createSourceFile(`/${file.path}`, read.text, { overwrite: true });
+    if ('tooBig' in read) return TOO_BIG;
+    if ('error' in read) return read.error;
+    try {
+      return project.createSourceFile(`/${file.path}`, read.text, { overwrite: true });
+    } catch (error) {
+      project.getSourceFile(`/${file.path}`)?.forget();
+      return failure(error);
+    }
   };
   for (const file of supporting.slice(0, MAX_FILES)) await load(file);
   const sources: { file: RepoFile; source: SourceFile }[] = [];
@@ -331,16 +376,22 @@ async function fromTypes(
 
   const drafts: Draft[] = [];
   for (const { file, source } of sources) {
-    const syntaxError = firstSyntaxError(project, source);
-    if (syntaxError !== undefined) {
-      problems.push({ file: file.path, message: syntaxError });
-      continue;
-    }
-    const found = findComponents(source);
-    for (const message of found.problems) problems.push({ file: file.path, message });
-    for (const component of found.components) {
-      const built = buildManifest(component, importPathOf(file.path), category);
-      drafts.push({ file: file.path, ...built, sortKey: component.exportName ?? component.name });
+    try {
+      const syntaxError = firstSyntaxError(project, source);
+      if (syntaxError !== undefined) {
+        problems.push({ file: file.path, message: syntaxError });
+        continue;
+      }
+      const found = findComponents(source);
+      const built = found.components.map((component) => ({
+        file: file.path,
+        ...buildManifest(component, importPathOf(file.path), category),
+        sortKey: component.exportName ?? component.name,
+      }));
+      for (const message of found.problems) problems.push({ file: file.path, message });
+      drafts.push(...built);
+    } catch (error) {
+      problems.push({ file: file.path, message: failure(error) });
     }
   }
   const components = finish(drafts, problems);
@@ -367,6 +418,6 @@ export async function discover(options: DiscoverOptions): Promise<DiscoverResult
     throw new Error(`root 폴더가 없습니다: ${root}`);
 
   const config = await readRepoFile(realRoot, CONFIG_FILE);
-  if (config !== undefined) return fromConfig('text' in config ? config.text : undefined);
+  if (config !== undefined) return fromConfig(config);
   return fromTypes(realRoot, options.include ?? DEFAULT_INCLUDE, category);
 }

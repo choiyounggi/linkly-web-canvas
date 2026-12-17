@@ -1,4 +1,5 @@
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { componentManifestSchema } from '@linkly/registry';
@@ -6,11 +7,20 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { discover, type DiscoverResult } from './discover';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = (name: string): string => path.resolve(here, '../../../fixtures/repos', name);
-// Scratch repos live next to this file and are removed after every test.
-const TMP = path.join(here, '__tmp__');
+const repoRoot = path.resolve(here, '../../..');
+const fixture = (name: string): string => path.join(repoRoot, 'fixtures/repos', name);
+// Scratch repos live in the git-ignored .claude/tmp at the repo root, not under
+// packages/ (other tests walk that tree), one folder per test process.
+const TMP = path.join(
+  repoRoot,
+  '.claude/tmp/importer-test',
+  `${process.pid}-${randomUUID().slice(0, 8)}`,
+);
+/** Folders a test made unreadable; made readable again before cleanup. */
+const locked: string[] = [];
 
 afterEach(async () => {
+  for (const dir of locked.splice(0)) await chmod(dir, 0o755);
   await rm(TMP, { recursive: true, force: true });
 });
 
@@ -484,33 +494,95 @@ describe('discover — safety and limits', () => {
     expect(result.problems).toEqual([]);
   });
 
-  it('reports a file over 1 MB as too big and discovers the others', async () => {
-    const big = `${component('Huge')}// ${'x'.repeat(1024 * 1024)}\n`;
+  it('reads a file of exactly 1 MB and reports one byte more as too big', async () => {
+    /** A component file padded with a comment to exactly `bytes` bytes (ASCII). */
+    const sized = (name: string, bytes: number): string => {
+      const head = `${component(name)}//`;
+      return `${head}${'x'.repeat(bytes - head.length - 1)}\n`;
+    };
+    const MB = 1024 * 1024;
     const root = await scratchRepo('big', {
-      'src/components/Huge.tsx': big,
+      'src/components/Exact.tsx': sized('Exact', MB),
+      'src/components/Huge.tsx': sized('Huge', MB + 1),
       'src/components/Small.tsx': component('Small'),
     });
+    expect(Buffer.byteLength(sized('Exact', MB))).toBe(MB);
     const result = await discover({ root });
-    expect(names(result)).toEqual(['Small']);
+    expect(names(result)).toEqual(['Exact', 'Small']);
     expect(result.problems).toEqual([
       { file: 'src/components/Huge.tsx', message: '파일이 너무 큽니다(1 MB 초과)' },
     ]);
   });
 
-  it('checks only the first 500 files and says so in one problem', async () => {
+  it('checks exactly 500 files with no problem, and only the first 500 of 501 with one', async () => {
     const files: Record<string, string> = {};
-    for (let i = 0; i < 501; i += 1) {
+    for (let i = 0; i < 500; i += 1) {
       const name = `C${String(i).padStart(3, '0')}`;
       files[`src/components/${name}.tsx`] = component(name);
     }
     const root = await scratchRepo('many', files);
-    const result = await discover({ root });
-    expect(result.components).toHaveLength(500);
-    expect(names(result).at(-1)).toBe('C499');
-    expect(result.problems).toEqual([
+    const exact = await discover({ root });
+    expect(exact.components).toHaveLength(500);
+    expect(exact.problems).toEqual([]);
+
+    await writeFile(path.join(root, 'src/components/C500.tsx'), component('C500'));
+    const over = await discover({ root });
+    expect(over.components).toHaveLength(500);
+    expect(names(over).at(-1)).toBe('C499');
+    expect(over.problems).toEqual([
       { file: '.', message: '검사할 파일이 500개를 넘어 앞 500개만 검사했습니다(전체 501개)' },
     ]);
   }, 60_000);
+
+  it('drops a tsconfig paths target that leads outside root', async () => {
+    // Were "../outside/*" kept, the in-memory project would map it to /outside/*,
+    // the repo's own outside/ folder, and Row would resolve.
+    const root = await scratchRepo('paths-outside', {
+      'outside/types.ts': 'export interface Row { id: string }\n',
+      'src/components/Rows.tsx':
+        "import type { Row } from '@/types';\nexport function Rows({ rows }: { rows: Row[] }) {\n  return <ul>{rows.length}</ul>;\n}\n",
+      'tsconfig.json':
+        '{ "compilerOptions": { "paths": { "@/*": ["../../../etc/*", "../outside/*"] } } }\n',
+    });
+    const result = await discover({ root });
+    expect(result.components[0]?.manifest.props).toEqual({
+      rows: { type: 'data', shape: 'array' },
+    });
+    expect(result.problems).toEqual([]);
+  });
+
+  it('reports a folder it cannot read and discovers the rest', async (context) => {
+    if (process.getuid?.() === 0) context.skip();
+    const root = await scratchRepo('locked', {
+      'src/components/Open.tsx': component('Open'),
+      'src/components/locked/Hidden.tsx': component('Hidden'),
+    });
+    const dir = path.join(root, 'src/components/locked');
+    await chmod(dir, 0o000);
+    locked.push(dir);
+    const result = await discover({ root });
+    expect(names(result)).toEqual(['Open']);
+    expect(result.problems).toEqual([
+      { file: 'src/components/locked', message: '읽을 수 없습니다: EACCES' },
+    ]);
+  });
+
+  it('reports a file nested too deep to parse and discovers the rest', async () => {
+    const depth = 400_000;
+    const root = await scratchRepo('deep', {
+      'src/components/Deep.tsx': `export const deep = ${'['.repeat(depth)}${']'.repeat(depth)};\n`,
+      'src/components/Parens.tsx': `export const parens = ${'('.repeat(depth)}1${')'.repeat(depth)};\n`,
+      'src/components/Open.tsx': component('Open'),
+    });
+    const result = await discover({ root });
+    expect(names(result)).toEqual(['Open']);
+    expect(result.problems.map((p) => p.file)).toEqual([
+      'src/components/Deep.tsx',
+      'src/components/Parens.tsx',
+    ]);
+    for (const problem of result.problems)
+      expect(problem.message).toMatch(/^분석하지 못했습니다: /);
+  }, 30_000);
 
   it('resolves @/ imports only through tsconfig paths, following a relative extends', async () => {
     const files = {
@@ -563,5 +635,148 @@ describe('discover — safety and limits', () => {
     const result = await discover({ root });
     expect(result).toEqual({ components: [], problems: [], source: 'config' });
     await expect(import('node:fs/promises').then((fs) => fs.access(marker))).rejects.toThrow();
+  });
+});
+
+/** Discovers one scratch component file and returns its only component. */
+async function discoverOne(name: string, source: string) {
+  const root = await scratchRepo(name, { [`src/components/${name}.tsx`]: source });
+  const result = await discover({ root });
+  expect(result.problems).toEqual([]);
+  expect(result.components).toHaveLength(1);
+  return result.components[0];
+}
+
+const literals = (count: number): string =>
+  Array.from({ length: count }, (_, i) => `'v${i}'`).join(' | ');
+
+describe('discover — type edge cases', () => {
+  it('finishes quickly on a self-referencing type with 40 keys in a generic component', async () => {
+    const keys = Array.from({ length: 40 }, (_, i) => `k${i}: Tree;`).join(' ');
+    const found = await discoverOne(
+      'Forest',
+      `type Tree = { ${keys} };\nexport function Forest<T>({ tree }: { tree: Tree; item: T; flat: Tree }) {\n  return <div>{String(tree)}</div>;\n}\n`,
+    );
+    expect(found?.manifest.props).toEqual({
+      tree: { type: 'data', shape: 'object' },
+      flat: { type: 'data', shape: 'object' },
+    });
+    expect(found?.hidden).toEqual([{ prop: 'item', reason: '제네릭 타입은 지원하지 않습니다' }]);
+  }, 2000);
+
+  it('hides lib and class object types, keeps repo object types', async () => {
+    const found = await discoverOne(
+      'Dated',
+      [
+        'class Point { x = 0; y = 0; }',
+        'interface Meta { title: string }',
+        'export function Dated(props: { createdAt: Date; tags: Map<string, string>; at: Point; meta: Meta; inline: { n: number } }) {',
+        '  return <div>{props.meta.title}</div>;',
+        '}',
+      ].join('\n'),
+    );
+    expect(found?.manifest.props).toEqual({
+      meta: { type: 'data', shape: 'object', fields: { title: 'string' } },
+      inline: { type: 'data', shape: 'object', fields: { n: 'number' } },
+    });
+    expect(found?.hidden).toEqual([
+      { prop: 'createdAt', reason: '지원하지 않는 객체 타입입니다' },
+      { prop: 'tags', reason: '지원하지 않는 객체 타입입니다' },
+      { prop: 'at', reason: '지원하지 않는 객체 타입입니다' },
+    ]);
+  });
+
+  it('keeps at most 50 string literals in an event parameter, else unknown', async () => {
+    const found = await discoverOne(
+      'Picker',
+      `export function Picker(props: { onFifty: (v: ${literals(50)}) => void; onMany: (v: ${literals(51)}) => void }) {\n  return <div>{String(props.onFifty)}</div>;\n}\n`,
+    );
+    expect(found?.manifest.props['onFifty']).toEqual({
+      type: 'event',
+      signature: `(v: ${literals(50)}) => void`,
+    });
+    expect(found?.manifest.props['onMany']).toEqual({
+      type: 'event',
+      signature: '(v: unknown) => void',
+    });
+  });
+
+  it('turns exactly 50 string literals into an enum and hides 51', async () => {
+    const found = await discoverOne(
+      'Choice',
+      `export function Choice(props: { fifty: ${literals(50)}; many: ${literals(51)} }) {\n  return <div>{props.fifty}</div>;\n}\n`,
+    );
+    expect(found?.manifest.props).toEqual({
+      fifty: { type: 'enum', options: Array.from({ length: 50 }, (_, i) => `v${i}`) },
+    });
+    expect(found?.hidden).toEqual([
+      { prop: 'many', reason: '문자열 리터럴은 2~50개일 때만 선택지로 바꿉니다' },
+    ]);
+  });
+
+  it('gives array rows no fields when one field is not a string, number or boolean', async () => {
+    const found = await discoverOne(
+      'Rows',
+      'export function Rows(props: { rows: { id: string; meta: object }[]; ok: { id: string }[] }) {\n  return <div>{props.rows.length}</div>;\n}\n',
+    );
+    expect(found?.manifest.props).toEqual({
+      rows: { type: 'data', shape: 'array' },
+      ok: { type: 'data', shape: 'array', fields: { id: 'string' } },
+    });
+  });
+});
+
+describe('discover — default exports through memo and forwardRef', () => {
+  it.each([
+    ['memo of a function declaration', 'function Foo', 'memo(Foo)'],
+    ['forwardRef of a function declaration', 'function Foo', 'forwardRef(Foo)'],
+    ['memo of an arrow const', 'const Foo = ', 'memo(Foo)'],
+    ['forwardRef of an arrow const', 'const Foo = ', 'forwardRef(Foo)'],
+  ])('names %s after Foo', async (_label, head, wrapped) => {
+    const body = head.startsWith('function')
+      ? `${head}({ label }: { label: string }) {\n  return <span>{label}</span>;\n}`
+      : `${head}({ label }: { label: string }) => <span>{label}</span>;`;
+    const found = await discoverOne(
+      'Foo',
+      `import { forwardRef, memo } from 'react';\n${body}\nexport default ${wrapped};\n`,
+    );
+    expect(found?.manifest).toMatchObject({ name: 'Foo', props: { label: { type: 'text' } } });
+    expect(found?.manifest).not.toHaveProperty('exportName');
+  });
+
+  it('still reports an anonymous function wrapped in memo', async () => {
+    const root = await scratchRepo('anon-memo', {
+      'src/components/Anon.tsx':
+        "import { memo } from 'react';\nexport default memo(() => <i />);\n",
+    });
+    const result = await discover({ root });
+    expect(result).toEqual({
+      components: [],
+      problems: [{ file: 'src/components/Anon.tsx', message: '이름 없는 default export' }],
+      source: 'types',
+    });
+  });
+});
+
+describe('discover — config nesting limit', () => {
+  /** A config entry with an `extra` value nested `levels` arrays deep (the entry is depth 0). */
+  const nested = (levels: number): string =>
+    `export default [{ name: 'Deep', category: '기본', importPath: '@/x', props: {}, style: { target: 'wrapper' }, defaultSize: { width: 'hug', height: 'hug' }, canHaveChildren: false, extra: ${'['.repeat(levels)}${']'.repeat(levels)} }];\n`;
+
+  it('reads 64 levels (then the schema refuses the extra key) and refuses 65', async () => {
+    const ok = await discover({
+      root: await scratchRepo('nest-64', { 'linkly.components.ts': nested(64) }),
+    });
+    expect(ok.problems).toHaveLength(1);
+    expect(ok.problems[0]?.message).toMatch(/^1번째 항목: 매니페스트가 규칙에 맞지 않습니다 — /);
+
+    const deep = await discover({
+      root: await scratchRepo('nest-65', { 'linkly.components.ts': nested(65) }),
+    });
+    expect(deep.components).toEqual([]);
+    expect(deep.problems).toHaveLength(1);
+    expect(deep.problems[0]?.message).toMatch(
+      /^1번째 항목: extra(\[0\])+: 64단계보다 깊게 중첩되어 있습니다$/,
+    );
   });
 });

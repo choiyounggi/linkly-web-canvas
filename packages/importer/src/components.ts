@@ -56,6 +56,8 @@ interface Resolved {
   fn: ComponentFunction;
   propsTypeNode: TypeNode | undefined;
   forwardRef: boolean;
+  /** The nearest name: the local function or const it came through, else a named function expression's name. */
+  name: string | undefined;
 }
 
 /** The component function an expression stands for: a function, `forwardRef(...)`, `memo(...)` or a local name. */
@@ -66,7 +68,8 @@ function resolveExpression(
 ): Resolved | undefined {
   const node = unwrap(expression);
   if (Node.isArrowFunction(node) || Node.isFunctionExpression(node)) {
-    return { fn: node, propsTypeNode: undefined, forwardRef: false };
+    const name = Node.isFunctionExpression(node) ? node.getName() : undefined;
+    return { fn: node, propsTypeNode: undefined, forwardRef: false, name };
   }
   if (Node.isIdentifier(node)) return resolveLocal(node.getText(), file, seen);
   if (!Node.isCallExpression(node)) return undefined;
@@ -77,16 +80,20 @@ function resolveExpression(
   if (!FORWARD_REF.has(callee)) return undefined;
   const inner = resolveExpression(first, file, seen);
   if (inner === undefined) return undefined;
-  return { fn: inner.fn, propsTypeNode: node.getTypeArguments()[1], forwardRef: true };
+  return { ...inner, propsTypeNode: node.getTypeArguments()[1], forwardRef: true };
 }
 
 function resolveLocal(name: string, file: SourceFile, seen: Set<string>): Resolved | undefined {
   if (seen.has(name)) return undefined;
   seen.add(name);
   const fn = file.getFunction(name);
-  if (fn !== undefined && fn.hasBody()) return { fn, propsTypeNode: undefined, forwardRef: false };
+  if (fn !== undefined && fn.hasBody()) {
+    return { fn, propsTypeNode: undefined, forwardRef: false, name };
+  }
   const initializer = file.getVariableDeclaration(name)?.getInitializer();
-  return initializer === undefined ? undefined : resolveExpression(initializer, file, seen);
+  const resolved =
+    initializer === undefined ? undefined : resolveExpression(initializer, file, seen);
+  return resolved === undefined ? undefined : { ...resolved, name };
 }
 
 const takesProps = (resolved: Resolved): boolean =>
@@ -112,7 +119,7 @@ export function findComponents(file: SourceFile): FindResult {
       statement.hasBody()
     ) {
       const name = statement.getName();
-      const resolved = { fn: statement, propsTypeNode: undefined, forwardRef: false };
+      const resolved = { fn: statement, propsTypeNode: undefined, forwardRef: false, name };
       if (statement.hasDefaultKeyword()) {
         if (name === undefined) problems.push('이름 없는 default export');
         else add(undefined, name, resolved);
@@ -159,11 +166,11 @@ export function findComponents(file: SourceFile): FindResult {
       if (!namedLocals.has(name)) add(undefined, name, resolveLocal(name, file, new Set()));
       continue;
     }
+    // `memo(Foo)`, `forwardRef(Foo)`, `memo(function Foo() {})`: named by Foo.
     const resolved = resolveExpression(expression, file, new Set());
     if (resolved === undefined) continue;
-    const name = Node.isFunctionExpression(resolved.fn) ? resolved.fn.getName() : undefined;
-    if (name === undefined) problems.push('이름 없는 default export');
-    else add(undefined, name, resolved);
+    if (resolved.name === undefined) problems.push('이름 없는 default export');
+    else if (!namedLocals.has(resolved.name)) add(undefined, resolved.name, resolved);
   }
 
   return { components, problems };

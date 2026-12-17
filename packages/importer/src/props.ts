@@ -27,6 +27,7 @@ export const REASONS = {
   propName: 'prop 이름이 JS 식별자가 아닙니다',
   tuple: '튜플은 지원하지 않습니다',
   other: '지원하지 않는 타입입니다',
+  foreignObject: '지원하지 않는 객체 타입입니다',
   propsUnresolved: 'props 타입을 해석하지 못했습니다',
 } as const;
 
@@ -89,35 +90,46 @@ const withoutNullish = (type: Type): Type[] =>
 const isBooleanSet = (types: readonly Type[]): boolean =>
   types.length === 2 && types.every((member) => member.isBooleanLiteral());
 
-/** True when `type` mentions one of the component's own type parameters. */
-function usesTypeParameter(type: Type, context: ClassifyContext, depth = 0): boolean {
-  if (depth > 4) return false;
-  if (type.isTypeParameter()) return context.typeParameters.has(type.compilerType);
-  const next = depth + 1;
-  const parts: Type[] = [
-    ...(type.isUnion() ? type.getUnionTypes() : []),
-    ...(type.isIntersection() ? type.getIntersectionTypes() : []),
-    ...type.getTypeArguments(),
-    ...(type.getAliasTypeArguments() ?? []),
-  ];
-  if (parts.some((part) => usesTypeParameter(part, context, next))) return true;
-  for (const signature of type.getCallSignatures()) {
-    if (usesTypeParameter(signature.getReturnType(), context, next)) return true;
-    for (const parameter of signature.getParameters()) {
-      const declaration = parameter.getValueDeclaration();
-      if (declaration !== undefined) {
-        if (usesTypeParameter(parameter.getTypeAtLocation(declaration), context, next)) return true;
+/**
+ * True when `type` mentions one of the component's own type parameters. Each
+ * type is visited once (a self-referencing type would otherwise be walked
+ * once per path), and no deeper than 4 levels.
+ */
+function usesTypeParameter(type: Type, context: ClassifyContext): boolean {
+  if (context.typeParameters.size === 0) return false;
+  const visited = new Set<unknown>();
+  const visit = (current: Type, depth: number): boolean => {
+    if (depth > 4 || visited.has(current.compilerType)) return false;
+    visited.add(current.compilerType);
+    if (current.isTypeParameter()) return context.typeParameters.has(current.compilerType);
+    const next = depth + 1;
+    const parts: Type[] = [
+      ...(current.isUnion() ? current.getUnionTypes() : []),
+      ...(current.isIntersection() ? current.getIntersectionTypes() : []),
+      ...current.getTypeArguments(),
+      ...(current.getAliasTypeArguments() ?? []),
+    ];
+    if (parts.some((part) => visit(part, next))) return true;
+    for (const signature of current.getCallSignatures()) {
+      if (visit(signature.getReturnType(), next)) return true;
+      for (const parameter of signature.getParameters()) {
+        const declaration = parameter.getValueDeclaration();
+        if (declaration !== undefined && visit(parameter.getTypeAtLocation(declaration), next)) {
+          return true;
+        }
       }
     }
-  }
-  if (type.isAnonymous() && type.getCallSignatures().length === 0) {
-    for (const property of type.getProperties()) {
-      const declaration = property.getValueDeclaration();
-      if (declaration === undefined) continue;
-      if (usesTypeParameter(property.getTypeAtLocation(declaration), context, next)) return true;
+    if (current.isAnonymous() && current.getCallSignatures().length === 0) {
+      for (const property of current.getProperties()) {
+        const declaration = property.getValueDeclaration();
+        if (declaration !== undefined && visit(property.getTypeAtLocation(declaration), next)) {
+          return true;
+        }
+      }
     }
-  }
-  return false;
+    return false;
+  };
+  return visit(type, 0);
 }
 
 /** String literal values in the order they are written, following type aliases. */
@@ -166,7 +178,7 @@ function plainTypeText(type: Type, node: TypeNode | undefined): string | undefin
     if (only.isBoolean()) return 'boolean';
   }
   if (isBooleanSet(types)) return 'boolean';
-  if (types.every((member) => member.isStringLiteral())) {
+  if (types.length <= MAX_OPTIONS && types.every((member) => member.isStringLiteral())) {
     return literalOptions(types, node).map(quote).join(' | ');
   }
   return undefined;
@@ -295,10 +307,28 @@ export function classifyProp(
     return { spec: { type: 'data', shape: 'array', ...(fields === undefined ? {} : { fields }) } };
   }
   if (only.isObject()) {
+    if (!isRepoObjectType(only)) return { hidden: REASONS.foreignObject };
     const fields = dataFields(only);
     return { spec: { type: 'data', shape: 'object', ...(fields === undefined ? {} : { fields }) } };
   }
   return { hidden: REASONS.other };
+}
+
+/**
+ * An object literal type or an interface declared in the repo. Not a class
+ * instance, and not a type from the TypeScript lib (Date, Map, HTMLElement),
+ * which lives under /node_modules in the in-memory project.
+ */
+function isRepoObjectType(type: Type): boolean {
+  const declarations = type.getSymbol()?.getDeclarations() ?? [];
+  return (
+    declarations.length > 0 &&
+    declarations.every(
+      (declaration) =>
+        (Node.isTypeLiteral(declaration) || Node.isInterfaceDeclaration(declaration)) &&
+        !declaration.getSourceFile().getFilePath().startsWith('/node_modules/'),
+    )
+  );
 }
 
 /** The type written for `property`, when it is a plain property signature. */

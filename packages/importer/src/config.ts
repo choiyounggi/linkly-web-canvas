@@ -42,7 +42,16 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
   });
 }
 
-function literalValue(expression: Expression, path: string): unknown {
+const notLiteral = (path: string): NotLiteral =>
+  new NotLiteral(`${path}의 값이 리터럴이 아닙니다(문자열·숫자·불리언·null·배열·객체만 읽습니다)`);
+
+// Arrays and objects nested deeper than this are refused (the entry itself is depth 0).
+const MAX_DEPTH = 64;
+
+function literalValue(expression: Expression, path: string, depth = 0): unknown {
+  if (depth > MAX_DEPTH) {
+    throw new NotLiteral(`${path || '(값)'}: ${MAX_DEPTH}단계보다 깊게 중첩되어 있습니다`);
+  }
   const node = unwrap(expression);
   if (Node.isStringLiteral(node)) return node.getLiteralValue();
   if (Node.isNumericLiteral(node)) return node.getLiteralValue();
@@ -58,29 +67,29 @@ function literalValue(expression: Expression, path: string): unknown {
   if (Node.isArrayLiteralExpression(node)) {
     return node.getElements().map((element, index) => {
       if (Node.isSpreadElement(element) || Node.isOmittedExpression(element)) {
-        throw new NotLiteral(`${path}[${index}]`);
+        throw notLiteral(`${path}[${index}]`);
       }
-      return literalValue(element, `${path}[${index}]`);
+      return literalValue(element, `${path}[${index}]`, depth + 1);
     });
   }
   if (Node.isObjectLiteralExpression(node)) {
     const out: Record<string, unknown> = {};
     for (const property of node.getProperties()) {
-      if (!Node.isPropertyAssignment(property)) throw new NotLiteral(path || '(객체)');
+      if (!Node.isPropertyAssignment(property)) throw notLiteral(path || '(객체)');
       const nameNode = property.getNameNode();
       let key: string;
       if (Node.isIdentifier(nameNode)) key = nameNode.getText();
       else if (Node.isStringLiteral(nameNode) || Node.isNumericLiteral(nameNode)) {
         key = String(nameNode.getLiteralValue());
-      } else throw new NotLiteral(path || '(객체)');
+      } else throw notLiteral(path || '(객체)');
       const childPath = path === '' ? key : `${path}.${key}`;
       const initializer = property.getInitializer();
-      if (initializer === undefined) throw new NotLiteral(childPath);
-      setOwn(out, key, literalValue(initializer, childPath));
+      if (initializer === undefined) throw notLiteral(childPath);
+      setOwn(out, key, literalValue(initializer, childPath, depth + 1));
     }
     return out;
   }
-  throw new NotLiteral(path || '(값)');
+  throw notLiteral(path || '(값)');
 }
 
 /** The entries of a syntactically valid `linkly.components.ts`. */
@@ -125,12 +134,11 @@ export function readConfig(file: SourceFile): ConfigRead {
     try {
       entries.push({ index, identifier, value: literalValue(object, '') });
     } catch (error) {
-      if (!(error instanceof NotLiteral)) throw error;
       const label =
         identifier === undefined ? `${index}번째 항목` : `${index}번째 항목(${identifier})`;
-      problems.push(
-        `${label}: ${error.message}의 값이 리터럴이 아닙니다(문자열·숫자·불리언·null·배열·객체만 읽습니다)`,
-      );
+      const message =
+        error instanceof NotLiteral ? error.message : `읽는 중 오류가 났습니다: ${String(error)}`;
+      problems.push(`${label}: ${message}`);
     }
   });
   return { entries, problems };
