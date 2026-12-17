@@ -229,7 +229,11 @@ importers:
         specifier: 4.11.0
         version: 4.11.0
 
-  packages/pack-builder: {}
+  packages/pack-builder:
+    dependencies:
+      '@linkly/registry':
+        specifier: workspace:*
+        version: link:../registry
 
   packages/registry:
     dependencies:
