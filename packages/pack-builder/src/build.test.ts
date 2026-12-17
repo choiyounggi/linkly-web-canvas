@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PACK_FILES, type PackFile } from '@linkly/registry';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,7 +12,14 @@ import { scratchRoot, testAdapter } from './test-helpers';
 import { cacheKey, storageKey } from './workdir';
 
 const scratch = scratchRoot();
-afterEach(() => scratch.cleanup());
+/** Folders a test made read-only; made writable again before cleanup. */
+const locked: string[] = [];
+afterEach(async () => {
+  for (const dir of locked.splice(0)) await chmod(dir, 0o755);
+  await scratch.cleanup();
+});
+/** Root ignores folder permissions, so a read-only folder cannot make `rm` fail. */
+const IS_ROOT = process.getuid?.() === 0;
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const INSTALLED = 'added 3 packages in 2s\n';
@@ -185,6 +192,40 @@ describe('buildPack — failures', () => {
     await expect(buildPack(testAdapter(), deps)).rejects.toMatchObject({ code: 'BUILD_TIMEOUT' });
     expect(log).toContain('partial output');
     expect(await readdir(workRoot)).toEqual([]);
+  });
+});
+
+describe('buildPack — a work folder that cannot be removed', () => {
+  /** Wraps the runner so the container leaves a read-only folder holding a file, like files owned by another uid. */
+  function leaveLockedFolder(runner: ContainerRunner): ContainerRunner {
+    return {
+      async run(options) {
+        const result = await runner.run(options);
+        const dir = path.join(options.workdir, 'node_modules/owned-by-container');
+        await mkdir(dir, { recursive: true });
+        await writeFile(path.join(dir, 'index.js'), '');
+        await chmod(dir, 0o555);
+        locked.push(dir);
+        return result;
+      },
+    };
+  }
+
+  it.skipIf(IS_ROOT)('still returns the built ref and logs the cleanup failure', async () => {
+    const { deps, log, storage } = await setup();
+    deps.runner = leaveLockedFolder(deps.runner);
+    const result = await buildPack(testAdapter(), deps);
+    expect(result.cached).toBe(false);
+    expect(result.ref.sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(storage.writes).toEqual(['pack.js', 'pack.json']);
+    expect(log.some((line) => line.includes('could not remove work folder'))).toBe(true);
+  });
+
+  it.skipIf(IS_ROOT)('keeps the original build error, not the cleanup error', async () => {
+    const { deps, log } = await setup({ exitCode: 1, output: 'npm error code E404\n' });
+    deps.runner = leaveLockedFolder(deps.runner);
+    await expect(buildPack(testAdapter(), deps)).rejects.toMatchObject({ code: 'INSTALL_FAILED' });
+    expect(log.some((line) => line.includes('could not remove work folder'))).toBe(true);
   });
 });
 

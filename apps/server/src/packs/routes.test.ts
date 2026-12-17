@@ -181,7 +181,7 @@ describe('pack routes', () => {
     expect(res.json()).toEqual({ error: 'PACK_NOT_FOUND' });
   });
 
-  it('GET with a .. file segment never reaches a stored file → 404', async () => {
+  it('GET with a .. file segment: URL normalization keeps it from reaching the route → 404', async () => {
     await storePack(storage, true);
     const url = fileUrl(PACK_FILES.code).replace(/pack\.js$/, '..');
     const res = await app.inject({ method: 'GET', url });

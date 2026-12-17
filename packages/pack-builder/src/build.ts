@@ -148,7 +148,14 @@ export async function buildPack(
     deps.log(`${cacheKey(adapter)}: stored, sha256 ${ref.sha256}`);
     return { ref, cached: false };
   } finally {
-    await rm(dir, { recursive: true });
+    // A folder that cannot be removed (e.g. files owned by the container's user)
+    // is logged; it must not replace the build's own result or error.
+    try {
+      await rm(dir, { recursive: true });
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      deps.log(`${cacheKey(adapter)}: could not remove work folder ${dir}: ${reason}`);
+    }
   }
 }
 

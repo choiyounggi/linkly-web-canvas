@@ -9,15 +9,30 @@ import { CONTAINER_PREFIX, DockerRunner, OutputTail, type SpawnFn } from './runn
 class FakeChild extends EventEmitter {
   stdout = new PassThrough();
   stderr = new PassThrough();
+  readonly signals: NodeJS.Signals[] = [];
+  private closed = false;
   close(code: number | null): void {
+    if (this.closed) return;
+    this.closed = true;
     this.stdout.end();
     this.stderr.end();
     // Let stream data events run before close, as Node does.
     setImmediate(() => this.emit('close', code));
   }
+  kill(signal: NodeJS.Signals): boolean {
+    this.signals.push(signal);
+    // A process killed by a signal closes with code null.
+    this.close(null);
+    return true;
+  }
 }
 
-function fakeSpawn(onRun: (child: FakeChild) => void) {
+/**
+ * `docker` as the test wants it. By default `docker kill` succeeds and ends
+ * `docker run`; `killFinds: false` is a kill that finds no container yet
+ * (exit 1) and leaves `docker run` going.
+ */
+function fakeSpawn(onRun: (child: FakeChild) => void, { killFinds = true } = {}) {
   const calls: { command: string; args: readonly string[] }[] = [];
   let run: FakeChild | undefined;
   const spawn: SpawnFn = (command, args) => {
@@ -27,13 +42,14 @@ function fakeSpawn(onRun: (child: FakeChild) => void) {
       run = child;
       onRun(child);
     } else if (args[0] === 'kill') {
-      // `docker kill` stops the container, so `docker run` exits.
+      child.close(killFinds ? 0 : 1);
+      if (killFinds) run?.close(137);
+    } else {
       child.close(0);
-      run?.close(137);
     }
     return child;
   };
-  return { spawn, calls };
+  return { spawn, calls, run: () => run };
 }
 
 const options = (overrides: Partial<{ workdir: string; timeoutMs: number }> = {}) => ({
@@ -99,10 +115,25 @@ describe('DockerRunner', () => {
     const error = await new DockerRunner({ spawn }).run(options({ timeoutMs: 20 })).catch((e) => e);
     expect(error).toBeInstanceOf(PackBuildError);
     expect(error.code).toBe('BUILD_TIMEOUT');
-    expect(error.log).toBe('still installing\n');
+    expect(error.log).toMatch(/^still installing\n/);
+    expect(error.log).toContain('build ran over 20 ms');
     const name = calls[0]!.args[3];
-    expect(calls[1]).toEqual({ command: 'docker', args: ['kill', name] });
-    expect(calls).toHaveLength(2);
+    // Only names it made: kill, then remove whatever is left after the client ended.
+    expect(calls.slice(1)).toEqual([
+      { command: 'docker', args: ['kill', name] },
+      { command: 'docker', args: ['rm', '-f', name] },
+    ]);
+  });
+
+  it('ends a run whose container does not exist yet: SIGKILL to docker run, then rm -f', async () => {
+    const { spawn, calls, run } = fakeSpawn(() => {}, { killFinds: false });
+    const error = await new DockerRunner({ spawn }).run(options({ timeoutMs: 20 })).catch((e) => e);
+    expect(error).toBeInstanceOf(PackBuildError);
+    expect(error.code).toBe('BUILD_TIMEOUT');
+    expect(run()!.signals).toEqual(['SIGKILL']);
+    const name = calls[0]!.args[3];
+    expect(calls.map((c) => c.args)).toContainEqual(['rm', '-f', name]);
+    expect(error.log).toContain(`docker kill ${name} failed: 1`);
   });
 
   it('fails with RUNNER_FAILED when docker cannot start', async () => {

@@ -60,7 +60,11 @@ export type SpawnFn = (
   stderr: NodeJS.ReadableStream | null;
   on(event: 'error', listener: (error: Error) => void): unknown;
   on(event: 'close', listener: (code: number | null) => void): unknown;
+  kill(signal: NodeJS.Signals): boolean;
 };
+
+/** Longest wait for a cleanup `docker kill`/`docker rm` before the build fails anyway. */
+const CLEANUP_WAIT_MS = 30_000;
 
 /** Container name prefix; DockerRunner only ever kills names it made. */
 export const CONTAINER_PREFIX = 'linkly-pack-';
@@ -113,6 +117,7 @@ export class DockerRunner implements ContainerRunner {
     }
     const name = `${CONTAINER_PREFIX}${randomUUID()}`;
     const tail = new OutputTail();
+    const note = (line: string) => tail.push(Buffer.from(`\n[linkly-pack-builder] ${line}\n`));
     return new Promise((resolve, reject) => {
       let timedOut = false;
       let settled = false;
@@ -123,10 +128,13 @@ export class DockerRunner implements ContainerRunner {
       child.stderr?.on('data', (chunk: Buffer) => tail.push(chunk));
       const timer = setTimeout(() => {
         timedOut = true;
-        const killer = this.spawn('docker', ['kill', name], { stdio: ['ignore', 'pipe', 'pipe'] });
-        killer.on('error', () => {
-          // The run's own close or error still settles the promise.
+        note(`build ran over ${options.timeoutMs} ms: killing ${name}`);
+        // The container may not exist yet (image pull, create): `docker rm -f` after close covers that.
+        void this.docker(['kill', name]).then((result) => {
+          if (result !== 0) note(`docker kill ${name} failed: ${result}`);
         });
+        // Ends the `docker run` client even when `docker kill` found nothing to kill.
+        child.kill('SIGKILL');
       }, options.timeoutMs);
       child.on('error', (error) => {
         clearTimeout(timer);
@@ -138,19 +146,44 @@ export class DockerRunner implements ContainerRunner {
         clearTimeout(timer);
         if (settled) return;
         settled = true;
-        const output = tail.text();
-        if (timedOut) {
+        if (!timedOut) {
+          resolve({ exitCode: code ?? 1, output: tail.text() });
+          return;
+        }
+        // Removes a container created after the kill; its result is only logged.
+        void this.docker(['rm', '-f', name]).then((result) => {
+          if (result !== 0) note(`docker rm -f ${name} failed: ${result}`);
           reject(
             new PackBuildError(
               'BUILD_TIMEOUT',
               `build ran over ${options.timeoutMs} ms and was killed`,
-              output,
+              tail.text(),
             ),
           );
-        } else {
-          resolve({ exitCode: code ?? 1, output });
-        }
+        });
       });
+    });
+  }
+
+  /**
+   * Runs one `docker` command and resolves with its exit code, or a message when
+   * it could not run or did not finish within CLEANUP_WAIT_MS. Never rejects.
+   */
+  private docker(args: string[]): Promise<number | string> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(
+        () => resolve(`no answer in ${CLEANUP_WAIT_MS} ms`),
+        CLEANUP_WAIT_MS,
+      );
+      const done = (result: number | string) => {
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const child = this.spawn('docker', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child.stdout?.resume();
+      child.stderr?.resume();
+      child.on('error', (error) => done(error.message));
+      child.on('close', (code) => done(code ?? 'killed by a signal'));
     });
   }
 }

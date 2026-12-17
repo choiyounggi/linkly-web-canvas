@@ -77,6 +77,45 @@ interface JobResult {
   ref: BuiltPackRef;
 }
 
+/**
+ * What `enqueue` does with the job already under the id (`undefined`: none):
+ * a waiting or running job is reused, a finished one replaced.
+ */
+export function enqueueAction(
+  state: JobState | 'unknown' | undefined,
+): 'reuse' | 'replace' | 'add' {
+  if (state === undefined) return 'add';
+  if (state === 'completed' || state === 'failed' || state === 'unknown') return 'replace';
+  return 'reuse';
+}
+
+/** The API status of a job; undefined for a job BullMQ no longer knows. */
+export function statusFromJob(job: {
+  state: JobState | 'unknown';
+  failedReason?: string | undefined;
+  returnvalue?: JobResult | null | undefined;
+  log: string;
+}): PackBuildStatus | undefined {
+  const state = buildState(job.state);
+  if (state === undefined) return undefined;
+  const status: PackBuildStatus = { state, log: tailText(job.log) };
+  if (state === 'succeeded' && job.returnvalue !== null && job.returnvalue !== undefined) {
+    status.ref = toPackRef(job.returnvalue.ref);
+  }
+  if (state === 'failed') status.error = parseFailure(job.failedReason);
+  return status;
+}
+
+/**
+ * The failed-job reason for a build error: `CODE: message` for a
+ * PackBuildError, `INTERNAL_ERROR: message` for anything else (so a message
+ * such as `EACCES: …` is not read as a build code).
+ */
+export function failureReason(error: unknown): string {
+  if (error instanceof PackBuildError) return `${error.code}: ${error.message}`;
+  return `INTERNAL_ERROR: ${error instanceof Error ? error.message : String(error)}`;
+}
+
 export interface RedisConnection {
   url: string;
 }
@@ -98,11 +137,9 @@ export class BullPackBuildQueue implements PackBuildQueue {
 
   async enqueue(jobId: string, adapterId: string): Promise<void> {
     const existing = await this.queue.getJob(jobId);
-    if (existing !== undefined) {
-      const state = await existing.getState();
-      if (state !== 'completed' && state !== 'failed' && state !== 'unknown') return;
-      await this.queue.remove(jobId);
-    }
+    const action = enqueueAction(existing === undefined ? undefined : await existing.getState());
+    if (action === 'reuse') return;
+    if (action === 'replace') await this.queue.remove(jobId);
     // Two requests racing here add one job: BullMQ ignores a second add with the same id.
     await this.queue.add(
       'build',
@@ -114,15 +151,15 @@ export class BullPackBuildQueue implements PackBuildQueue {
   async status(jobId: string): Promise<PackBuildStatus | undefined> {
     const job = await this.queue.getJob(jobId);
     if (job === undefined) return undefined;
-    const state = buildState(await job.getState());
-    if (state === undefined) return undefined;
+    const state = await job.getState();
+    if (state === 'unknown') return undefined;
     const { logs } = await this.queue.getJobLogs(jobId);
-    const status: PackBuildStatus = { state, log: tailText(logs.join('\n')) };
-    if (state === 'succeeded' && job.returnvalue !== null && job.returnvalue !== undefined) {
-      status.ref = toPackRef(job.returnvalue.ref);
-    }
-    if (state === 'failed') status.error = parseFailure(job.failedReason);
-    return status;
+    return statusFromJob({
+      state,
+      failedReason: job.failedReason,
+      returnvalue: job.returnvalue,
+      log: logs.join('\n'),
+    });
   }
 
   async close(): Promise<void> {
@@ -160,11 +197,7 @@ export function startPackBuildWorker(options: PackBuildWorkerOptions): Worker<Jo
         });
         return { ref };
       } catch (error) {
-        const reason =
-          error instanceof PackBuildError
-            ? `${error.code}: ${error.message}`
-            : `INTERNAL_ERROR: ${error instanceof Error ? error.message : String(error)}`;
-        throw new UnrecoverableError(reason);
+        throw new UnrecoverableError(failureReason(error));
       } finally {
         await logged;
       }
