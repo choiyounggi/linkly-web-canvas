@@ -713,8 +713,20 @@ export default [
       <thead><tr><th>문제</th><th>해결</th></tr></thead>
       <tbody>
         <tr><td class="k">React가 두 벌 로드됨</td><td>팩 번들은 <code>react</code>, <code>react-dom</code>, <code>react/jsx-runtime</code>을 외부로 뺀다. 캔버스 iframe의 import map이 이 셋을 하나의 React로 연결한다. 두 벌이 되면 hooks 호출이 깨진다.</td></tr>
-        <tr><td class="k">라이브러리 테마와 우리 토큰이 따로 놂</td><td>어댑터 팩의 <code>theme</code>(데이터: 테마 객체 안 경로 → 토큰 이름·종류, 선택 <code>factory</code>)를 <code>buildTheme(spec, tokens)</code>가 라이브러리 테마 객체로 바꾼다(예: <code>color.primary</code> → MUI <code>palette.primary.main</code>, 없는 토큰은 건너뛰고 종류가 다르면 <code>INVALID_THEME_TOKEN</code>). 코드 생성기는 <code>src/design/theme.ts</code>(<code>factory</code>가 있으면 <code>createTheme({…})</code>, 테마 팩이 둘 이상이면 팩별 <code>&lt;팩&gt;Theme</code>)를 만들고, <code>themeProp</code>이 있는 Provider에 <code>&lt;ThemeProvider theme={theme}&gt;</code>로 넘긴다.</td></tr>
+        <tr><td class="k">라이브러리 테마와 우리 토큰이 따로 놂</td><td>어댑터 팩의 <code>theme</code>(데이터: 테마 객체 안 경로 → 토큰 이름·종류, 선택 <code>factory</code>)를 <code>buildTheme(spec, tokens)</code>가 라이브러리 테마 객체로 바꾼다(예: <code>color.primary</code> → MUI <code>palette.primary.main</code>, 없는 토큰은 건너뛰고 종류가 다르거나 색 값이 <code>#rgb</code>·<code>#rrggbb</code>(알파 포함)·<code>rgb()</code>·<code>rgba()</code>·<code>hsl()</code>·<code>hsla()</code>가 아니면 <code>INVALID_THEME_TOKEN</code> — <code>red</code>·<code>var(--x)</code>는 MUI가 밝기 계산을 못 한다). 코드 생성기는 <code>src/design/theme.ts</code>(<code>factory</code>가 있으면 <code>createTheme({…})</code>, 테마 팩이 둘 이상이면 팩별 <code>&lt;팩&gt;Theme</code>)를 만들고, <code>themeProp</code>이 있는 Provider에 <code>&lt;ThemeProvider theme={theme}&gt;</code>로 넘긴다.</td></tr>
         <tr><td class="k">외부 컴포넌트 스타일을 못 바꿈</td><td>매니페스트 <code>style.target</code>을 따른다. <code>className</code>을 받으면 CSS Modules 클래스, <code>sx</code>·<code>style</code>만 받으면 그 prop, 아무것도 없으면 감싸는 <code>div</code>에 크기·여백만 준다.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>첫 npm 어댑터 팩: MUI (<code>packages/pack-mui</code>)</h3>
+  <div class="tbl">
+    <table>
+      <thead><tr><th>항목</th><th>내용</th></tr></thead>
+      <tbody>
+        <tr><td class="k">내보내는 것</td><td><code>muiAdapter: PackAdapter</code>(id <code>mui</code>, 어댑터 0.1.0, 설치 <code>@mui/material</code> 7.3.11·<code>@emotion/react</code> 11.14.0·<code>@emotion/styled</code> 11.14.1)와 그 <code>pack</code>인 <code>muiPackData</code>. 팩 버전 = 설치하는 <code>@mui/material</code> 버전. 데이터만 있고 React는 없다.</td></tr>
+        <tr><td class="k">컴포넌트 10종</td><td>그대로 쓰는 것 3종(<code>Checkbox</code>·<code>Switch</code>·<code>TextField</code>, <code>@mui/material</code>에서 import)과 래퍼 7종(<code>Button</code>·<code>Select</code>·<code>Card</code>·<code>Table</code>·<code>Dialog</code>·<code>Tabs</code>·<code>Chip</code> → <code>@/design/mui/Mui&lt;이름&gt;</code>). 래퍼는 매니페스트의 단순한 prop(라벨·선택지 배열·<code>(value: string) =&gt; void</code>)을 MUI 조합으로 바꾸고, 소스는 <code>pack.source</code>로 실려 내보낸 프로젝트에 복사된다. <code>Dialog</code>는 <code>disablePortal</code>이라 캔버스 iframe 안에 그려진다.</td></tr>
+        <tr><td class="k">테마·스타일</td><td><code>ThemeProvider</code>(<code>themeProp: 'theme'</code>) + <code>createTheme</code>. 토큰 9개를 <code>palette</code>·<code>shape.borderRadius</code>·<code>typography</code>에 연결한다. 스타일 대상은 모두 <code>className</code>(<code>sx</code>는 후속).</td></tr>
       </tbody>
     </table>
   </div>
