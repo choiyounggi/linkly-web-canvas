@@ -78,12 +78,14 @@ export const OPTIONS: ts.CompilerOptions = {
  * Diagnostics for `files` (project-relative path → content) plus the CSS
  * Modules declaration. Every .ts/.tsx file is a root. With `viteClient`,
  * vite/client's types stand in for that declaration, as in a generated
- * project (its tsconfig has `types: ["vite/client"]`).
+ * project (its tsconfig has `types: ["vite/client"]`). `paths` adds module
+ * paths to OPTIONS.paths (a pack library's types, e.g. `@mui/material`).
  */
 export function typecheck(
   files: Record<string, string>,
-  { viteClient = false }: { viteClient?: boolean } = {},
+  { viteClient = false, paths = {} }: { viteClient?: boolean; paths?: ts.MapLike<string[]> } = {},
 ): readonly ts.Diagnostic[] {
+  const options: ts.CompilerOptions = { ...OPTIONS, paths: { ...OPTIONS.paths, ...paths } };
   const memory = new Map<string, string>(
     Object.entries(viteClient ? files : { ...files, 'src/css-modules.d.ts': CSS_MODULES_DTS }).map(
       ([path, text]) => [`${PROJECT}/${path}`, text],
@@ -91,7 +93,7 @@ export function typecheck(
   );
   const inMemoryDir = (dir: string): boolean =>
     [...memory.keys()].some((path) => path.startsWith(`${dir}/`));
-  const host = ts.createCompilerHost(OPTIONS, true);
+  const host = ts.createCompilerHost(options, true);
   const real = { ...host };
   host.getCurrentDirectory = () => PROJECT;
   host.fileExists = (path) => memory.has(path) || real.fileExists(path);
@@ -109,5 +111,5 @@ export function typecheck(
     ...[...memory.keys()].filter((path) => /\.tsx?$/.test(path)),
     ...(viteClient ? [VITE_CLIENT] : []),
   ];
-  return ts.getPreEmitDiagnostics(ts.createProgram(roots, OPTIONS, host));
+  return ts.getPreEmitDiagnostics(ts.createProgram(roots, options, host));
 }
