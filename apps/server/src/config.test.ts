@@ -1,5 +1,16 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_HOST, DEFAULT_PORT, parseDatabaseUrl, parseHost, parsePort } from './config';
+import {
+  DEFAULT_HOST,
+  DEFAULT_PORT,
+  parseDatabaseUrl,
+  parseDirectory,
+  parseHost,
+  parsePort,
+  parseRedisUrl,
+  SERVER_DATA_DIR,
+} from './config';
 
 describe('parsePort', () => {
   it('parses a valid port', () => {
@@ -65,5 +76,42 @@ describe('parseDatabaseUrl', () => {
     expect(() => parseDatabaseUrl('localhost:5432')).toThrow('postgres:// or postgresql://');
     expect(() => parseDatabaseUrl('mysql://localhost/db')).toThrow('got protocol "mysql:"');
     expect(() => parseDatabaseUrl('not a url')).toThrow('DATABASE_URL must be');
+  });
+});
+
+describe('parseRedisUrl', () => {
+  it('returns undefined when REDIS_URL is missing or blank', () => {
+    expect(parseRedisUrl(undefined)).toBeUndefined();
+    expect(parseRedisUrl('  ')).toBeUndefined();
+  });
+
+  it('accepts redis:// and rediss:// URLs, trimmed', () => {
+    expect(parseRedisUrl(' redis://localhost:6379 ')).toBe('redis://localhost:6379');
+    expect(parseRedisUrl('rediss://cache.example:6380/1')).toBe('rediss://cache.example:6380/1');
+  });
+
+  it('rejects a value that is not a redis URL', () => {
+    expect(() => parseRedisUrl('localhost:6379')).toThrow('got protocol "localhost:"');
+    expect(() => parseRedisUrl('http://localhost')).toThrow('got protocol "http:"');
+    expect(() => parseRedisUrl('not a url')).toThrow('REDIS_URL must be');
+  });
+});
+
+describe('parseDirectory', () => {
+  it('defaults to apps/server/.data, an absolute path inside the repo', () => {
+    const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    expect(SERVER_DATA_DIR).toBe(path.join(serverDir, '.data'));
+    expect(parseDirectory('X', undefined, '/fallback')).toBe('/fallback');
+    expect(parseDirectory('X', ' ', '/fallback')).toBe('/fallback');
+  });
+
+  it('uses an absolute value, normalized', () => {
+    expect(parseDirectory('X', '/srv/packs/../packs/', '/fallback')).toBe('/srv/packs/');
+  });
+
+  it('rejects a relative path, naming the setting', () => {
+    expect(() => parseDirectory('LINKLY_PACK_WORK_DIR', 'work', '/f')).toThrow(
+      'LINKLY_PACK_WORK_DIR must be an absolute path',
+    );
   });
 });
