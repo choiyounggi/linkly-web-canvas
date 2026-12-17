@@ -1,4 +1,11 @@
+import path from 'node:path';
+import { DiskPackStorage, type PackStorage } from '@linkly/pack-builder';
+import type { PackAdapter } from '@linkly/registry';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { SERVER_DATA_DIR } from './config';
+import { PACK_ADAPTERS } from './packs/adapters';
+import type { PackBuildQueue } from './packs/queue';
+import { registerPackRoutes } from './packs/routes';
 import { InMemoryProjectRepository } from './projects/memory-repository';
 import type { ProjectRepository } from './projects/repository';
 import { registerProjectRoutes } from './projects/routes';
@@ -16,6 +23,12 @@ export interface BuildAppOptions {
   logger?: boolean;
   /** Defaults to a fresh in-memory store. Closed when the app closes. */
   repository?: ProjectRepository;
+  /** Adapters POST /packs/builds may name. Defaults to PACK_ADAPTERS. */
+  packAdapters?: ReadonlyMap<string, PackAdapter>;
+  /** Defaults to disk storage in apps/server/.data/packs. */
+  packStorage?: PackStorage;
+  /** Absent: pack builds are disabled (503). Closed when the app closes. */
+  packQueue?: PackBuildQueue;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -34,10 +47,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   app.addHook('onClose', async () => {
     await repository.close();
+    await options.packQueue?.close();
   });
 
   app.get('/health', async () => ({ status: 'ok' as const }));
   registerProjectRoutes(app, repository);
+  registerPackRoutes(app, {
+    adapters: options.packAdapters ?? PACK_ADAPTERS,
+    storage: options.packStorage ?? new DiskPackStorage(path.join(SERVER_DATA_DIR, 'packs')),
+    queue: options.packQueue,
+  });
 
   return app;
 }
