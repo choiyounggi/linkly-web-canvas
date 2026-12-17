@@ -13,6 +13,7 @@ const PACKAGE_ALLOWED = {
   codegen: ['ir', 'style', 'registry'],
   importer: ['ir', 'registry'],
   'pack-builder': ['registry'],
+  'pack-mui': ['registry'],
   'ui-kit': ['registry'],
 };
 const PACKAGES = Object.keys(PACKAGE_ALLOWED);
