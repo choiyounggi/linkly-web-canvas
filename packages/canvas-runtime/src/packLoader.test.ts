@@ -5,6 +5,7 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createPackLoader,
+  importBlobModule,
   PACK_CODE_MAX_BYTES,
   PACK_CSS_MAX_BYTES,
   sha256Hex,
@@ -346,5 +347,41 @@ describe('fillSharedModules', () => {
       if (before === undefined) delete holder[SHARED_GLOBAL];
       else holder[SHARED_GLOBAL] = before;
     }
+  });
+});
+
+describe('importBlobModule', () => {
+  // jsdom has no Blob URLs: the fake hands out a data: URL, which Node can import.
+  const { createObjectURL, revokeObjectURL } = URL;
+  const useUrl = (url: string) => {
+    const create = vi.fn<(blob: Blob) => string>(() => url);
+    const revoke = vi.fn<(url: string) => void>();
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = revoke;
+    return { create, revoke };
+  };
+  afterEach(() => {
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+  });
+
+  it('returns the module and revokes the one URL it made, once', async () => {
+    const url = 'data:text/javascript,export const answer = 42;';
+    const { create, revoke } = useUrl(url);
+    const module = (await importBlobModule('export const answer = 42;')) as { answer: number };
+    expect(module.answer).toBe(42);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[0]).toBeInstanceOf(Blob);
+    expect(revoke.mock.calls).toEqual([[url]]);
+  });
+
+  it('revokes the one URL it made, once, when the import throws', async () => {
+    const url = 'data:text/javascript,throw new Error("import broke");';
+    const { create, revoke } = useUrl(url);
+    await expect(importBlobModule('throw new Error("import broke");')).rejects.toThrow(
+      'import broke',
+    );
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(revoke.mock.calls).toEqual([[url]]);
   });
 });

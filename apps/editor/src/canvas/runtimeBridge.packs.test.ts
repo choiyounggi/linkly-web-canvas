@@ -1,5 +1,12 @@
-import { message, type RuntimeMessageBody } from '@linkly/canvas-runtime/protocol';
+import {
+  message,
+  type PackFailure,
+  type RuntimeMessageBody,
+} from '@linkly/canvas-runtime/protocol';
 import type { PackRef } from '@linkly/ir';
+import { act, render } from '@testing-library/react';
+import { createElement } from 'react';
+import { PackAlerts } from '../palette/PackAlerts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEditorStore, type EditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
@@ -196,5 +203,87 @@ describe('pack loading through the bridge', () => {
     expect(loadPacksSent()).toHaveLength(2);
     // The second time the files came from the earlier fetch.
     expect(fetchPack).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a packsLoaded answer about packs the document no longer pins', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    pin('beta', BETA);
+    await flush();
+    pin('alpha', null);
+    pin('beta', null);
+    await flush();
+    send({
+      type: 'packsLoaded',
+      loaded: ['alpha'],
+      failed: [{ id: 'beta', code: 'HASH_MISMATCH', message: 'late answer' }],
+      palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+    });
+    expect(canvas.getState().packs).toEqual({});
+    expect(canvas.getState().loadedPackData).toEqual([]);
+  });
+
+  it('turns a failed pack into loaded when a later answer loads it, and its alert goes', async () => {
+    const view = render(createElement(PackAlerts, { canvasStore: canvas }));
+    ready();
+    pin('alpha', ALPHA);
+    await flush();
+    const answer = (loaded: string[], failed: PackFailure[]) =>
+      act(() => send({ type: 'packsLoaded', loaded, failed, palette: [UI_KIT_ENTRY] }));
+    answer([], [{ id: 'alpha', code: 'IMPORT_FAILED', message: 'threw' }]);
+    expect(canvas.getState().packs['alpha']?.state).toBe('failed');
+    expect(view.queryByRole('alert')).not.toBeNull();
+    answer(['alpha'], []);
+    expect(canvas.getState().packs['alpha']).toEqual({ state: 'loaded' });
+    expect(canvas.getState().loadedPackData).toEqual([alphaData]);
+    expect(view.queryByRole('alert')).toBeNull();
+    view.unmount();
+  });
+
+  it('after dispose, a fetch that finishes sends no loadPacks and leaves the store as it was', async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const inner = fetchPack.getMockImplementation()!;
+    fetchPack.mockImplementation(async (url) => {
+      await held;
+      return inner(url);
+    });
+    ready();
+    pin('alpha', ALPHA);
+    const before = canvas.getState();
+    expect(before.packs).toEqual({ alpha: { state: 'loading' } });
+    bridge?.dispose();
+    bridge = null;
+    release();
+    await flush();
+    expect(fetchPack).toHaveBeenCalled();
+    expect(loadPacksSent()).toEqual([]);
+    expect(canvas.getState()).toBe(before);
+  });
+
+  it('fetches a pack again on the next sync after HASH_MISMATCH, but not after another failure', async () => {
+    const fetchesOf = (id: string) =>
+      fetchPack.mock.calls.filter(([url]) => url.includes(`/${id}/`)).length;
+    ready();
+    pin('alpha', ALPHA);
+    pin('beta', BETA);
+    await flush();
+    expect([fetchesOf('alpha'), fetchesOf('beta')]).toEqual([2, 3]);
+    send({
+      type: 'packsLoaded',
+      loaded: [],
+      failed: [
+        { id: 'alpha', code: 'HASH_MISMATCH', message: 'bytes broke' },
+        { id: 'beta', code: 'IMPORT_FAILED', message: 'threw' },
+      ],
+      palette: [UI_KIT_ENTRY],
+    });
+    // A new doc.packs object: the next sync.
+    pin('gamma', ALPHA);
+    await flush();
+    expect(fetchesOf('alpha')).toBe(4);
+    expect(fetchesOf('beta')).toBe(3);
   });
 });

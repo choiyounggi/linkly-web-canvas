@@ -2,7 +2,7 @@
 import { cleanup } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { CanvasProvider } from './index';
+import { CanvasRenderer, type CanvasProvider } from './index';
 import { documentOf, node, renderCanvas } from './test-helpers';
 
 afterEach(cleanup);
@@ -73,6 +73,35 @@ describe('CanvasRenderer providers', () => {
     expect(el('t')?.textContent).toBe('안');
     expect(view.container.querySelector('[data-provider]')).toBeNull();
     expect(errors).toEqual([{ nodeId: null, error: new Error('provider broke') }]);
+    vi.restoreAllMocks();
+  });
+
+  it('draws the new providers again when they replace the providers that threw', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const Broken = () => {
+      throw new Error('provider broke');
+    };
+    const errors: { nodeId: string | null; error: unknown }[] = [];
+    const onNodeError = (error: { nodeId: string | null; error: unknown }) => errors.push(error);
+    const { el, view, source, registry } = renderCanvas(doc, {
+      providers: [{ component: Broken, props: {} }],
+      onNodeError,
+    });
+    expect(view.container.querySelector('[data-provider]')).toBeNull();
+    expect(errors).toHaveLength(1);
+    view.rerender(
+      <CanvasRenderer
+        source={source}
+        registry={registry}
+        rootId="root"
+        providers={[{ component: Outer, props: {} }]}
+        onNodeError={onNodeError}
+      />,
+    );
+    const outer = view.container.querySelector('[data-provider="outer"]');
+    expect(outer).not.toBeNull();
+    expect(el('t')?.closest('[data-provider="outer"]')).toBe(outer);
+    expect(errors).toHaveLength(1);
     vi.restoreAllMocks();
   });
 

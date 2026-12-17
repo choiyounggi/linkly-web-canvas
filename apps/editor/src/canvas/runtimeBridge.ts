@@ -166,6 +166,13 @@ export function createRuntimeBridge({
     return pending;
   };
 
+  /** Drops the fetched files of pack `id`, so the next sync fetches them again. */
+  const forgetFetched = (id: string): void => {
+    for (const key of [...fetchedPacks.keys()]) {
+      if ((JSON.parse(key) as string[])[0] === id) fetchedPacks.delete(key);
+    }
+  };
+
   /**
    * Brings the runtime's packs in line with doc.packs, once per new packs
    * object: fetches every pinned pack's files and sends the whole set in one
@@ -260,6 +267,8 @@ export function createRuntimeBridge({
           console.warn(
             `[canvas] pack ${failure.id} not loaded (${failure.code}): ${failure.message}`,
           );
+          // The bytes that came may be broken on the way: fetch them again next time.
+          if (failure.code === 'HASH_MISMATCH') forgetFetched(failure.id);
         }
         canvasStore.setState((state) => {
           const packs = { ...state.packs };
@@ -402,6 +411,8 @@ export function createRuntimeBridge({
       if (ready) post({ type: 'cancelTextEdit' });
     },
     dispose() {
+      // A pack fetch still running must not send loadPacks or change the store afterwards.
+      packSync += 1;
       win.clearTimeout(readyTimer);
       win.removeEventListener('message', onMessage);
       iframe.removeEventListener('load', onFrameLoad);
