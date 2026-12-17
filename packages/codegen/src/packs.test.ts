@@ -248,7 +248,8 @@ describe('generateProject: linkly.packs.json', () => {
   };
 
   it('lists the pinned packs by id in order, fields in a fixed order, 2-space indent and final newline', async () => {
-    const doc = docUsing(['plain'], { packs: { zeta: REF_B, alpha: REF_A } });
+    // No node uses a pack: the file lists the pins all the same (it is the lock file).
+    const doc = docUsing([], { packs: { zeta: REF_B, alpha: REF_A } });
     const project = await generateProject(doc, { registry: registryOf(libPack('plain')) });
     const file = fileOf(project, 'linkly.packs.json');
     expect(file.kind).toBe('replaced');
@@ -276,15 +277,15 @@ describe('generateProject: linkly.packs.json', () => {
 
   it('writes no file without packs or with an empty packs record', async () => {
     const registry = registryOf(libPack('plain'));
-    const without = await generateProject(docUsing(['plain']), { registry });
-    const empty = await generateProject(docUsing(['plain'], { packs: {} }), { registry });
+    const without = await generateProject(docUsing([]), { registry });
+    const empty = await generateProject(docUsing([], { packs: {} }), { registry });
     expect(paths(without)).not.toContain('linkly.packs.json');
     expect(paths(empty)).not.toContain('linkly.packs.json');
   });
 
   it('is rewritten over a hand edit, unchanged when equal, and left on disk once no pack is pinned', async () => {
     const registry = registryOf(libPack('plain'));
-    const pinned = await generateProject(docUsing(['plain'], { packs: { alpha: REF_A } }), {
+    const pinned = await generateProject(docUsing([], { packs: { alpha: REF_A } }), {
       registry,
     });
     const content = fileOf(pinned, 'linkly.packs.json').content;
@@ -298,7 +299,7 @@ describe('generateProject: linkly.packs.json', () => {
     );
     expect(same.unchanged).toContain('linkly.packs.json');
     expect(same.writes.map((f) => f.path)).not.toContain('linkly.packs.json');
-    const unpinned = await generateProject(docUsing(['plain']), { registry });
+    const unpinned = await generateProject(docUsing([]), { registry });
     const after = await planProjectWrite(unpinned, (path) =>
       path === 'linkly.packs.json' ? content : undefined,
     );

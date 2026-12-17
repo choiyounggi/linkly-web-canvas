@@ -1,4 +1,4 @@
-import type { CanvasDocument, PackRef } from '@linkly/ir';
+import { BUILTIN_PACK_ID, type CanvasDocument, type PackRef } from '@linkly/ir';
 import {
   buildTheme,
   RegistryError,
@@ -166,6 +166,38 @@ function usedPacks(registry: GenerateProjectOptions['registry'], uses: PackUse[]
     .packs()
     .filter((pack) => first.has(pack.id))
     .map((pack) => ({ pack, use: first.get(pack.id) as PackUse }));
+}
+
+/** Packs built into the generator and the canvas (ui-kit): never pinned in `doc.packs`. */
+export const BUILTIN_PACK_IDS: ReadonlySet<string> = new Set([BUILTIN_PACK_ID]);
+
+/**
+ * Throws PACK_NOT_PINNED for the first used pack, other than a built-in one,
+ * that the document does not pin or pins at a version other than the
+ * registered one. Packs no node uses are not checked.
+ */
+function checkPinned(
+  doc: CanvasDocument,
+  packs: readonly { pack: ComponentPack; use: PackUse }[],
+): void {
+  for (const { pack, use } of packs) {
+    if (BUILTIN_PACK_IDS.has(pack.id)) continue;
+    const ref =
+      doc.packs !== undefined && Object.hasOwn(doc.packs, pack.id) ? doc.packs[pack.id] : undefined;
+    const reason =
+      ref === undefined
+        ? 'not pinned'
+        : ref.version !== pack.version
+          ? `pinned ${ref.version} but registered ${pack.version}`
+          : undefined;
+    if (reason !== undefined) {
+      throw new CodegenError(
+        'PACK_NOT_PINNED',
+        `node ${use.nodeId} uses pack ${pack.id}: ${reason}`,
+        use.nodeId,
+      );
+    }
+  }
 }
 
 /** The base dependencies, then each used pack's, which may not disagree with another pack's. */
@@ -455,8 +487,9 @@ async function appSource(
  * `linkly.packs.json` (when the document pins packs), `src/routes.tsx`
  * (from the adapter), `src/App.tsx`, the developer files `index.html`,
  * `src/main.tsx`, `vite.config.ts` and `tsconfig.json`, and `package.json`.
- * Expects a document that passes `parseDocument`. The same document and
- * registry always give the same bytes.
+ * Expects a document that passes `parseDocument`; throws PACK_NOT_PINNED
+ * when a used pack other than ui-kit is not pinned at its registered
+ * version. The same document and registry always give the same bytes.
  */
 export async function generateProject(
   doc: CanvasDocument,
@@ -489,6 +522,7 @@ export async function generateProject(
   files.push(await generated(`${DESIGN_DIR}base.css`, BASE_CSS));
 
   const packs = usedPacks(registry, uses);
+  checkPinned(doc, packs);
   // Keyed by the lowercased path: case-insensitive file systems and zips hold one of the two.
   const copied = new Map<string, { pack: string; path: string }>();
   for (const { pack, path } of packSourcePaths(packs, uses)) {

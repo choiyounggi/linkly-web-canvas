@@ -1,5 +1,11 @@
 // Shared fixtures for this package's tests. Not exported from index.ts.
-import type { CanvasDocument, CanvasNode, Layout } from '@linkly/ir';
+import {
+  BUILTIN_PACK_ID,
+  type CanvasDocument,
+  type CanvasNode,
+  type Layout,
+  type PackRef,
+} from '@linkly/ir';
 import {
   createRegistry,
   defineComponent,
@@ -43,9 +49,21 @@ export const pack = (
     ...extra,
   });
 
+/** A pin of `version` with a stand-in adapter and hash (codegen compares the version only). */
+export const pinRef = (version = '1.0.0'): PackRef => ({
+  version,
+  adapter: '1.0.0',
+  sha256: '0'.repeat(64),
+});
+
+/** `doc.packs` pinning each of `ids` at 1.0.0. */
+export const pinsOf = (...ids: string[]): Record<string, PackRef> =>
+  Object.fromEntries(ids.map((id) => [id, pinRef()]));
+
 /**
  * One page `p1` named `name` whose root `root` holds `children`; `nodes`
- * are the rest of the tree.
+ * are the rest of the tree. Unless `extra.packs` is given, every pack the
+ * nodes use other than ui-kit is pinned at 1.0.0 (all test packs' version).
  */
 export function pageDoc(
   children: string[],
@@ -53,6 +71,11 @@ export function pageDoc(
   extra: Partial<CanvasDocument> & { name?: string; root?: Partial<CanvasNode> } = {},
 ): CanvasDocument {
   const { name = 'Home', root = {}, ...rest } = extra;
+  const used = nodes.flatMap((n) =>
+    n.component?.source === 'pack' && n.component.pack !== BUILTIN_PACK_ID
+      ? [n.component.pack]
+      : [],
+  );
   return {
     schemaVersion: 1,
     pages: { p1: { id: 'p1', name, route: '/', root: 'root' } },
@@ -61,6 +84,7 @@ export function pageDoc(
     ),
     components: {},
     tokens: {},
+    ...(used.length > 0 && { packs: pinsOf(...new Set(used)) }),
     ...rest,
   };
 }
