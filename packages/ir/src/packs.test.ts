@@ -19,12 +19,29 @@ const codeOf = (fn: () => unknown): string | undefined => {
 };
 
 describe('isExactVersion', () => {
-  it.each(['1.2.3', '0.0.0', '1.0.0-beta.1', '10.20.30-rc-1'])('accepts %s', (version) => {
+  it.each([
+    '1.2.3',
+    '0.0.0',
+    '1.0.0-beta.1',
+    '10.20.30-rc-1',
+    '1.0.0-0',
+    '1.0.0-alpha.0',
+    '1.0.0-0a',
+    '1.0.0-x-y.00a',
+  ])('accepts %s', (version) => {
     expect(isExactVersion(version)).toBe(true);
   });
 
   it.each(['^1.2.3', '~1', '~1.2.3', '1.x', '*', 'latest', '1.2', '', '1.2.3+build', ' 1.2.3'])(
     'refuses %j',
+    (version) => {
+      expect(isExactVersion(version)).toBe(false);
+    },
+  );
+
+  // semver 2.0: npm refuses a leading zero in a number or a numeric prerelease part.
+  it.each(['01.2.3', '1.02.3', '1.2.03', '1.0.0-01', '1.0.0-alpha.01', '00.0.0'])(
+    'refuses the leading zero in %s',
     (version) => {
       expect(isExactVersion(version)).toBe(false);
     },

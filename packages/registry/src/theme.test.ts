@@ -4,7 +4,7 @@ import { RegistryError } from './errors';
 import { createRegistry } from './registry';
 import { componentPackSchema, formatIssues, themeSpecSchema } from './schema';
 import { pack } from './test-helpers';
-import { buildTheme } from './theme';
+import { buildTheme, fillTheme } from './theme';
 import { isExactVersion } from './index';
 import type { ComponentPack, ProviderSpec, ThemeSpec } from './types';
 
@@ -108,6 +108,63 @@ describe('buildTheme', () => {
     };
     expect(errorOf(() => buildTheme(spec, tokens)).code).toBe('INVALID_PACK');
   });
+
+  it('refuses an Object.prototype member as a path step through the schema (INVALID_PACK)', () => {
+    const spec = { map: { 'toString.x': { token: 'x', type: 'string' } } } as ThemeSpec;
+    expect(errorOf(() => buildTheme(spec, { x: { type: 'string', value: '1' } })).code).toBe(
+      'INVALID_PACK',
+    );
+  });
+});
+
+/** Each Object.prototype member with the own keys of its value (`toString: length,name`). */
+const prototypeSnapshot = (): string[] =>
+  Object.getOwnPropertyNames(Object.prototype).map((name) => {
+    const value: unknown = Object.getOwnPropertyDescriptor(Object.prototype, name)?.value;
+    const keys = typeof value === 'function' ? Object.getOwnPropertyNames(value).sort() : [];
+    return `${name}: ${keys.join(',')}`;
+  });
+
+describe('fillTheme (buildTheme without the schema)', () => {
+  const tokens: Record<string, TokenValue> = {
+    x: { type: 'string', value: 'X' },
+    y: { type: 'number', value: 2, unit: 'none' },
+  };
+
+  it.each([
+    'toString.x',
+    'valueOf.x',
+    'hasOwnProperty.y',
+    'isPrototypeOf.x',
+    'propertyIsEnumerable.x',
+    'toLocaleString.x',
+    '__defineGetter__.x',
+    'a.toString.x',
+  ])('builds %s as own objects and leaves Object.prototype alone', (path) => {
+    const before = prototypeSnapshot();
+    const theme = fillTheme({ [path]: { token: 'x', type: 'string' } }, tokens);
+    expect(prototypeSnapshot()).toEqual(before);
+    // The value is in the result as plain JSON, not lost on an inherited function.
+    const expected = path
+      .split('.')
+      .reverse()
+      .reduce<unknown>((inner, part) => ({ [part]: inner }), 'X');
+    expect(JSON.parse(JSON.stringify(theme))).toEqual(expected);
+  });
+
+  it('puts the value on Object.prototype.toString’s place without touching the function', () => {
+    const theme = fillTheme({ 'toString.x': { token: 'x', type: 'string' } }, tokens);
+    expect(Object.hasOwn(Object.prototype.toString, 'x')).toBe(false);
+    expect(Object.hasOwn(theme, 'toString')).toBe(true);
+    expect(JSON.stringify(theme)).toBe('{"toString":{"x":"X"}}');
+  });
+
+  it('gives {} for an empty map and still checks token types', () => {
+    expect(fillTheme({}, tokens)).toEqual({});
+    expect(errorOf(() => fillTheme({ a: { token: 'y', type: 'color' } }, tokens)).code).toBe(
+      'INVALID_THEME_TOKEN',
+    );
+  });
 });
 
 describe('themeSpecSchema', () => {
@@ -133,6 +190,11 @@ describe('themeSpecSchema', () => {
     ['a hyphen', 'font-family'],
     ['a reserved segment', 'palette.__proto__'],
     ['constructor', 'constructor.x'],
+    ['toString', 'toString.x'],
+    ['valueOf', 'valueOf'],
+    ['hasOwnProperty', 'hasOwnProperty.y'],
+    ['a later Object.prototype member', 'palette.isPrototypeOf'],
+    ['__defineGetter__', '__defineGetter__.x'],
   ])('rejects a path with %s', (_case, path) => {
     expect(themeIssues({ map: { [path]: { token: 'x', type: 'string' } } })).toContain('map');
   });
@@ -172,6 +234,21 @@ describe('themeSpecSchema', () => {
     ['an unknown key', { map: {}, extra: 1 }],
   ])('rejects %s', (_case, input) => {
     expect(themeIssues(input)).not.toBe('');
+  });
+
+  it.each(['default', 'class', 'import'])(
+    'rejects the reserved word %s as factory exportName',
+    (name) => {
+      expect(themeIssues({ factory: { importPath: 'x', exportName: name }, map: {} })).toBe(
+        'factory.exportName: must be a JS identifier that is not a reserved word',
+      );
+    },
+  );
+
+  it('accepts createTheme as factory exportName', () => {
+    expect(themeIssues({ factory: { importPath: 'x', exportName: 'createTheme' }, map: {} })).toBe(
+      '',
+    );
   });
 });
 
@@ -217,10 +294,28 @@ describe('ProviderSpec.themeProp', () => {
     ).toContain('providers.0.themeProp: "theme" is also a key of props');
   });
 
-  it.each(['', 'data-theme', '1theme', '__proto__'])('rejects the themeProp %j', (themeProp) => {
+  it.each(['', 'data-theme', '1theme', '__proto__', 'default', 'class', 'import'])(
+    'rejects the themeProp %j',
+    (themeProp) => {
+      expect(
+        packIssues(pack('mui', [], { theme: MUI_THEME, providers: [provider({ themeProp })] })),
+      ).toContain('providers.0.themeProp');
+    },
+  );
+
+  it.each(['default', 'class', 'import'])(
+    'rejects the reserved word %s as provider exportName',
+    (name) => {
+      expect(packIssues(pack('mui', [], { providers: [provider({ exportName: name })] }))).toBe(
+        'providers.0.exportName: must be a JS identifier that is not a reserved word',
+      );
+    },
+  );
+
+  it('accepts ThemeProvider and createTheme as provider exportName', () => {
     expect(
-      packIssues(pack('mui', [], { theme: MUI_THEME, providers: [provider({ themeProp })] })),
-    ).toContain('providers.0.themeProp');
+      packIssues(pack('mui', [], { providers: [provider({ exportName: 'createTheme' })] })),
+    ).toBe('');
   });
 });
 
@@ -230,9 +325,18 @@ describe('isExactVersion and pack versions', () => {
     expect(packIssues(pack('p', [], { version, dependencies: { x: version } }))).toBe('');
   });
 
-  it.each(['^1.2.3', '~1', '1.x', '*', 'latest', '1.2', ''])('refuses %j', (version) => {
-    expect(isExactVersion(version)).toBe(false);
-    expect(packIssues(pack('p', [], { version }))).toContain('version:');
+  it.each(['^1.2.3', '~1', '1.x', '*', 'latest', '1.2', '', '01.2.3', '1.0.0-01'])(
+    'refuses %j',
+    (version) => {
+      expect(isExactVersion(version)).toBe(false);
+      expect(packIssues(pack('p', [], { version }))).toContain('version:');
+    },
+  );
+
+  it('rejects a dependency with a leading zero', () => {
+    expect(packIssues(pack('p', [], { dependencies: { x: '1.02.3' } }))).toContain(
+      'dependencies.x: x "1.02.3"',
+    );
   });
 
   it('rejects a dependency range, naming the package and the value', () => {

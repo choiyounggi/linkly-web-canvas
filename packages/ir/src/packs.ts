@@ -3,8 +3,15 @@
 
 import type { CanvasDocument, NodeId, PackRef } from './types';
 
-/** `1.2.3` or `1.0.0-beta.1`: no range (`^`, `~`, `*`, `x`), no tag, no build metadata. */
-const EXACT_VERSION = /^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+/**
+ * `1.2.3` or `1.0.0-beta.1` by semver 2.0 (no leading zero in a number or a
+ * numeric prerelease part): no range (`^`, `~`, `*`, `x`), no tag, no build metadata.
+ */
+const NUMBER = '(0|[1-9]\\d*)';
+const PRERELEASE_PART = '(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)';
+const EXACT_VERSION = new RegExp(
+  `^${NUMBER}\\.${NUMBER}\\.${NUMBER}(-${PRERELEASE_PART}(\\.${PRERELEASE_PART})*)?$`,
+);
 const SHA256 = /^[0-9a-f]{64}$/;
 /** npm's limit on a package name. */
 export const PACK_ID_MAX = 214;

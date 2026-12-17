@@ -1,4 +1,10 @@
-import { isExactVersion, isValidEventName, isValidTokenName, sizeSchema } from '@linkly/ir';
+import {
+  isExactVersion,
+  isValidEventName,
+  isValidHandlerName,
+  isValidTokenName,
+  sizeSchema,
+} from '@linkly/ir';
 import { z } from 'zod';
 import type {
   ComponentManifest,
@@ -201,12 +207,18 @@ export const componentManifestSchema: z.ZodType<ComponentManifest> = z
     }
   });
 
+/** A name generated code imports or writes as-is: a JS identifier that is not a reserved word (`default`, `class`). */
+const bindingNameSchema = z
+  .string()
+  .refine(isValidHandlerName, 'must be a JS identifier that is not a reserved word');
+
 const providerSchema: z.ZodType<ProviderSpec> = z
   .strictObject({
     importPath: notBlank,
-    exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
+    exportName: bindingNameSchema,
     props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
     themeProp: propNameSchema
+      .refine(isValidHandlerName, 'must not be a reserved word')
       .refine((name) => name !== 'children', 'children is where the app goes')
       .exactOptional(),
   })
@@ -225,21 +237,26 @@ const providerSchema: z.ZodType<ProviderSpec> = z
 
 const THEME_PATH_MAX = 6;
 
-/** A dot path into a theme object: 1 to 6 JS identifiers, none a reserved name. */
+/** `toString`, `valueOf`, `__proto__`, …: a theme step named so would reach the inherited member. */
+const OBJECT_MEMBERS = new Set(Object.getOwnPropertyNames(Object.prototype));
+
+/** A dot path into a theme object: 1 to 6 JS identifiers, none a reserved name or an Object.prototype member. */
 const themePathSchema = z.string().refine((path) => {
   const parts = path.split('.');
   return (
     parts.length <= THEME_PATH_MAX &&
-    parts.every((part) => IDENTIFIER.test(part) && !FORBIDDEN_NAMES.has(part))
+    parts.every(
+      (part) => IDENTIFIER.test(part) && !FORBIDDEN_NAMES.has(part) && !OBJECT_MEMBERS.has(part),
+    )
   );
-}, `must be 1 to ${THEME_PATH_MAX} JS identifiers joined by dots`);
+}, `must be 1 to ${THEME_PATH_MAX} JS identifiers joined by dots, none an Object.prototype member`);
 
 export const themeSpecSchema: z.ZodType<ThemeSpec> = z
   .strictObject({
     factory: z
       .strictObject({
         importPath: notBlank,
-        exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
+        exportName: bindingNameSchema,
       })
       .exactOptional(),
     map: keyedRecord(

@@ -17,8 +17,20 @@ export function buildTheme(
 ): Record<string, unknown> {
   const parsed = themeSpecSchema.safeParse(spec);
   if (!parsed.success) throw new RegistryError('INVALID_PACK', formatIssues(parsed.error));
+  return fillTheme(parsed.data.map, tokens);
+}
+
+/**
+ * buildTheme after the spec check. Not exported from index.ts; tests call it
+ * with an unchecked map to see that a path like `toString.x` cannot reach
+ * Object.prototype even without the schema.
+ */
+export function fillTheme(
+  map: ThemeSpec['map'],
+  tokens: Readonly<Record<string, TokenValue>>,
+): Record<string, unknown> {
   const theme: Record<string, unknown> = {};
-  for (const [path, { token, type }] of Object.entries(parsed.data.map)) {
+  for (const [path, { token, type }] of Object.entries(map)) {
     if (!Object.hasOwn(tokens, token)) continue;
     const value = tokens[token] as TokenValue;
     if (value.type !== type) {
@@ -30,8 +42,9 @@ export function buildTheme(
     const parts = path.split('.');
     let target = theme;
     // The schema keeps one path from being the start of another, so each step is an object.
+    // Only an own value is reused: `toString` must never reach Object.prototype's function.
     for (const part of parts.slice(0, -1)) {
-      target[part] ??= {};
+      if (!Object.hasOwn(target, part)) target[part] = {};
       target = target[part] as Record<string, unknown>;
     }
     target[parts[parts.length - 1] as string] = value.value;
