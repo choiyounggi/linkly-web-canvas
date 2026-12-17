@@ -8,5 +8,6 @@ coverage/
 .claude/tmp/
 .claude/orchestration/
 fixtures/out/
+apps/server/.data/
 playwright-report/
 test-results/
