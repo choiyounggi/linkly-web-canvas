@@ -1,6 +1,13 @@
 import type { CanvasDocument } from '@linkly/ir';
 import { describe, expect, it } from 'vitest';
-import { generatePage, planPageWrite, type GeneratedPage, type WritePlan } from './index';
+import {
+  generatePage,
+  planPageWrite,
+  planProjectWrite,
+  type GeneratedFile,
+  type GeneratedPage,
+  type WritePlan,
+} from './index';
 import { pack, pageDoc, testRegistry } from './test-helpers';
 
 const DIR = 'src/pages/Home';
@@ -160,5 +167,45 @@ describe('planPageWrite', () => {
       skipped: [],
       conflicts: [],
     });
+  });
+});
+
+describe('planProjectWrite: kind replaced (linkly.packs.json)', () => {
+  const PACKS = 'linkly.packs.json';
+  const CONTENT = '{\n  "packs": {}\n}\n';
+  const replaced: GeneratedFile = { path: PACKS, content: CONTENT, kind: 'replaced' };
+  const planOn = (existing: string | undefined) =>
+    planProjectWrite({ files: [replaced] }, (path) => (path === PACKS ? existing : undefined));
+
+  it('writes the file when the disk has none', async () => {
+    expect(await planOn(undefined)).toEqual({
+      writes: [replaced],
+      unchanged: [],
+      skipped: [],
+      conflicts: [],
+      notes: [],
+    });
+  });
+
+  it('overwrites a hand-edited file without a conflict (it has no header to check)', async () => {
+    const plan = await planOn('{ "packs": { "mine": {} } }\n');
+    expect(plan.writes).toEqual([replaced]);
+    expect(plan.conflicts).toEqual([]);
+    expect(plan.unchanged).toEqual([]);
+  });
+
+  it('overwrites an empty file', async () => {
+    expect((await planOn('')).writes).toEqual([replaced]);
+  });
+
+  it.each([
+    ['the same bytes', CONTENT],
+    ['CRLF line breaks', CONTENT.replace(/\n/g, '\r\n')],
+    ['a byte order mark', `\uFEFF${CONTENT}`],
+  ])('leaves a file with %s unchanged', async (_case, existing) => {
+    const plan = await planOn(existing);
+    expect(plan.unchanged).toEqual([PACKS]);
+    expect(plan.writes).toEqual([]);
+    expect(plan.conflicts).toEqual([]);
   });
 });

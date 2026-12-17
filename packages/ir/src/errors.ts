@@ -29,6 +29,9 @@ export const OP_ERROR_CODES = [
   'HAS_VARIANT_STYLES',
   // Data samples (M3)
   'INVALID_SAMPLE',
+  // Component packs (M4)
+  'INVALID_PACK_REF',
+  'PACK_IN_USE',
 ] as const;
 
 export type OpErrorCode = (typeof OP_ERROR_CODES)[number];

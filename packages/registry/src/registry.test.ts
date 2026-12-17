@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { RegistryError } from './errors';
 import { createRegistry, PRIORITY_CATEGORIES } from './registry';
 import { component, fakeComponent, manifest, pack } from './test-helpers';
-import type { ComponentPack } from './types';
+import type { ComponentPack, ThemeSpec } from './types';
 
 type Fake = { displayName: string };
 
@@ -127,7 +127,8 @@ describe('createRegistry: registerPack errors', () => {
       pack('p', [], { dependencies: { react: '' } }),
       'dependencies.react',
     ],
-    ['themeBridge not a function', pack('p', [], { themeBridge: {} as never }), 'themeBridge'],
+    ['a function as theme', pack('p', [], { theme: (() => ({})) as never }), 'theme'],
+    ['the removed themeBridge key', { ...pack('p'), themeBridge: () => ({}) }, '(root)'],
     ['unknown pack key', { ...pack('p'), extra: 1 }, '(root)'],
   ])('rejects %s with INVALID_PACK naming the path', (_case, input, path) => {
     const registry = createRegistry();
@@ -418,22 +419,31 @@ describe('createRegistry: subscribe', () => {
 describe('createRegistry: pack source', () => {
   const withSource = (source: unknown) => pack('p', [], { source: source as never });
 
-  it('keeps valid source files and globalCss, frozen and copied', () => {
+  it('keeps valid source files, always and globalCss, frozen and copied', () => {
     const files = {
-      'components/Button.tsx': 'export const Button = 1;\n',
-      'components/forms/Field_2.ts': 'export {};\n',
-      'ui-kit.css': '.a {}\n',
-      'components/a..b.tsx': 'x',
+      'src/design/components/Button.tsx': 'export const Button = 1;\n',
+      'src/components/forms/Field_2.ts': 'export {};\n',
+      'src/design/ui-kit.css': '.a {}\n',
+      'src/components/a..b.tsx': 'x',
+      'src/lib/utils.ts': 'export {};\n',
+      'components.json': '{}\n',
+      'postcss.config.mjs': 'export default {};\n',
     };
-    const input = withSource({ files, globalCss: ['ui-kit.css'] });
+    const input = withSource({
+      files,
+      always: ['src/lib/utils.ts', 'components.json'],
+      globalCss: ['src/design/ui-kit.css'],
+    });
     const registry = createRegistry();
     registry.registerPack(input);
-    files['ui-kit.css'] = 'changed';
+    files['src/design/ui-kit.css'] = 'changed';
     const source = registry.packs()[0]!.source!;
-    expect(source.files['ui-kit.css']).toBe('.a {}\n');
-    expect(Object.keys(source.files)).toHaveLength(4);
-    expect(source.globalCss).toEqual(['ui-kit.css']);
+    expect(source.files['src/design/ui-kit.css']).toBe('.a {}\n');
+    expect(Object.keys(source.files)).toHaveLength(7);
+    expect(source.always).toEqual(['src/lib/utils.ts', 'components.json']);
+    expect(source.globalCss).toEqual(['src/design/ui-kit.css']);
     expect(Object.isFrozen(source.files)).toBe(true);
+    expect(Object.isFrozen(source.always)).toBe(true);
   });
 
   it('accepts a pack without source and empty files (boundary)', () => {
@@ -445,43 +455,66 @@ describe('createRegistry: pack source', () => {
   });
 
   it.each<[string, unknown, string]>([
-    ['a parent segment', { files: { '../x.tsx': 'x' } }, 'source.files.../x.tsx: "../x.tsx"'],
-    ['an absolute path', { files: { '/abs.tsx': 'x' } }, 'source.files./abs.tsx: "/abs.tsx"'],
-    ['a .js file', { files: { 'a.js': 'x' } }, 'source.files.a.js: "a.js"'],
-    ['a middle parent segment', { files: { 'a/../b.ts': 'x' } }, 'source.files.a/../b.ts:'],
-    ['a dot segment', { files: { 'a/./b.ts': 'x' } }, 'source.files.a/./b.ts:'],
-    ['a trailing slash', { files: { 'a/': 'x' } }, 'source.files.a/:'],
-    ['a backslash', { files: { 'a\\b.ts': 'x' } }, 'source.files.a\\b.ts:'],
-    ['an empty file', { files: { 'a.css': '' } }, 'source.files.a.css:'],
+    [
+      'a parent segment',
+      { files: { 'src/../x.tsx': 'x' } },
+      'source.files.src/../x.tsx: "src/../x.tsx"',
+    ],
+    ['a leading parent segment', { files: { '../x.tsx': 'x' } }, 'source.files.../x.tsx:'],
+    [
+      'an absolute path',
+      { files: { '/src/abs.tsx': 'x' } },
+      'source.files./src/abs.tsx: "/src/abs.tsx"',
+    ],
+    ['a path outside src/', { files: { 'lib/a.ts': 'x' } }, 'source.files.lib/a.ts: "lib/a.ts"'],
+    ['a root .ts file', { files: { 'vite.config.ts': 'x' } }, 'source.files.vite.config.ts:'],
+    [
+      'a root file not on the list',
+      { files: { 'package.json': '{}' } },
+      'source.files.package.json:',
+    ],
+    ['a list file inside src/', { files: { 'src/components.json': '{}' } }, 'source.files.src/'],
+    ['src/ itself', { files: { 'src/.ts': 'x' } }, 'source.files.src/.ts:'],
+    ['a .js file', { files: { 'src/a.js': 'x' } }, 'source.files.src/a.js: "src/a.js"'],
+    ['a middle parent segment', { files: { 'src/a/../b.ts': 'x' } }, 'source.files.src/a/../b.ts:'],
+    ['a dot segment', { files: { 'src/a/./b.ts': 'x' } }, 'source.files.src/a/./b.ts:'],
+    ['a trailing slash', { files: { 'src/a/': 'x' } }, 'source.files.src/a/:'],
+    ['a backslash', { files: { 'src/a\\b.ts': 'x' } }, 'source.files.src/a\\b.ts:'],
+    ['an empty file', { files: { 'src/a.css': '' } }, 'source.files.src/a.css:'],
+    [
+      'always not in files',
+      { files: { 'src/a.ts': 'x' }, always: ['src/lib/utils.ts'] },
+      'source.always.0: "src/lib/utils.ts" is not in files',
+    ],
     [
       'globalCss not in files',
-      { files: { 'a.css': 'x' }, globalCss: ['b.css'] },
-      'source.globalCss.0: "b.css" is not a .css file in files',
+      { files: { 'src/a.css': 'x' }, globalCss: ['src/b.css'] },
+      'source.globalCss.0: "src/b.css" is not a .css file in files',
     ],
     [
       'globalCss that is not CSS',
-      { files: { 'a.tsx': 'x' }, globalCss: ['a.tsx'] },
-      'source.globalCss.0: "a.tsx"',
+      { files: { 'src/a.tsx': 'x' }, globalCss: ['src/a.tsx'] },
+      'source.globalCss.0: "src/a.tsx"',
     ],
     [
       'two paths that differ only in case',
-      { files: { 'Tokens.css': 'x', 'tokens.css': 'y' } },
-      'source.files.tokens.css: "tokens.css" and "Tokens.css" differ only in case',
+      { files: { 'src/Tokens.css': 'x', 'src/tokens.css': 'y' } },
+      'source.files.src/tokens.css: "src/tokens.css" and "src/Tokens.css" differ only in case',
     ],
     [
       'two component paths that differ only in case',
-      { files: { 'components/Button.tsx': 'x', 'components/button.tsx': 'y' } },
-      '"components/button.tsx" and "components/Button.tsx" differ only in case',
+      { files: { 'src/c/Button.tsx': 'x', 'src/c/button.tsx': 'y' } },
+      '"src/c/button.tsx" and "src/c/Button.tsx" differ only in case',
     ],
     [
       'a file named like another file’s folder',
-      { files: { 'a.tsx': 'x', 'a.tsx/b.tsx': 'y' } },
-      'source.files.a.tsx: "a.tsx" is a file and the folder of "a.tsx/b.tsx"',
+      { files: { 'src/c/a.tsx': 'x', 'src/c/a.tsx/b.tsx': 'y' } },
+      'source.files.src/c/a.tsx: "src/c/a.tsx" is a file and the folder of "src/c/a.tsx/b.tsx"',
     ],
     [
       'a file named like a folder in another case',
-      { files: { 'components/A.tsx/b.tsx': 'y', 'components/a.tsx': 'x' } },
-      '"components/a.tsx" is a file and the folder of "components/A.tsx/b.tsx"',
+      { files: { 'src/c/A.tsx/b.tsx': 'y', 'src/c/a.tsx': 'x' } },
+      '"src/c/a.tsx" is a file and the folder of "src/c/A.tsx/b.tsx"',
     ],
     ['files missing', { globalCss: [] }, 'source.files:'],
     ['an unknown key', { files: {}, extra: 1 }, 'source:'],
@@ -540,13 +573,17 @@ describe('createRegistry: immutability', () => {
     expect(Object.isFrozen(input)).toBe(false);
   });
 
-  it('keeps the component and themeBridge by reference', () => {
+  it('keeps the component by reference and the theme as a frozen copy', () => {
     const registry = createRegistry<Fake>();
     const button = component('Button');
-    const themeBridge = () => ({ palette: {} });
-    registry.registerPack(pack('p', [button], { themeBridge }));
+    const theme: ThemeSpec = {
+      map: { 'palette.primary.main': { token: 'color.primary', type: 'color' } },
+    };
+    registry.registerPack(pack('p', [button], { theme }));
+    theme.map['palette.primary.main']!.token = 'color.changed';
     expect(registry.require({ pack: 'p', name: 'Button' }).component).toBe(button.component);
-    expect(registry.packs()[0]?.themeBridge).toBe(themeBridge);
+    expect(registry.packs()[0]?.theme?.map['palette.primary.main']?.token).toBe('color.primary');
+    expect(Object.isFrozen(registry.packs()[0]?.theme?.map)).toBe(true);
     expect(Object.isFrozen(button.component)).toBe(false);
   });
 });

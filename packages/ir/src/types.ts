@@ -180,6 +180,23 @@ export interface CanvasDocument {
   components: Record<string, ComponentDef>;
   /** Keys such as 'color.primary', 'space.4'. */
   tokens: Record<string, TokenValue>;
+  /**
+   * The packs this project pins, by pack id (no spaces, 1 to 214 characters,
+   * not the built-in `@linkly/ui-kit`). Absent rather than empty.
+   */
+  packs?: Record<string, PackRef>;
+}
+
+/** One pinned pack: the exact build a project's instances of that pack came from. */
+export interface PackRef {
+  /** The pack's exact version, e.g. `1.2.3` or `1.0.0-beta.1` (no range or tag). */
+  version: string;
+  /** Exact version of the adapter that built the pack. */
+  adapter: string;
+  /** SHA-256 of the pack's code: 64 lowercase hex characters. */
+  sha256: string;
+  /** SHA-256 of the pack's CSS, when it has any. */
+  cssSha256?: string;
 }
 
 /** A partial update where `null` deletes the key. */
@@ -220,6 +237,11 @@ export type SetMetaOp = { t: 'setMeta'; id: NodeId; patch: Patch<NodeMeta> };
 export type SetTokenOp = { t: 'setToken'; name: string; value: TokenValue | null };
 /** Moves token `from` to the name `to` and points every reference in the document at it. */
 export type RenameTokenOp = { t: 'renameToken'; from: string; to: string };
+/**
+ * Pins pack `id` at `ref`; `null` unpins it (PACK_IN_USE while an instance
+ * uses the pack). A bad id or ref fails with INVALID_PACK_REF.
+ */
+export type SetPackOp = { t: 'setPack'; id: string; ref: PackRef | null };
 /** nodes[0] is the page root; the rest are all of its descendants. */
 export type AddPageOp = { t: 'addPage'; page: Page; nodes: CanvasNode[] };
 export type RemovePageOp = { t: 'removePage'; id: string };
@@ -257,6 +279,7 @@ export type Op =
   | SetMetaOp
   | SetTokenOp
   | RenameTokenOp
+  | SetPackOp
   | AddPageOp
   | RemovePageOp
   | AddComponentOp

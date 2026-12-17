@@ -8,7 +8,11 @@ export {
   componentPackSchema,
   propNameSchema,
   propSpecSchema,
+  themeSpecSchema,
 } from './schema';
+export { buildTheme } from './theme';
+// Shared with the IR's `doc.packs`, so a pinned version and a pack's version follow one rule.
+export { isExactVersion } from '@linkly/ir';
 export { defineComponent } from './define';
 export {
   createRegistry,

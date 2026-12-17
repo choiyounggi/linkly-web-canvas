@@ -44,23 +44,27 @@ describe('UI_KIT_SOURCES', () => {
     for (const key of keys) expect(key).toMatch(/^components\/[A-Z][A-Za-z0-9]*\.tsx$/);
   });
 
-  it('has a source for every manifest importPath under @/design/', () => {
+  it('has a source src/<p>.tsx for every manifest importPath @/<p> under @/design/', () => {
     for (const { manifest } of uiKitPack.components) {
       expect(manifest.importPath.startsWith('@/design/')).toBe(true);
-      const path = `${manifest.importPath.slice('@/design/'.length)}.tsx`;
+      const path = `src/${manifest.importPath.slice('@/'.length)}.tsx`;
       expect(uiKitPack.source?.files[path], path).toBeDefined();
     }
   });
 
-  it('gives the pack its sources and ui-kit.css as global CSS, and registers', () => {
-    expect(uiKitPack.source?.files['ui-kit.css']).toBe(UI_KIT_CSS);
-    expect(uiKitPack.source?.globalCss).toEqual(['ui-kit.css']);
-    expect(Object.keys(uiKitPack.source?.files ?? {})).toHaveLength(13);
+  it('gives the pack its sources and ui-kit.css under src/design/ (project-root keys), and registers', () => {
+    expect(uiKitPack.source?.files['src/design/ui-kit.css']).toBe(UI_KIT_CSS);
+    expect(uiKitPack.source?.globalCss).toEqual(['src/design/ui-kit.css']);
+    expect(uiKitPack.source).not.toHaveProperty('always');
+    const keys = Object.keys(uiKitPack.source?.files ?? {});
+    expect(keys).toHaveLength(13);
+    for (const key of keys) expect(key.startsWith('src/design/'), key).toBe(true);
     const registry = createRegistry();
     expect(() => registry.registerPack(uiKitPack)).not.toThrow();
-    expect(registry.packs()[0]?.source?.files['components/Button.tsx']).toBe(
+    expect(registry.packs()[0]?.source?.files['src/design/components/Button.tsx']).toBe(
       UI_KIT_SOURCES['components/Button.tsx'],
     );
+    expect(registry.packs()[0]?.source?.files['components/Button.tsx']).toBeUndefined();
   });
 
   it('a missing key reads as undefined (the comparison sees a missing file)', () => {
