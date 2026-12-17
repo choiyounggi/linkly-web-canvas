@@ -10,5 +10,10 @@
     "build": "tsc -p tsconfig.json --noEmit",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
+  },
+  "dependencies": {
+    "@linkly/ir": "workspace:*",
+    "@linkly/registry": "workspace:*",
+    "ts-morph": "28.0.0"
   }
 }

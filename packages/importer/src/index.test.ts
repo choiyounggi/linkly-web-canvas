@@ -17,4 +17,8 @@ describe('@linkly/importer entry', () => {
     expect(pkg.name).toMatch(/^@linkly\/[a-z]+(-[a-z]+)*$/);
     expect(pkg.exports['.']).toBe('./src/index.ts');
   });
+
+  it('exports discover', () => {
+    expect(typeof entry.discover).toBe('function');
+  });
 });
