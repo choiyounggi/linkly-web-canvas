@@ -100,8 +100,11 @@ describe('buildTheme', () => {
     ['#rgba', '#36fa'],
     ['#rrggbb', '#3366FF'],
     ['#rrggbbaa', '#3366ff80'],
+    ['#RRGGBB in uppercase', '#ABCDEF'],
     ['rgb()', 'rgb(51, 102, 255)'],
-    ['rgba()', 'RGBA(51 102 255 / 0.5)'],
+    ['rgb() without spaces', 'rgb(51,102,255)'],
+    ['rgb() with percentages', 'rgb(20%, 40%, 100%)'],
+    ['rgba()', 'rgba(51 , 102 , 255 , 0.5)'],
     ['hsl()', 'hsl(220, 100%, 60%)'],
     ['hsla()', 'hsla(220.5, 100%, 60%, .5)'],
   ])('accepts a %s color token value', (_form, color) => {
@@ -120,6 +123,14 @@ describe('buildTheme', () => {
     ['rgb() with nothing inside', 'rgb()'],
     ['rgb() with a nested call', 'rgb(var(--r), 0, 0)'],
     ['hsl() with deg', 'hsl(220deg, 100%, 60%)'],
+    ['an uppercase function name (MUI compares lowercase)', 'RGB(1,2,3)'],
+    ['a mixed-case function name', 'Hsl(1,2%,3%)'],
+    ['the space syntax (MUI splits on commas)', 'rgb(51 102 255)'],
+    ['the slash alpha syntax', 'rgba(51 102 255 / 0.5)'],
+    ['2 values', 'rgb(1,2)'],
+    ['5 values', 'rgb(1,2,3,4,5)'],
+    ['a space inside the parentheses edge', 'rgb( 1,2,3)'],
+    ['a negative value', 'rgb(-1,2,3)'],
   ])(
     'throws INVALID_THEME_TOKEN naming the token and value for %s (T4.5 error case)',
     (_case, color) => {

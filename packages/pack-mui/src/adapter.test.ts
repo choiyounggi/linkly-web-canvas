@@ -109,6 +109,52 @@ describe('the 10 manifests', () => {
     expect([...MUI_COMPONENT_NAMES]).toEqual(manifestsOf(muiAdapter).map((m) => m.name));
   });
 
+  it('the 3 directly used components default every prop to what MUI itself defaults to', () => {
+    // codegen leaves out a prop equal to its default, so a default MUI does not
+    // share would make the canvas and the exported app differ. NONE: no default.
+    const NONE = '(none)';
+    const defaults = Object.fromEntries(
+      manifestsOf(muiAdapter)
+        .filter((m) => m.importPath === '@mui/material')
+        .flatMap((m) =>
+          Object.entries(m.props)
+            .filter(([, spec]) => spec.type !== 'event')
+            .map(([key, spec]) => [
+              `${m.name}.${key}`,
+              'default' in spec && spec.default !== undefined ? spec.default : NONE,
+            ]),
+        ),
+    );
+    expect(defaults).toEqual({
+      'TextField.label': NONE,
+      'TextField.placeholder': NONE,
+      'TextField.variant': 'outlined',
+      'TextField.size': 'medium',
+      'TextField.disabled': false,
+      'Checkbox.checked': NONE,
+      'Checkbox.disabled': false,
+      'Switch.checked': NONE,
+      'Switch.disabled': false,
+    });
+  });
+
+  it('every enum prop has exactly these options, in this order', () => {
+    const options = manifestsOf(muiAdapter).flatMap((m) =>
+      Object.entries(m.props).flatMap(([key, spec]) =>
+        spec.type === 'enum' ? [[`${m.name}.${key}`, spec.options]] : [],
+      ),
+    );
+    expect(options).toEqual([
+      ['Button.variant', ['text', 'outlined', 'contained']],
+      ['Button.color', ['primary', 'secondary', 'error']],
+      ['Button.size', ['small', 'medium', 'large']],
+      ['TextField.variant', ['outlined', 'filled', 'standard']],
+      ['TextField.size', ['small', 'medium']],
+      ['Chip.color', ['default', 'primary', 'secondary', 'error']],
+      ['Chip.variant', ['filled', 'outlined']],
+    ]);
+  });
+
   it('all style through className; only Card and Dialog take children', () => {
     for (const m of manifestsOf(muiAdapter)) {
       expect(m.style, m.name).toEqual({ target: 'className' });

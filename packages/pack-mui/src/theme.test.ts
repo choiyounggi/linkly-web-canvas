@@ -56,19 +56,46 @@ describe('buildTheme with the MUI theme spec', () => {
     expect(theme.typography.fontSize).toBe(15);
   });
 
+  /** light, dark and contrastText MUI computes for `main`. */
+  const shades = (main: string): string[] => {
+    const { light, dark, contrastText } = createTheme({ palette: { primary: { main } } }).palette
+      .primary;
+    return [light, dark, contrastText];
+  };
+
+  // One value per form isThemeColor accepts (registry theme.test.ts has the same table).
   it.each([
     '#36f',
     '#36fa',
     '#3366ff',
+    '#3366FF',
     '#3366ff80',
     'rgb(51, 102, 255)',
-    'rgba(51, 102, 255, 0.5)',
+    'rgb(51,102,255)',
+    'rgb(20%, 40%, 100%)',
+    'rgba(51 , 102 , 255 , 0.5)',
     'hsl(220, 100%, 60%)',
-    'hsla(220, 100%, 60%, 0.5)',
-  ])('createTheme computes light/dark from the allowed color %s without throwing', (value) => {
-    const theme = createTheme(buildTheme(spec(), { 'color.primary': color(value) }));
-    expect(theme.palette.primary.main).toBe(value);
-    expect(typeof theme.palette.primary.dark).toBe('string');
+    'hsla(220.5, 100%, 60%, .5)',
+  ])('MUI createTheme computes light, dark and contrastText for %s with no NaN', (value) => {
+    expect(buildTheme(spec(), { 'color.primary': color(value) })).toEqual({
+      palette: { primary: { main: value } },
+    });
+    const computed = shades(value);
+    expect(computed).toHaveLength(3);
+    for (const shade of computed) {
+      expect(typeof shade).toBe('string');
+      expect(shade).not.toContain('NaN');
+    }
+  });
+
+  it('the forms isThemeColor refuses break MUI: RGB() throws, the space syntax gives NaN', () => {
+    expect(() => shades('RGB(1,2,3)')).toThrow();
+    expect(shades('rgb(51 102 255)').join(' ')).toContain('NaN');
+    for (const value of ['RGB(1,2,3)', 'rgb(51 102 255)']) {
+      expect(errorOf(() => buildTheme(spec(), { 'color.primary': color(value) })).code).toBe(
+        'INVALID_THEME_TOKEN',
+      );
+    }
   });
 
   it.each(['red', 'var(--x)', 'transparent', ''])(

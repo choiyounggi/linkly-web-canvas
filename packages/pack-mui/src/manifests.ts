@@ -26,10 +26,10 @@ const choice = (label: string, options: string[], fallback: string): PropSpec =>
   options,
   default: fallback,
 });
-const toggle = (label: string, fallback: boolean): PropSpec => ({
+const toggle = (label: string, fallback?: boolean): PropSpec => ({
   type: 'boolean',
   label,
-  default: fallback,
+  ...(fallback !== undefined && { default: fallback }),
 });
 const event = (label: string, signature: string): PropSpec => ({ type: 'event', label, signature });
 const labelValueList = (label: string): PropSpec => ({
@@ -115,7 +115,8 @@ export const manifests = {
     importPath: MUI,
     exportName: 'Checkbox',
     props: {
-      checked: toggle('체크됨', false),
+      // No default: MUI's is undefined (uncontrolled); `false` would make the canvas controlled.
+      checked: toggle('체크됨'),
       disabled: DISABLED,
       onChange: CHECKED_CHANGE,
     },
@@ -131,7 +132,8 @@ export const manifests = {
     importPath: MUI,
     exportName: 'Switch',
     props: {
-      checked: toggle('켜짐', false),
+      // No default, as Checkbox.
+      checked: toggle('켜짐'),
       disabled: DISABLED,
       onChange: CHECKED_CHANGE,
     },

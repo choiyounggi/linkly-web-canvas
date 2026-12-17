@@ -3,15 +3,27 @@ import { RegistryError } from './errors';
 import { formatIssues, themeSpecSchema } from './schema';
 import type { ThemeSpec } from './types';
 
+/** One value inside `rgb()`/`hsl()`: a number (decimals allowed), optionally with `%`. */
+const COLOR_ARG = String.raw`(?:\d+(?:\.\d+)?|\.\d+)%?`;
+/**
+ * Lowercase `rgb`/`rgba`/`hsl`/`hsla` with 3 or 4 comma-separated values
+ * (spaces around the commas allowed). MUI's decomposeColor compares the
+ * function name in lowercase only and splits the inside on `,` only, so
+ * `RGB(1,2,3)` throws in createTheme and `rgb(1 2 3)` gives NaN shades.
+ */
+const COLOR_FUNCTION = new RegExp(
+  String.raw`^(?:rgba?|hsla?)\(${COLOR_ARG}(?:\s*,\s*${COLOR_ARG}){2,3}\)$`,
+);
+
 /**
  * A color a theme library can compute with (MUI darkens and lightens it):
- * `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, or `rgb()`/`rgba()`/`hsl()`/`hsla()`
- * holding only digits, `%`, `,`, `/`, `.` and spaces. Not names (`red`),
- * `var(--x)`, `transparent` or the empty string.
+ * `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (any case), or lowercase
+ * `rgb()`/`rgba()`/`hsl()`/`hsla()` with 3 or 4 comma-separated numbers.
+ * Not names (`red`), `var(--x)`, `transparent`, the empty string, uppercase
+ * function names or the space/slash syntax (`rgb(51 102 255 / 0.5)`).
  */
 export const isThemeColor = (value: string): boolean =>
-  /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) ||
-  /^(?:rgba?|hsla?)\((?=[^)]*\d)[\d%,/.\s]+\)$/i.test(value);
+  /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) || COLOR_FUNCTION.test(value);
 
 /**
  * The library theme object `spec` makes from the design tokens: each path of
