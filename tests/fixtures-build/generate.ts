@@ -1,14 +1,23 @@
 // Writes one fixture's generated project to fixtures/out/<name>/ the way the
-// editor's export would: generateProject with the ui-kit pack's data, then
-// planProjectWrite over an empty disk, then every planned write.
+// editor's export would: generateProject with the ui-kit pack's data (plus
+// the MUI and project packs for `mixed`), then planProjectWrite over an empty
+// disk, then every planned write.
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { generateProject, planProjectWrite } from '../../packages/codegen/src/index';
+import { discover } from '../../packages/importer/src/index';
 import { parseDocument, type CanvasDocument } from '../../packages/ir/src/index';
-import { createRegistry, defineComponent } from '../../packages/registry/src/index';
+import { muiPackData } from '../../packages/pack-mui/src/index';
+import {
+  createRegistry,
+  defineComponent,
+  type ComponentPack,
+  type Registry,
+} from '../../packages/registry/src/index';
 import { manifests } from '../../packages/ui-kit/src/manifests';
 import { uiKitPackData } from '../../packages/ui-kit/src/data';
 import { fileInside, outputDir } from './lib';
+import { projectPackFromDiscover } from './project-pack';
 
 export interface PageInfo {
   /** The page's name in the document (`Login`). */
@@ -28,6 +37,39 @@ const uiKitPack = {
   ...uiKitPackData,
   components: Object.values(manifests).map((m) => defineComponent({ displayName: m.name }, m)),
 };
+
+/** The repo whose discovered components are the `mixed` fixture's project pack. */
+export const MIXED_REPO = 'fixtures/repos/m4-mixed';
+
+/** Pack data with stand-ins for its components (codegen reads manifests only). */
+const standIns = (data: ComponentPack<null>): ComponentPack => ({
+  ...data,
+  components: data.components.map(({ manifest }) =>
+    defineComponent({ displayName: manifest.name }, manifest),
+  ),
+});
+
+/** The project pack of `<repo>/<MIXED_REPO>`: discover, then each discovered file's content. */
+export async function mixedProjectPack(repo: string): Promise<ComponentPack<null>> {
+  const root = `${repo}/${MIXED_REPO}`;
+  const result = await discover({ root });
+  const contents: Record<string, string> = {};
+  for (const { file } of result.components) {
+    contents[file] = await readFile(`${root}/${file}`, 'utf8');
+  }
+  return projectPackFromDiscover(result, contents);
+}
+
+/** The registry fixture `name` is generated with: ui-kit, and for `mixed` also MUI and the project pack. */
+export async function fixtureRegistry(repo: string, name: string): Promise<Registry> {
+  const registry = createRegistry();
+  registry.registerPack(uiKitPack);
+  if (name === 'mixed') {
+    registry.registerPack(standIns(muiPackData));
+    registry.registerPack(standIns(await mixedProjectPack(repo)));
+  }
+  return registry;
+}
 
 export async function loadFixture(repo: string, name: string): Promise<CanvasDocument> {
   const path = `${repo}/fixtures/documents/${name}.json`;
@@ -52,9 +94,7 @@ export async function writeFixtureProject(
   doc: CanvasDocument,
 ): Promise<string> {
   const dir = outputDir(repo, name);
-  const registry = createRegistry();
-  registry.registerPack(uiKitPack);
-  const project = await generateProject(doc, { registry });
+  const project = await generateProject(doc, { registry: await fixtureRegistry(repo, name) });
   const plan = await planProjectWrite(project, () => undefined);
   if (plan.conflicts.length > 0 || plan.writes.length !== project.files.length) {
     throw new Error(`planProjectWrite over an empty disk did not plan every file`);
