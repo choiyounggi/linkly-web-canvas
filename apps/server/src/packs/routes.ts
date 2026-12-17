@@ -9,10 +9,23 @@ import {
 import { isExactVersion, PACK_FILES, type PackAdapter, type PackFile } from '@linkly/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { adapterLabel, assertPackAdapters } from './adapters';
 import { toPackRef, type PackBuildQueue } from './queue';
 
+/** One row of `GET /packs/adapters`. */
+export interface PackAdapterSummary {
+  id: string;
+  adapterVersion: string;
+  /** The library's version (`pack.version`). */
+  version: string;
+  /** How many components the pack has. */
+  components: number;
+  /** The name users see. */
+  label: string;
+}
+
 export interface PackRouteOptions {
-  /** Adapters a build may name, by id. */
+  /** Adapters a build may name, by id. Checked here: an invalid one throws. */
   adapters: ReadonlyMap<string, PackAdapter>;
   storage: PackStorage;
   /** Absent when REDIS_URL is not set: build routes answer 503, file routes still work. */
@@ -54,6 +67,19 @@ const packNotFound = (reply: FastifyReply) => reply.code(404).send({ error: 'PAC
 
 export function registerPackRoutes(app: FastifyInstance, options: PackRouteOptions): void {
   const { adapters, storage, queue } = options;
+  assertPackAdapters(adapters);
+  const summaries: PackAdapterSummary[] = [...adapters.values()]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((adapter) => ({
+      id: adapter.id,
+      adapterVersion: adapter.adapterVersion,
+      version: adapter.pack.version,
+      components: adapter.pack.components.length,
+      label: adapterLabel(adapter.id),
+    }));
+
+  // Answered even when builds are disabled: the editor shows what could be built.
+  app.get('/packs/adapters', async () => ({ adapters: summaries }));
 
   app.post('/packs/builds', async (request, reply) => {
     if (queue === undefined) return buildsDisabled(reply);
