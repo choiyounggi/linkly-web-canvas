@@ -29,6 +29,15 @@ describe('@linkly/registry entry', () => {
         'themeSpecSchema',
         'buildTheme',
         'isExactVersion',
+        // M4 bundle contract (bundle.ts)
+        'exportKey',
+        'PACK_EXPORTS',
+        'PACK_FILES',
+        'packAdapterProblem',
+        'packAdapterSchema',
+        'packFilePath',
+        'SHARED_GLOBAL',
+        'SHARED_MODULES',
       ].sort(),
     );
   });

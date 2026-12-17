@@ -11,6 +11,18 @@ export {
   themeSpecSchema,
 } from './schema';
 export { buildTheme } from './theme';
+export {
+  exportKey,
+  PACK_EXPORTS,
+  PACK_FILES,
+  packAdapterProblem,
+  packAdapterSchema,
+  packFilePath,
+  SHARED_GLOBAL,
+  SHARED_MODULES,
+  type PackAdapter,
+  type PackFile,
+} from './bundle';
 // Shared with the IR's `doc.packs`, so a pinned version and a pack's version follow one rule.
 export { isExactVersion } from '@linkly/ir';
 export { defineComponent } from './define';
