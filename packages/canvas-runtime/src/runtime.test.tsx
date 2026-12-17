@@ -5,7 +5,8 @@ import { UI_KIT_CSS, uiKitPack } from '@linkly/ui-kit';
 import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { message, type EditorMessageBody, type RuntimeMessage } from './protocol';
-import { hitTest, startRuntime, type Runtime } from './runtime';
+import { sha256Hex } from './packLoader';
+import { hitTest, startRuntime, type Runtime, type RuntimeOptions } from './runtime';
 
 const EDITOR = 'http://editor.test';
 const NONCE = 'nonce-1';
@@ -79,7 +80,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function setup() {
+function setup(options: Pick<RuntimeOptions, 'packs'> = {}) {
   const posted: RuntimeMessage[] = [];
   const parent = {
     postMessage: vi.fn((data: RuntimeMessage, origin: string) => {
@@ -101,6 +102,7 @@ function setup() {
       container,
       registry,
       extraCss: UI_KIT_CSS,
+      ...options,
     });
   });
 
@@ -809,5 +811,185 @@ describe('in-place text editing', () => {
     copy()!.textContent = 'x'.repeat(10050);
     key({ key: 'Enter' });
     expect(ofType('textEditEnd').at(-1)?.text).toHaveLength(10000);
+  });
+});
+
+describe('loadPacks', () => {
+  const ALPHA_CODE = 'alpha pack code';
+
+  function AlphaProvider({ theme, children }: { theme?: unknown; children?: React.ReactNode }) {
+    return (
+      <div data-alpha-provider="" data-theme={JSON.stringify(theme ?? null)}>
+        {children}
+      </div>
+    );
+  }
+  const AlphaCard = ({ title }: { title?: string }) => <span data-alpha-card="">{title}</span>;
+
+  const alphaModule = {
+    linklyExports: {
+      'alpha-lib#AlphaCard': AlphaCard,
+      'alpha-lib#AlphaProvider': AlphaProvider,
+      'alpha-lib#createAlphaTheme': (theme: object) => ({ made: theme }),
+    },
+  };
+
+  const alphaData = {
+    id: 'alpha',
+    version: '1.0.0',
+    components: [
+      {
+        component: null,
+        manifest: {
+          name: 'AlphaCard',
+          category: '알파',
+          importPath: 'alpha-lib',
+          props: { title: { type: 'text', default: '카드' } },
+          style: { target: 'wrapper' },
+          defaultSize: { width: 'hug', height: 'hug' },
+          canHaveChildren: false,
+        },
+      },
+    ],
+    providers: [{ importPath: 'alpha-lib', exportName: 'AlphaProvider', themeProp: 'theme' }],
+    dependencies: { 'alpha-lib': '1.0.0' },
+    theme: {
+      factory: { importPath: 'alpha-lib', exportName: 'createAlphaTheme' },
+      map: { primary: { token: 'color.primary', type: 'color' } },
+    },
+  };
+
+  const card = (id: string): CanvasNode => ({
+    id,
+    kind: 'instance',
+    component: { source: 'pack', pack: 'alpha', name: 'AlphaCard' },
+    props: { title: '알파' },
+    layout: { mode: 'none' },
+    style: {},
+    children: [],
+  });
+
+  const alphaFiles = async (code = ALPHA_CODE) => ({
+    id: 'alpha',
+    ref: {
+      version: '1.0.0',
+      adapter: '1.0.0',
+      sha256: await sha256Hex(new TextEncoder().encode(ALPHA_CODE)),
+    },
+    code,
+    data: alphaData,
+  });
+
+  const importCode = vi.fn(async (code: string) => {
+    if (code !== ALPHA_CODE) throw new Error('unknown code');
+    return alphaModule;
+  });
+
+  const loadDoc = (
+    send: (body: EditorMessageBody) => void,
+    tokens: Record<string, unknown> = { 'color.primary': { type: 'color', value: '#ff0000' } },
+  ) =>
+    send({
+      type: 'load',
+      doc: { ...docOf([frame('root', ['c1']), card('c1')]), tokens } as never,
+      rootId: 'root',
+      docVersion: 0,
+      loadId: 1,
+    });
+
+  /** Waits (inside act) until the runtime has answered `count` loadPacks. */
+  const answered = async (ofType: ReturnType<typeof setup>['ofType'], count: number) => {
+    await act(async () => {
+      await vi.waitFor(() => expect(ofType('packsLoaded')).toHaveLength(count));
+    });
+    return ofType('packsLoaded')[count - 1]!;
+  };
+
+  beforeEach(() => {
+    importCode.mockClear();
+  });
+
+  it('loads a pack, answers with its palette, and draws it inside its themed Provider', async () => {
+    const { send, ofType, container } = setup({ packs: { importCode } });
+    loadDoc(send);
+    expect(container.textContent).toContain('없는 컴포넌트: alpha/AlphaCard');
+    send({ type: 'loadPacks', packs: [await alphaFiles()] });
+    const reply = await answered(ofType, 1);
+    expect(reply).toMatchObject({ loaded: ['alpha'], failed: [], nonce: NONCE });
+    const names = reply.palette.map((entry) => `${entry.pack}/${entry.name}`);
+    expect(names).toContain('alpha/AlphaCard');
+    expect(names).toContain('@linkly/ui-kit/Button');
+    const provider = container.querySelector('[data-alpha-provider]');
+    expect(provider?.querySelector('[data-alpha-card]')?.textContent).toBe('알파');
+    expect(JSON.parse(provider!.getAttribute('data-theme')!)).toEqual({
+      made: { primary: '#ff0000' },
+    });
+    expect(ofType('ready')).toHaveLength(1);
+  });
+
+  it('builds the theme again when a token changes', async () => {
+    const { send, ofType, container } = setup({ packs: { importCode } });
+    loadDoc(send);
+    send({ type: 'loadPacks', packs: [await alphaFiles()] });
+    await answered(ofType, 1);
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#00ff00' } }],
+      docVersion: 1,
+    });
+    const theme = container.querySelector('[data-alpha-provider]')?.getAttribute('data-theme');
+    expect(JSON.parse(theme!)).toEqual({ made: { primary: '#00ff00' } });
+  });
+
+  it('draws the Provider without a theme when it cannot be built, reporting it once', async () => {
+    const { send, ofType, container } = setup({ packs: { importCode } });
+    // A number token where the theme takes a color: buildTheme throws.
+    loadDoc(send, { 'color.primary': { type: 'number', value: 4, unit: 'px' } });
+    send({ type: 'loadPacks', packs: [await alphaFiles()] });
+    await answered(ofType, 1);
+    const provider = container.querySelector('[data-alpha-provider]');
+    expect(provider?.getAttribute('data-theme')).toBe('null');
+    expect(provider?.querySelector('[data-alpha-card]')).not.toBeNull();
+    send({ type: 'setRoot', rootId: 'root' });
+    const errors = ofType('error').filter((error) => error.scope === 'pack');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.message).toContain('pack alpha');
+  });
+
+  it('refuses a pack whose code differs from its hash, without running it', async () => {
+    const { send, ofType, container } = setup({ packs: { importCode } });
+    loadDoc(send);
+    send({ type: 'loadPacks', packs: [await alphaFiles('tampered code')] });
+    const reply = await answered(ofType, 1);
+    expect(reply.loaded).toEqual([]);
+    expect(reply.failed).toEqual([
+      { id: 'alpha', code: 'HASH_MISMATCH', message: expect.any(String) },
+    ]);
+    expect(importCode).not.toHaveBeenCalled();
+    expect(reply.palette.some((entry) => entry.pack === 'alpha')).toBe(false);
+    expect(container.querySelector('[data-alpha-provider]')).toBeNull();
+  });
+
+  it('removes every pack for an empty list, back to the ui-kit palette', async () => {
+    const { send, ofType, container } = setup({ packs: { importCode } });
+    loadDoc(send);
+    send({ type: 'loadPacks', packs: [await alphaFiles()] });
+    await answered(ofType, 1);
+    send({ type: 'loadPacks', packs: [] });
+    const reply = await answered(ofType, 2);
+    expect(reply).toMatchObject({ loaded: [], failed: [] });
+    expect(reply.palette.every((entry) => entry.pack === '@linkly/ui-kit')).toBe(true);
+    expect(container.querySelector('[data-alpha-provider]')).toBeNull();
+    expect(container.textContent).toContain('없는 컴포넌트: alpha/AlphaCard');
+  });
+
+  it('answers a loadPacks naming one id twice with error (message), loading nothing', async () => {
+    const { send, ofType } = setup({ packs: { importCode } });
+    const files = await alphaFiles();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    send({ type: 'loadPacks', packs: [files, files] });
+    expect(ofType('error')).toEqual([expect.objectContaining({ scope: 'message' })]);
+    expect(ofType('packsLoaded')).toEqual([]);
+    expect(importCode).not.toHaveBeenCalled();
   });
 });

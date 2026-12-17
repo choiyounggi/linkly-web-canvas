@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { canvasStore } from '../canvas/canvasStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStoreApi } from '../store';
 import type { CodegenClient } from './codegenClient';
@@ -58,7 +59,7 @@ export function ZipExportButton({
   const exportZip = async () => {
     setBusy(true);
     setError(null);
-    const outcome = await client.zip(store.getState().doc);
+    const outcome = await client.zip(store.getState().doc, canvasStore.getState().loadedPackData);
     setBusy(false);
     if (!outcome.ok) {
       setError(outcome.error);

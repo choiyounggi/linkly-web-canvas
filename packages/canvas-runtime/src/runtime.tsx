@@ -9,7 +9,9 @@ import {
 } from '@linkly/renderer';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { createPackLoader, type PackLoaderOptions } from './packLoader';
 import { buildPalette } from './palette';
+import { hasThemedProvider, packProviders, type PackProviders } from './providers';
 import {
   describeIssue,
   editorMessageSchema,
@@ -37,6 +39,11 @@ export interface RuntimeOptions {
   registry: Registry;
   /** Pack base CSS for the renderer (UI_KIT_CSS). */
   extraCss?: string;
+  /**
+   * How `loadPacks` runs pack code and hashes files. Default: a Blob URL
+   * import() and crypto.subtle. Tests pass fakes (jsdom cannot import a Blob URL).
+   */
+  packs?: Pick<PackLoaderOptions, 'importCode' | 'digest' | 'shareModules'>;
 }
 
 export interface Runtime {
@@ -96,6 +103,7 @@ export function startRuntime({
   container,
   registry,
   extraCss = '',
+  packs: packOptions = {},
 }: RuntimeOptions): Runtime {
   let source: WritableDocumentSource | null = null;
   let rootId: NodeId | null = null;
@@ -108,7 +116,18 @@ export function startRuntime({
   let loadId = 0;
   // After asking for a load, applyOps in flight are dropped until it arrives.
   let awaitingLoad = false;
+  let disposed = false;
   const root = createRoot(container);
+  const packLoader = createPackLoader({
+    registry,
+    document: container.ownerDocument,
+    ...packOptions,
+  });
+  /** Bumped when the loaded packs change; with the tokens, keys `providerCache`. */
+  let packGeneration = 0;
+  let providerCache: { generation: number; tokens: unknown; value: PackProviders } | null = null;
+  /** Pack id → the theme error last reported for it, so each is reported once. */
+  const reportedThemeErrors = new Map<string, string>();
 
   const post = (body: RuntimeMessageBody): void => {
     parent.postMessage({ ...message(body), nonce }, editorOrigin);
@@ -149,8 +168,32 @@ export function startRuntime({
     return { text: value ?? spec.default ?? '', multiline: spec.multiline === true };
   };
 
+  /** The loaded packs' providers for the current tokens; reports each new theme error once. */
+  const currentProviders = (): PackProviders['providers'] => {
+    const tokens = source?.getSnapshot().tokens ?? {};
+    if (providerCache?.generation === packGeneration && providerCache.tokens === tokens) {
+      return providerCache.value.providers;
+    }
+    const value = packProviders(packLoader.loaded(), tokens);
+    providerCache = { generation: packGeneration, tokens, value };
+    for (const id of [...reportedThemeErrors.keys()]) {
+      if (!value.themeErrors.has(id)) reportedThemeErrors.delete(id);
+    }
+    for (const [id, reason] of value.themeErrors) {
+      if (reportedThemeErrors.get(id) === reason) continue;
+      reportedThemeErrors.set(id, reason);
+      post({
+        type: 'error',
+        scope: 'pack',
+        message: `pack ${id}: theme not built, drawn without it: ${reason}`,
+      });
+    }
+    return value.providers;
+  };
+
   const render = (): void => {
     const current = source;
+    const providers = current === null || rootId === null ? [] : currentProviders();
     flushSync(() => {
       root.render(
         current === null || rootId === null ? null : (
@@ -161,6 +204,7 @@ export function startRuntime({
             extraCss={extraCss}
             forcedState={forcedState}
             variantPreview={variantPreview}
+            providers={providers}
             onNodeError={({ nodeId, error }) => {
               post({
                 type: 'error',
@@ -221,11 +265,23 @@ export function startRuntime({
           needLoad();
           return;
         }
+        const previousTokens = source.getSnapshot().tokens;
         docVersion = msg.docVersion;
         source.setDocument(next);
         textEditor.syncDocument(next.nodes);
+        // Pack themes are built from the tokens: the providers need new props.
+        if (next.tokens !== previousTokens && hasThemedProvider(packLoader.loaded())) render();
         return;
       }
+      case 'loadPacks':
+        void packLoader.load(msg.packs).then(({ loaded, failed }) => {
+          if (disposed) return;
+          packGeneration += 1;
+          render();
+          reporter.requestFull();
+          post({ type: 'packsLoaded', loaded, failed, palette: buildPalette(registry) });
+        });
+        return;
       case 'setRoot':
         rootId = msg.rootId;
         render();
@@ -286,6 +342,7 @@ export function startRuntime({
 
   return {
     dispose() {
+      disposed = true;
       win.removeEventListener('message', onMessage);
       stopBlocking();
       textEditor.dispose();

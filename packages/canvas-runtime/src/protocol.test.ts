@@ -42,7 +42,11 @@ const EDITOR_CASES = [
   [{ type: 'cancelTextEdit' }, 'type'],
   [{ type: 'forceState', id: 'n1', state: 'hover' }, 'state'],
   [{ type: 'previewVariant', choice: { size: 'lg' } }, 'choice'],
+  [{ type: 'loadPacks', packs: [] }, 'packs'],
 ] as const;
+
+const PACK_REF = { version: '1.0.0', adapter: '1.0.0', sha256: 'a'.repeat(64) };
+const PACK_FILES = { id: 'alpha', ref: PACK_REF, code: 'export {}', data: { id: 'alpha' } };
 
 const RUNTIME_CASES = [
   [{ type: 'ready', palette: [PALETTE_ENTRY] }, 'palette'],
@@ -62,6 +66,16 @@ const RUNTIME_CASES = [
   [{ type: 'error', scope: 'op', code: 'NODE_NOT_FOUND', message: 'no n1' }, 'scope'],
   [{ type: 'needLoad' }, 'type'],
   [{ type: 'textEditEnd', id: 'n1', text: '새 글', committed: true }, 'committed'],
+  [{ type: 'error', scope: 'pack', message: 'pack alpha: theme not built' }, 'message'],
+  [
+    {
+      type: 'packsLoaded',
+      loaded: ['alpha'],
+      failed: [{ id: 'beta', code: 'HASH_MISMATCH', message: 'pack.js differs' }],
+      palette: [PALETTE_ENTRY],
+    },
+    'failed',
+  ],
 ] as const;
 
 const without = (body: object, key: string) =>
@@ -119,6 +133,16 @@ describe('editor → runtime messages', () => {
       expect(editorMessageSchema.safeParse(data).success).toBe(false);
     }
   });
+
+  it('takes loadPacks with packs and optional CSS, but not one id twice or a bad ref shape', () => {
+    const parse = (packs: unknown[]) =>
+      editorMessageSchema.safeParse({ ...ENVELOPE, type: 'loadPacks', packs }).success;
+    expect(parse([PACK_FILES, { ...PACK_FILES, id: 'beta', css: '.b{}' }])).toBe(true);
+    expect(parse([PACK_FILES, PACK_FILES])).toBe(false);
+    expect(parse([{ ...PACK_FILES, ref: { version: '1.0.0' } }])).toBe(false);
+    expect(parse([{ ...PACK_FILES, id: '' }])).toBe(false);
+    expect(parse([{ ...PACK_FILES, extra: 1 }])).toBe(false);
+  });
 });
 
 describe('runtime → editor messages', () => {
@@ -164,6 +188,18 @@ describe('runtime → editor messages', () => {
     expect(
       runtimeMessageSchema.safeParse(message({ type: 'needLoad', extra: 1, nonce: 'n' } as never))
         .success,
+    ).toBe(false);
+  });
+
+  it('rejects packsLoaded with an unknown failure code', () => {
+    expect(
+      runtimeMessageSchema.safeParse({
+        ...RUNTIME_ENVELOPE,
+        type: 'packsLoaded',
+        loaded: [],
+        failed: [{ id: 'beta', code: 'NETWORK', message: '' }],
+        palette: [],
+      }).success,
     ).toBe(false);
   });
 

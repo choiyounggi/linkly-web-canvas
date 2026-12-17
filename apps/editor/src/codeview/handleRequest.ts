@@ -9,7 +9,7 @@ import {
   type PageEntry,
 } from '@linkly/codegen';
 import type { CanvasDocument } from '@linkly/ir';
-import { createRegistry, type Registry } from '@linkly/registry';
+import { createRegistry, type ComponentPack, type Registry } from '@linkly/registry';
 import { uiKitPackData } from '@linkly/ui-kit/data';
 import { strToU8, zipSync, type Zippable } from 'fflate';
 import type { CodegenFailure, CodegenRequest, CodegenResponse } from './protocol';
@@ -26,19 +26,27 @@ export const ZIP_ROOT = 'linkly-app';
  */
 const zipMtime = (): Date => new Date(1980, 0, 1);
 
-let registry: Registry<null> | null = null;
+type PackData = readonly ComponentPack<null>[];
 
-/** The ui-kit pack (data only: the worker never renders a component). */
-function uiKitRegistry(): Registry<null> {
-  if (registry === null) {
-    registry = createRegistry<null>();
-    registry.registerPack(uiKitPackData);
-  }
+/** The last registry made, and the packs it was made for (as JSON). */
+let cached: { key: string; registry: Registry<null> } | null = null;
+
+/**
+ * The ui-kit pack, then `packs` (data only: the worker never renders a
+ * component). Made again only when the set of packs changes.
+ */
+function registryFor(packs: PackData): Registry<null> {
+  const key = JSON.stringify(packs);
+  if (cached?.key === key) return cached.registry;
+  const registry = createRegistry<null>();
+  registry.registerPack(uiKitPackData);
+  for (const pack of packs) registry.registerPack(pack);
+  cached = { key, registry };
   return registry;
 }
 
 /** generateProject, plus which view file each page got (read from the routes the adapter is given). */
-async function generate(doc: CanvasDocument) {
+async function generate(doc: CanvasDocument, packs: PackData) {
   let pages: PageEntry[] = [];
   const adapter: FrameworkAdapter = {
     id: viteReactAdapter.id,
@@ -47,7 +55,7 @@ async function generate(doc: CanvasDocument) {
       return viteReactAdapter.emitRoutes(entries);
     },
   };
-  const { files } = await generateProject(doc, { registry: uiKitRegistry(), adapter });
+  const { files } = await generateProject(doc, { registry: registryFor(packs), adapter });
   const paths = new Set(files.map((file) => file.path));
   const views: Record<string, string> = {};
   for (const { pageId, name } of pages) {
@@ -58,8 +66,8 @@ async function generate(doc: CanvasDocument) {
 }
 
 /** The project as it would be written to an empty folder, under `linkly-app/`. */
-async function zip(doc: CanvasDocument): Promise<Uint8Array> {
-  const project = await generateProject(doc, { registry: uiKitRegistry() });
+async function zip(doc: CanvasDocument, packs: PackData): Promise<Uint8Array> {
+  const project = await generateProject(doc, { registry: registryFor(packs) });
   const plan = await planProjectWrite(project, () => undefined);
   const entries: Zippable = {};
   const mtime = zipMtime();
@@ -83,9 +91,12 @@ export function toFailure(error: unknown): CodegenFailure {
 /** Never rejects: whatever goes wrong comes back as `ok: false`. */
 export async function handleRequest(request: CodegenRequest): Promise<CodegenResponse> {
   const { id } = request;
+  const packs = request.packs ?? [];
   try {
-    if (request.kind === 'zip') return { id, ok: true, zip: await zip(request.doc) };
-    if (request.kind === 'generate') return { id, ok: true, ...(await generate(request.doc)) };
+    if (request.kind === 'zip') return { id, ok: true, zip: await zip(request.doc, packs) };
+    if (request.kind === 'generate') {
+      return { id, ok: true, ...(await generate(request.doc, packs)) };
+    }
     return {
       id,
       ok: false,

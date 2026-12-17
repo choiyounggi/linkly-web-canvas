@@ -1,6 +1,8 @@
 import type { NodeId } from '@linkly/ir';
 import type { Registry } from '@linkly/registry';
 import {
+  Component,
+  createElement,
   useCallback,
   useEffect,
   useInsertionEffect,
@@ -9,6 +11,8 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ElementType,
+  type ReactNode,
 } from 'react';
 import {
   BindingContext,
@@ -22,6 +26,12 @@ import { createCssCache, type NodeError, type VariantChoice } from './css';
 import { NodeView } from './node-view';
 import type { DocumentSource } from './source';
 import type { ResolveBinding } from './values';
+
+/** A pack Provider drawn around the canvas, with the props it gets (theme included). */
+export interface CanvasProvider {
+  component: ElementType;
+  props: Record<string, unknown>;
+}
 
 export interface CanvasRendererProps {
   source: DocumentSource;
@@ -45,9 +55,61 @@ export interface CanvasRendererProps {
    * as an instance choosing them looks. null: its base style.
    */
   variantPreview?: VariantChoice | null;
+  /** Wrapped around everything drawn, the first outermost. Default: none. */
+  providers?: readonly CanvasProvider[];
 }
 
 const noBinding: ResolveBinding = () => undefined;
+const noProviders: readonly CanvasProvider[] = [];
+
+/** `content` inside every provider, `providers[0]` outermost. */
+const wrapInProviders = (providers: readonly CanvasProvider[], content: ReactNode): ReactNode =>
+  providers.reduceRight<ReactNode>(
+    (inner, { component, props }) => createElement(component, props, inner),
+    content,
+  );
+
+interface ProvidersBoundaryProps {
+  providers: readonly CanvasProvider[];
+  content: ReactNode;
+  report: (nodeId: null, error: unknown) => void;
+}
+
+/**
+ * A pack Provider that throws would take the whole canvas down: draws the
+ * content without providers instead (and reports it) until the providers change.
+ */
+class ProvidersBoundary extends Component<
+  ProvidersBoundaryProps,
+  { providers: readonly CanvasProvider[]; failed: boolean }
+> {
+  constructor(props: ProvidersBoundaryProps) {
+    super(props);
+    this.state = { providers: props.providers, failed: false };
+  }
+
+  static getDerivedStateFromProps(
+    props: ProvidersBoundaryProps,
+    state: { providers: readonly CanvasProvider[] },
+  ) {
+    return props.providers === state.providers
+      ? null
+      : { providers: props.providers, failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown): void {
+    this.props.report(null, error);
+  }
+
+  override render(): ReactNode {
+    const { providers, content } = this.props;
+    return this.state.failed ? content : wrapInProviders(providers, content);
+  }
+}
 
 /** The single `<style>` for the canvas. Re-renders on every document change, not NodeViews. */
 function StyleSheet({
@@ -87,6 +149,7 @@ export function CanvasRenderer({
   onNodeError,
   forcedState = null,
   variantPreview = null,
+  providers = noProviders,
 }: CanvasRendererProps) {
   const [forced] = useState(() => createForcedStateStore(forcedState));
   // Re-renders only the nodes that gain or lose the attribute.
@@ -116,7 +179,15 @@ export function CanvasRenderer({
       <BindingContext.Provider value={resolveBinding}>
         <ForcedStateContext.Provider value={forced}>
           <StyleSheet rootId={rootId} extraCss={extraCss} preview={variantPreview} />
-          <NodeView id={rootId} />
+          {providers.length === 0 ? (
+            <NodeView id={rootId} />
+          ) : (
+            <ProvidersBoundary
+              providers={providers}
+              content={<NodeView id={rootId} />}
+              report={report}
+            />
+          )}
         </ForcedStateContext.Provider>
       </BindingContext.Provider>
     </RendererContext.Provider>

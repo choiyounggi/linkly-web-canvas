@@ -2,6 +2,7 @@ import type { CanvasDocument, CanvasNode } from '@linkly/ir';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canvasStore } from '../canvas/canvasStore';
 import { componentDocument } from '../canvas/componentTestDocument';
 import { selectionStore } from '../selection/selectionStore';
 import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
@@ -31,8 +32,9 @@ const failure = (error: CodegenFailure): GenerateOutcome => ({ id: 1, ok: false,
 
 /** A client that answers each generate with the next queued outcome (the last one repeats). */
 function fakeClient(...outcomes: GenerateOutcome[]) {
-  const generate = vi.fn<(doc: CanvasDocument) => Promise<GenerateOutcome | null>>(async () =>
-    outcomes.length > 1 ? (outcomes.shift() as GenerateOutcome) : (outcomes[0] ?? null),
+  const generate = vi.fn<(doc: CanvasDocument, packs?: unknown) => Promise<GenerateOutcome | null>>(
+    async () =>
+      outcomes.length > 1 ? (outcomes.shift() as GenerateOutcome) : (outcomes[0] ?? null),
   );
   const client: CodegenClient = { generate, zip: vi.fn() };
   return { client, generate };
@@ -118,6 +120,24 @@ describe('CodePanel', () => {
     edit(store, 'changed');
     await waitFor(() => expect(filePaths()).toEqual(['index.html', 'src/main.tsx']));
     expect(shownPath()).toBe('index.html');
+  });
+
+  it('generates with the loaded packs, and again when they change', async () => {
+    vi.useFakeTimers();
+    const pack = { id: 'alpha', version: '1.0.0', components: [], dependencies: {} };
+    try {
+      const { client, generate } = fakeClient(success(PAGE_FILES));
+      renderPanel(client);
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(generate.mock.lastCall?.[1]).toEqual([]);
+      act(() => canvasStore.setState({ loadedPackData: [pack] }));
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(generate).toHaveBeenCalledTimes(2);
+      expect(generate.mock.lastCall?.[1]).toEqual([pack]);
+    } finally {
+      act(() => canvasStore.setState({ loadedPackData: [] }));
+      vi.useRealTimers();
+    }
   });
 
   it('regenerates 300 ms after the document changes, once for several quick edits', async () => {

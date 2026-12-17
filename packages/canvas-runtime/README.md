@@ -7,6 +7,15 @@ renderer and reports node positions. Messages: `src/protocol.ts`.
 `pnpm dev` serves it on port 5174. The editor finds it through
 `VITE_CANVAS_RUNTIME_URL` (default `http://localhost:5174/`).
 
+## Packs
+
+The editor fetches each pack the document pins (`/api/packs/…`, see
+`packFilePath` in `@linkly/registry`) and sends the files in `loadPacks`. The
+runtime checks `pack.js` and `pack.css` against the pinned SHA-256 before it
+runs anything, imports the code from a Blob URL, and registers the pack
+(`src/packLoader.ts`). `test-packs/` holds two hand-written packs in the pack
+builder's output shape for tests.
+
 ## Deploying
 
 Wherever the built `dist/` is served, send these headers. The dev and preview

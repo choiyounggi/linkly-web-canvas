@@ -3,6 +3,7 @@
 // selection boxes and handles from `rects`.
 import type { NodeId } from '@linkly/ir';
 import type { PaletteEntry, Rect, RuntimeMessage } from '@linkly/canvas-runtime/protocol';
+import type { ComponentPack } from '@linkly/registry';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 /** connecting: iframe loading; ready: `ready` arrived; failed: see `RuntimeFailure`. */
@@ -20,6 +21,16 @@ export type RuntimeError = Omit<
   'channel' | 'v' | 'nonce' | 'type'
 >;
 
+/**
+ * One pinned pack on its way into the canvas. loading: its files are being
+ * fetched or the runtime is loading it. failed: `message` says why, as the
+ * user reads it ("파일이 고정된 해시와 다릅니다").
+ */
+export interface PackLoadState {
+  state: 'loading' | 'loaded' | 'failed';
+  message?: string;
+}
+
 export interface CanvasState {
   status: RuntimeStatus;
   /** Set while status is 'failed'. */
@@ -32,6 +43,10 @@ export interface CanvasState {
   /** Height of the drawn page in CSS px; 0 before the first report. */
   contentHeight: number;
   lastError: RuntimeError | null;
+  /** Every pack the document pins (ui-kit aside), by id. */
+  packs: Readonly<Record<string, PackLoadState>>;
+  /** pack.json of each pack the runtime loaded, in document order: the code generator registers these. */
+  loadedPackData: readonly ComponentPack<null>[];
 }
 
 export type CanvasStore = StoreApi<CanvasState>;
@@ -44,6 +59,8 @@ export const initialCanvasState = (): CanvasState => ({
   rectsVersion: 0,
   contentHeight: 0,
   lastError: null,
+  packs: {},
+  loadedPackData: [],
 });
 
 export function createCanvasStore(): CanvasStore {

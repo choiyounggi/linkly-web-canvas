@@ -6,11 +6,19 @@ import {
   message,
   runtimeMessageSchema,
   type EditorMessageBody,
+  type PackFiles,
   type RuntimeMessage,
 } from '@linkly/canvas-runtime/protocol';
-import type { CanvasDocument, InteractionState, NodeId } from '@linkly/ir';
+import type { CanvasDocument, InteractionState, NodeId, PackRef } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 import { surfaceRootId, type EditorStore } from '../store';
-import { initialCanvasState, type CanvasStore, type RuntimeFailure } from './canvasStore';
+import {
+  initialCanvasState,
+  type CanvasStore,
+  type PackLoadState,
+  type RuntimeFailure,
+} from './canvasStore';
+import { fetchPackFiles, PACK_FAILURE_REASON, type FetchedPack, type PackFetch } from './packFiles';
 
 export const READY_TIMEOUT_MS = 5000;
 export const HIT_TEST_TIMEOUT_MS = 500;
@@ -33,6 +41,8 @@ export interface RuntimeBridgeOptions {
    * the primary selection changes, so reading it then is enough.
    */
   selectedId?: () => NodeId | undefined;
+  /** Fetches pinned packs' files from the editor's origin. Default: the window's fetch. */
+  fetchPack?: PackFetch;
 }
 
 export interface TextEditEnd {
@@ -67,8 +77,10 @@ export function createRuntimeBridge({
   hitTestTimeoutMs = HIT_TEST_TIMEOUT_MS,
   onTextEditEnd,
   selectedId,
+  fetchPack,
 }: RuntimeBridgeOptions): RuntimeBridge {
   const win = iframe.ownerDocument.defaultView ?? window;
+  const getPack: PackFetch = fetchPack ?? ((url) => win.fetch(url));
   let ready = false;
   /** After a failure other than a timeout this iframe gets and reads nothing more. */
   let stopped = false;
@@ -84,6 +96,17 @@ export function createRuntimeBridge({
   let sentForce: { id: NodeId; state: InteractionState } | null = null;
   /** The variant preview the runtime has, as JSON ('null' when it starts: the base style). */
   let sentPreview = 'null';
+  /** The doc.packs the runtime was last brought in line with; `packsSynced` false: none yet. */
+  let packsSynced = false;
+  let syncedPacks: CanvasDocument['packs'];
+  /** Counts pack syncs; files fetched for an older one are dropped. */
+  let packSync = 0;
+  /** The runtime may hold packs (a non-empty loadPacks went out since the last empty one). */
+  let runtimeHasPacks = false;
+  /** Pack id → pack.json, of the packs the last loadPacks sent. */
+  let sentPackData = new Map<string, unknown>();
+  /** Fetches by pinned build, so re-pinning another pack does not fetch this one again. */
+  const fetchedPacks = new Map<string, Promise<FetchedPack>>();
 
   canvasStore.setState(initialCanvasState());
 
@@ -129,6 +152,73 @@ export function createRuntimeBridge({
     post({ type: 'previewVariant', choice: choice === null ? null : { ...choice } });
   };
 
+  const fetchPinned = (id: string, ref: PackRef): Promise<FetchedPack> => {
+    const key = JSON.stringify([id, ref.version, ref.adapter, ref.sha256, ref.cssSha256 ?? '']);
+    let pending = fetchedPacks.get(key);
+    if (pending === undefined) {
+      pending = fetchPackFiles(id, ref, getPack).then((result) => {
+        // A failed fetch is tried again by the next sync.
+        if (!result.ok) fetchedPacks.delete(key);
+        return result;
+      });
+      fetchedPacks.set(key, pending);
+    }
+    return pending;
+  };
+
+  /** Drops the fetched files of pack `id`, so the next sync fetches them again. */
+  const forgetFetched = (id: string): void => {
+    for (const key of [...fetchedPacks.keys()]) {
+      if ((JSON.parse(key) as string[])[0] === id) fetchedPacks.delete(key);
+    }
+  };
+
+  /**
+   * Brings the runtime's packs in line with doc.packs, once per new packs
+   * object: fetches every pinned pack's files and sends the whole set in one
+   * loadPacks. No packs: nothing is fetched or sent, except one empty
+   * loadPacks when the runtime may still hold some.
+   */
+  const syncPacks = (): void => {
+    const packs = store.getState().doc.packs;
+    if (packsSynced && packs === syncedPacks) return;
+    packsSynced = true;
+    syncedPacks = packs;
+    const sync = ++packSync;
+    const entries = Object.entries(packs ?? {});
+    if (entries.length === 0) {
+      fetchedPacks.clear();
+      sentPackData = new Map();
+      canvasStore.setState({ packs: {}, loadedPackData: [] });
+      if (runtimeHasPacks) {
+        runtimeHasPacks = false;
+        post({ type: 'loadPacks', packs: [] });
+      }
+      return;
+    }
+    canvasStore.setState({
+      packs: Object.fromEntries(entries.map(([id]) => [id, { state: 'loading' as const }])),
+    });
+    void Promise.all(entries.map(([id, ref]) => fetchPinned(id, ref))).then((results) => {
+      if (sync !== packSync || stopped) return;
+      const files: PackFiles[] = [];
+      const states: Record<string, PackLoadState> = {};
+      results.forEach((result, index) => {
+        const id = (entries[index] as [string, PackRef])[0];
+        if (result.ok) {
+          files.push(result.files);
+          states[id] = { state: 'loading' };
+        } else {
+          states[id] = { state: 'failed', message: result.reason };
+        }
+      });
+      sentPackData = new Map(files.map(({ id, data }) => [id, data]));
+      runtimeHasPacks = files.length > 0;
+      post({ type: 'loadPacks', packs: files });
+      canvasStore.setState({ packs: states });
+    });
+  };
+
   const readyTimer = win.setTimeout(() => {
     if (!ready) canvasStore.setState({ status: 'failed', failure: 'timeout' });
   }, readyTimeoutMs);
@@ -167,7 +257,37 @@ export function createRuntimeBridge({
         syncForce();
         sentPreview = 'null';
         syncPreview();
+        // A runtime that (re)starts has only ui-kit.
+        packsSynced = false;
+        runtimeHasPacks = false;
+        syncPacks();
         return;
+      case 'packsLoaded': {
+        for (const failure of msg.failed) {
+          console.warn(
+            `[canvas] pack ${failure.id} not loaded (${failure.code}): ${failure.message}`,
+          );
+          // The bytes that came may be broken on the way: fetch them again next time.
+          if (failure.code === 'HASH_MISMATCH') forgetFetched(failure.id);
+        }
+        canvasStore.setState((state) => {
+          const packs = { ...state.packs };
+          // Only the packs the document pins now; an answer about another set changes nothing else.
+          for (const id of msg.loaded) {
+            if (Object.hasOwn(packs, id)) packs[id] = { state: 'loaded' };
+          }
+          for (const { id, code } of msg.failed) {
+            if (Object.hasOwn(packs, id)) {
+              packs[id] = { state: 'failed', message: PACK_FAILURE_REASON[code] };
+            }
+          }
+          const loadedPackData = Object.entries(packs)
+            .filter(([id, pack]) => pack.state === 'loaded' && sentPackData.has(id))
+            .map(([id]) => sentPackData.get(id) as ComponentPack<null>);
+          return { packs, palette: msg.palette, loadedPackData };
+        });
+        return;
+      }
       case 'needLoad':
         if (ready) load();
         return;
@@ -246,6 +366,8 @@ export function createRuntimeBridge({
 
   const stopStore = store.subscribe((state, previous) => {
     if (!ready) return;
+    // A loaded document or a setPack: the runtime's packs follow doc.packs.
+    syncPacks();
     if (state.interactionState !== previous.interactionState) syncForce();
     // loadDocument (open, reload after a conflict) replaces the doc without an op
     // event and resets docVersion to 0: send the new one whole.
@@ -289,6 +411,8 @@ export function createRuntimeBridge({
       if (ready) post({ type: 'cancelTextEdit' });
     },
     dispose() {
+      // A pack fetch still running must not send loadPacks or change the store afterwards.
+      packSync += 1;
       win.clearTimeout(readyTimer);
       win.removeEventListener('message', onMessage);
       iframe.removeEventListener('load', onFrameLoad);

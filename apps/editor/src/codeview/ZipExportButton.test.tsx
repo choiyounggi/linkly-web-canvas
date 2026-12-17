@@ -2,6 +2,7 @@ import type { CanvasDocument } from '@linkly/ir';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { canvasStore } from '../canvas/canvasStore';
 import { EditingAllowedContext } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import type { CodegenClient, ZipOutcome } from './codegenClient';
@@ -15,7 +16,7 @@ import {
 /** A client whose zip answers when the test calls `finish`. */
 function heldZip() {
   let finish: (outcome: ZipOutcome) => void = () => {};
-  const zip = vi.fn<(doc: CanvasDocument) => Promise<ZipOutcome>>(
+  const zip = vi.fn<(doc: CanvasDocument, packs?: unknown) => Promise<ZipOutcome>>(
     () =>
       new Promise<ZipOutcome>((resolve) => {
         finish = resolve;
@@ -46,7 +47,8 @@ describe('ZipExportButton', () => {
     const { store, save } = renderButton(held.client);
     expect(button().textContent).toBe('zip 내보내기');
     await user.click(button());
-    expect(held.zip).toHaveBeenCalledWith(store.getState().doc);
+    // No pack loaded in the canvas: no pack data.
+    expect(held.zip).toHaveBeenCalledWith(store.getState().doc, []);
     expect(button().textContent).toBe('내보내는 중…');
     expect(button().disabled).toBe(true);
 
@@ -56,6 +58,20 @@ describe('ZipExportButton', () => {
     expect(button().textContent).toBe('zip 내보내기');
     expect(button().disabled).toBe(false);
     expect(screen.queryByTestId('zip-export-error')).toBeNull();
+  });
+
+  it('zips with the data of the packs the canvas loaded', async () => {
+    const user = userEvent.setup();
+    const held = heldZip();
+    const { store } = renderButton(held.client);
+    const pack = { id: 'alpha', version: '1.0.0', components: [], dependencies: {} };
+    canvasStore.setState({ loadedPackData: [pack] });
+    try {
+      await user.click(button());
+      expect(held.zip).toHaveBeenCalledWith(store.getState().doc, [pack]);
+    } finally {
+      canvasStore.setState({ loadedPackData: [] });
+    }
   });
 
   it('shows the failure next to the button and clears it on the next try', async () => {

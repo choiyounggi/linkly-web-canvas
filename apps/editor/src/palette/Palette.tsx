@@ -5,6 +5,7 @@ import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore, useEditorStoreApi } from '../store';
+import { PackAlerts } from './PackAlerts';
 import { filterPalette, type PaletteEntry, type PaletteSource } from './paletteSource';
 import styles from './Palette.module.css';
 
@@ -170,6 +171,7 @@ export function Palette({
 
   return (
     <div className={styles.palette}>
+      <PackAlerts />
       <div className={styles.search}>
         <label className={styles.searchLabel} htmlFor={inputId}>
           컴포넌트 검색

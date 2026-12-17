@@ -1,5 +1,7 @@
 import type { CanvasDocument } from '@linkly/ir';
 import { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import { canvasStore } from '../canvas/canvasStore';
 import { nodeLabel } from '../model/nodeModel';
 import { selectionStore } from '../selection/selectionStore';
 import { PAGE_SURFACE, surfaceIn, surfaceRootId, useEditorStore } from '../store';
@@ -94,7 +96,14 @@ export function CodePanel({
 }) {
   const doc = useEditorStore((state) => state.doc);
   const surface = useEditorStore((state) => surfaceIn(state.doc, state.surface));
-  const { result, error, pending } = useCodeGeneration(client, doc, active && blocked === null);
+  // The packs the canvas loaded: their components can be generated too.
+  const packs = useStore(canvasStore, (state) => state.loadedPackData);
+  const { result, error, pending } = useCodeGeneration(
+    client,
+    doc,
+    active && blocked === null,
+    packs,
+  );
   const [selected, setSelected] = useState<string | null>(null);
   const currentItem = useRef<HTMLButtonElement>(null);
   const files = result?.files ?? [];
