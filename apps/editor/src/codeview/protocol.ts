@@ -1,6 +1,7 @@
 // Messages between the editor and the code generator Web Worker
 // (codegen.worker.ts). The document goes over as a structured clone.
 import type { CanvasDocument } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 
 export type CodegenRequestKind = 'generate' | 'zip';
 
@@ -8,6 +9,8 @@ export interface CodegenRequest {
   id: number;
   kind: CodegenRequestKind;
   doc: CanvasDocument;
+  /** pack.json of each pack the canvas loaded, registered after ui-kit. Absent: none. */
+  packs?: readonly ComponentPack<null>[];
 }
 
 /** One generated project file, as `generateProject` gives it. */

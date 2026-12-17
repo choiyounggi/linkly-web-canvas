@@ -1,4 +1,5 @@
 import type { CanvasDocument } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 import { useEffect, useRef, useState } from 'react';
 import type { CodegenClient } from './codegenClient';
 import type { CodegenFailure, GenerateSuccess } from './protocol';
@@ -15,15 +16,18 @@ export interface CodeGenerationState {
   pending: boolean;
 }
 
+const NO_PACKS: readonly ComponentPack<null>[] = [];
+
 /**
- * Generates `doc` GENERATE_DEBOUNCE_MS after it last changed, while `enabled`.
- * A document already generated is not generated again when `enabled` comes
- * back, unless that generation failed.
+ * Generates `doc` GENERATE_DEBOUNCE_MS after it or `packs` (the loaded packs'
+ * data) last changed, while `enabled`. A document already generated is not
+ * generated again when `enabled` comes back, unless that generation failed.
  */
 export function useCodeGeneration(
   client: CodegenClient,
   doc: CanvasDocument,
   enabled: boolean,
+  packs: readonly ComponentPack<null>[] = NO_PACKS,
 ): CodeGenerationState {
   const [state, setState] = useState<{
     result: GenerateSuccess | null;
@@ -33,16 +37,21 @@ export function useCodeGeneration(
     /** A request has been sent and has not answered yet. */
     running: boolean;
   }>({ result: null, error: null, answeredFor: null, running: false });
-  const requested = useRef<{ client: CodegenClient; doc: CanvasDocument } | null>(null);
+  const requested = useRef<{
+    client: CodegenClient;
+    doc: CanvasDocument;
+    packs: readonly ComponentPack<null>[];
+  } | null>(null);
 
   useEffect(() => {
     if (!enabled) return;
-    if (requested.current?.doc === doc && requested.current.client === client) return;
+    const last = requested.current;
+    if (last?.doc === doc && last.client === client && last.packs === packs) return;
     const timer = setTimeout(() => {
-      const request = { client, doc };
+      const request = { client, doc, packs };
       requested.current = request;
       setState((s) => (s.running ? s : { ...s, running: true }));
-      void client.generate(doc).then((outcome) => {
+      void client.generate(doc, packs).then((outcome) => {
         if (outcome === null) return;
         // A failure (a worker that would not load, say) is tried again on the next show or edit.
         if (!outcome.ok && requested.current === request) requested.current = null;
@@ -54,7 +63,7 @@ export function useCodeGeneration(
       });
     }, GENERATE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [client, doc, enabled]);
+  }, [client, doc, enabled, packs]);
 
   return {
     result: state.result,

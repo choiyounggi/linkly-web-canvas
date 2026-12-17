@@ -1,6 +1,7 @@
 // The editor's side of the code generator: a Promise API over a port to the
 // Worker (or, in tests, to handleRequest called directly).
 import type { CanvasDocument } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 import type {
   CodegenFailureResponse,
   CodegenRequest,
@@ -28,10 +29,14 @@ export interface CodegenClient {
    * Resolves null for a request a newer one made out of date (it was replaced
    * while waiting, or a newer one was made while it ran).
    */
-  generate(doc: CanvasDocument): Promise<GenerateOutcome | null>;
+  generate(doc: CanvasDocument, packs?: PackData): Promise<GenerateOutcome | null>;
   /** The project as `linkly-app.zip` bytes. */
-  zip(doc: CanvasDocument): Promise<ZipOutcome>;
+  zip(doc: CanvasDocument, packs?: PackData): Promise<ZipOutcome>;
 }
+
+/** pack.json of the packs the canvas loaded; the generator registers them after ui-kit. */
+type PackData = readonly ComponentPack<null>[];
+const NO_PACKS: PackData = [];
 
 const internal = (id: number, message: string): CodegenFailureResponse => ({
   id,
@@ -45,8 +50,11 @@ export function createCodegenClient(connect: () => CodegenPort): CodegenClient {
   let nextId = 1;
   const waiting = new Map<number, (response: CodegenResponse) => void>();
   let running = false;
-  let queued: { doc: CanvasDocument; resolve: (outcome: GenerateOutcome | null) => void } | null =
-    null;
+  let queued: {
+    doc: CanvasDocument;
+    packs: PackData;
+    resolve: (outcome: GenerateOutcome | null) => void;
+  } | null = null;
 
   const fail = (message: string) => {
     port?.close();
@@ -77,12 +85,13 @@ export function createCodegenClient(connect: () => CodegenPort): CodegenClient {
   const send = (
     kind: CodegenRequestKind,
     doc: CanvasDocument,
+    packs: PackData,
     reply: (response: CodegenResponse) => void,
   ) => {
     const id = nextId++;
     waiting.set(id, reply);
     try {
-      open().postMessage({ id, kind, doc });
+      open().postMessage({ id, kind, doc, ...(packs.length > 0 && { packs }) });
     } catch (error) {
       // No Worker (an old browser, a test environment) or a document that cannot be cloned.
       waiting.delete(id);
@@ -90,16 +99,20 @@ export function createCodegenClient(connect: () => CodegenPort): CodegenClient {
     }
   };
 
-  const run = (doc: CanvasDocument, resolve: (outcome: GenerateOutcome | null) => void) => {
+  const run = (
+    doc: CanvasDocument,
+    packs: PackData,
+    resolve: (outcome: GenerateOutcome | null) => void,
+  ) => {
     running = true;
-    send('generate', doc, (response) => {
+    send('generate', doc, packs, (response) => {
       running = false;
       const next = queued;
       queued = null;
       // A newer request is waiting: this answer is already out of date.
       if (next !== null) {
         resolve(null);
-        run(next.doc, next.resolve);
+        run(next.doc, next.packs, next.resolve);
         return;
       }
       resolve('zip' in response ? internal(response.id, 'expected files, got a zip') : response);
@@ -107,19 +120,19 @@ export function createCodegenClient(connect: () => CodegenPort): CodegenClient {
   };
 
   return {
-    generate(doc) {
+    generate(doc, packs = NO_PACKS) {
       return new Promise((resolve) => {
         if (!running) {
-          run(doc, resolve);
+          run(doc, packs, resolve);
           return;
         }
         queued?.resolve(null);
-        queued = { doc, resolve };
+        queued = { doc, packs, resolve };
       });
     },
-    zip(doc) {
+    zip(doc, packs = NO_PACKS) {
       return new Promise((resolve) => {
-        send('zip', doc, (response) => {
+        send('zip', doc, packs, (response) => {
           resolve(
             response.ok && !('zip' in response)
               ? internal(response.id, 'expected a zip, got files')

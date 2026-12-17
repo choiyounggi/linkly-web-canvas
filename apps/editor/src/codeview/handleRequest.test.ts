@@ -2,6 +2,7 @@
 // Node, not jsdom: codegen hashes with Web Crypto, and fflate's Uint8Arrays must
 // share one realm with the test's.
 import type { CanvasDocument, CanvasNode } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { smallDocument } from '../store/testDocument';
@@ -213,5 +214,100 @@ describe('handleRequest zip', () => {
     const entries = unzipSync(zipped(await handleRequest({ id: 6, kind: 'zip', doc })).zip);
     expect(Object.keys(entries)).toContain(`${ZIP_ROOT}/src/App.tsx`);
     expect(Object.keys(entries).some((path) => path.includes('/pages/'))).toBe(false);
+  });
+});
+
+describe('handleRequest with loaded packs', () => {
+  const ALPHA_REF = { version: '1.0.0', adapter: '1.0.0', sha256: 'a'.repeat(64) };
+  const alphaPack: ComponentPack<null> = {
+    id: 'alpha',
+    version: '1.0.0',
+    components: [
+      {
+        component: null,
+        manifest: {
+          name: 'AlphaCard',
+          category: '알파',
+          importPath: 'alpha-lib',
+          props: { title: { type: 'text' } },
+          style: { target: 'wrapper' },
+          defaultSize: { width: 'hug', height: 'hug' },
+          canHaveChildren: false,
+        },
+      },
+    ],
+    providers: [{ importPath: 'alpha-lib', exportName: 'AlphaProvider' }],
+    dependencies: { 'alpha-lib': '1.0.0' },
+  };
+
+  /** smallDocument pinning alpha, with an AlphaCard as the root's last child. */
+  function withAlphaCard(): CanvasDocument {
+    const doc = withButton('x');
+    return {
+      ...doc,
+      packs: { alpha: ALPHA_REF },
+      nodes: {
+        ...doc.nodes,
+        btn: {
+          ...(doc.nodes['btn'] as CanvasNode),
+          component: { source: 'pack', pack: 'alpha', name: 'AlphaCard' },
+          props: { title: '알파' },
+        },
+      },
+    };
+  }
+
+  it('generates a pack component with its import, Provider and linkly.packs.json', async () => {
+    const response = generated(
+      await handleRequest({ id: 1, kind: 'generate', doc: withAlphaCard(), packs: [alphaPack] }),
+    );
+    const file = (path: string) => response.files.find((item) => item.path === path)?.content;
+    const view = file(Object.values(response.views)[0] as string);
+    expect(view).toContain("from 'alpha-lib'");
+    expect(view).toContain('AlphaCard');
+    expect(file('src/App.tsx')).toContain('AlphaProvider');
+    expect(JSON.parse(file('linkly.packs.json') ?? '{}')).toEqual({
+      packs: { alpha: ALPHA_REF },
+    });
+    expect(JSON.parse(file('package.json') ?? '{}').dependencies['alpha-lib']).toBe('1.0.0');
+  });
+
+  it('fails a pack component when its pack data is not sent (the pack did not load)', async () => {
+    const response = await handleRequest({ id: 2, kind: 'generate', doc: withAlphaCard() });
+    expect(!response.ok && response.error).toMatchObject({
+      code: 'COMPONENT_NOT_FOUND',
+      nodeId: 'btn',
+    });
+  });
+
+  it('fails with the registry problem for pack data that breaks the pack rules', async () => {
+    const broken = { ...alphaPack, version: 'latest' };
+    const response = await handleRequest({
+      id: 3,
+      kind: 'generate',
+      doc: withAlphaCard(),
+      packs: [broken],
+    });
+    expect(response.ok).toBe(false);
+    expect(!response.ok && response.error.message).toContain('version');
+    // A later request with good data is not stuck with the broken registry.
+    const next = await handleRequest({
+      id: 4,
+      kind: 'generate',
+      doc: withAlphaCard(),
+      packs: [alphaPack],
+    });
+    expect(next.ok).toBe(true);
+  });
+
+  it('zips with the pack data too', async () => {
+    const response = await handleRequest({
+      id: 5,
+      kind: 'zip',
+      doc: withAlphaCard(),
+      packs: [alphaPack],
+    });
+    const entries = unzipSync(zipped(response).zip);
+    expect(strFromU8(entries[`${ZIP_ROOT}/linkly.packs.json`]!)).toContain('"alpha"');
   });
 });

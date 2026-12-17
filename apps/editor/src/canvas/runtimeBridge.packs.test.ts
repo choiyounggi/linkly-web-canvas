@@ -1,0 +1,200 @@
+import { message, type RuntimeMessageBody } from '@linkly/canvas-runtime/protocol';
+import type { PackRef } from '@linkly/ir';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createEditorStore, type EditorStore } from '../store';
+import { smallDocument } from '../store/testDocument';
+import { createCanvasStore, type CanvasStore } from './canvasStore';
+import type { PackFetch } from './packFiles';
+import { createRuntimeBridge, type RuntimeBridge } from './runtimeBridge';
+
+const NONCE = 'nonce-1';
+const UI_KIT_ENTRY = {
+  pack: '@linkly/ui-kit',
+  name: 'Button',
+  category: '기본',
+  defaultSize: { width: 'hug' as const, height: 'hug' as const },
+  canHaveChildren: false,
+  props: {},
+};
+const ALPHA_ENTRY = { ...UI_KIT_ENTRY, pack: 'alpha', name: 'AlphaCard', category: '알파' };
+
+const ALPHA: PackRef = { version: '1.0.0', adapter: '1.0.0', sha256: 'a'.repeat(64) };
+const BETA: PackRef = {
+  version: '2.1.0',
+  adapter: '1.0.0',
+  sha256: 'b'.repeat(64),
+  cssSha256: 'c'.repeat(64),
+};
+const alphaData = { id: 'alpha', version: '1.0.0', components: [], dependencies: {} };
+const betaData = { id: 'beta', version: '2.1.0', components: [], dependencies: {} };
+
+/** What the fake server holds, by URL. */
+const FILES: Record<string, string> = {
+  '/api/packs/alpha/1.0.0/1.0.0/pack.js': 'alpha code',
+  '/api/packs/alpha/1.0.0/1.0.0/pack.json': JSON.stringify(alphaData),
+  '/api/packs/beta/2.1.0/1.0.0/pack.js': 'beta code',
+  '/api/packs/beta/2.1.0/1.0.0/pack.css': '.b {}',
+  '/api/packs/beta/2.1.0/1.0.0/pack.json': JSON.stringify(betaData),
+};
+
+let iframe: HTMLIFrameElement;
+let store: EditorStore;
+let canvas: CanvasStore;
+let bridge: RuntimeBridge | null;
+let posted: { type: string; [key: string]: unknown }[];
+let fetchPack: ReturnType<typeof vi.fn<PackFetch>>;
+
+beforeEach(() => {
+  iframe = document.createElement('iframe');
+  document.body.append(iframe);
+  posted = [];
+  vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((data: unknown) => {
+    posted.push(data as (typeof posted)[number]);
+  });
+  fetchPack = vi.fn<PackFetch>(async (url) => {
+    const body = Object.hasOwn(FILES, url) ? FILES[url] : undefined;
+    return {
+      ok: body !== undefined,
+      status: body === undefined ? 404 : 200,
+      text: async () => body ?? '',
+    };
+  });
+  store = createEditorStore({ doc: smallDocument() });
+  canvas = createCanvasStore();
+  bridge = createRuntimeBridge({ iframe, nonce: NONCE, store, canvasStore: canvas, fetchPack });
+});
+
+afterEach(() => {
+  bridge?.dispose();
+  bridge = null;
+  iframe.remove();
+});
+
+const send = (body: RuntimeMessageBody) => {
+  const event = new MessageEvent('message', { data: { ...message(body), nonce: NONCE } });
+  Object.defineProperty(event, 'origin', { value: 'null' });
+  Object.defineProperty(event, 'source', { value: iframe.contentWindow });
+  window.dispatchEvent(event);
+};
+const ready = () => send({ type: 'ready', palette: [UI_KIT_ENTRY] });
+const loadPacksSent = () => posted.filter((m) => m.type === 'loadPacks');
+const pin = (id: string, ref: PackRef | null) =>
+  expect(store.getState().dispatch({ t: 'setPack', id, ref }).ok).toBe(true);
+/** Lets the fetches (promises) finish. */
+const settle = () =>
+  vi.waitFor(() => expect(fetchPack.mock.settledResults.length).toBe(fetchPack.mock.calls.length));
+const flush = async () => {
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+describe('pack loading through the bridge', () => {
+  it('fetches nothing and sends no loadPacks for a document without packs', async () => {
+    ready();
+    await flush();
+    expect(fetchPack).not.toHaveBeenCalled();
+    expect(loadPacksSent()).toEqual([]);
+    expect(canvas.getState().packs).toEqual({});
+  });
+
+  it('fetches every pinned pack (CSS only when pinned) and sends the set in one loadPacks', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    pin('beta', BETA);
+    await flush();
+    const urls = fetchPack.mock.calls.map(([url]) => url).sort();
+    expect(urls).toEqual(Object.keys(FILES).sort());
+    const last = loadPacksSent().at(-1);
+    expect(last?.['packs']).toEqual([
+      { id: 'alpha', ref: ALPHA, code: 'alpha code', data: alphaData },
+      { id: 'beta', ref: BETA, code: 'beta code', css: '.b {}', data: betaData },
+    ]);
+    expect(canvas.getState().packs).toEqual({
+      alpha: { state: 'loading' },
+      beta: { state: 'loading' },
+    });
+  });
+
+  it('keeps the runtime palette, pack states and loaded data from packsLoaded', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    pin('beta', BETA);
+    await flush();
+    send({
+      type: 'packsLoaded',
+      loaded: ['alpha'],
+      failed: [{ id: 'beta', code: 'HASH_MISMATCH', message: 'pack.js has sha256 …' }],
+      palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+    });
+    expect(canvas.getState()).toMatchObject({
+      palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+      packs: {
+        alpha: { state: 'loaded' },
+        beta: { state: 'failed', message: '파일이 고정된 해시와 다릅니다' },
+      },
+      loadedPackData: [alphaData],
+    });
+  });
+
+  it('fails a pack whose file does not come, leaving it out of loadPacks', async () => {
+    ready();
+    pin('gamma', ALPHA);
+    pin('alpha', ALPHA);
+    await flush();
+    expect(canvas.getState().packs['gamma']).toEqual({
+      state: 'failed',
+      message: '팩 파일을 가져오지 못했습니다(404)',
+    });
+    const sent = loadPacksSent().at(-1)?.['packs'] as { id: string }[];
+    expect(sent.map(({ id }) => id)).toEqual(['alpha']);
+  });
+
+  it('does not fetch a pinned build again when another pack is pinned', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    await flush();
+    const alphaFetches = () => fetchPack.mock.calls.filter(([url]) => url.includes('/alpha/'));
+    expect(alphaFetches()).toHaveLength(2);
+    pin('beta', BETA);
+    await flush();
+    expect(alphaFetches()).toHaveLength(2);
+    expect(loadPacksSent()).toHaveLength(2);
+  });
+
+  it('sends one empty loadPacks when the last pack is unpinned, then nothing', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    await flush();
+    pin('alpha', null);
+    await flush();
+    expect(loadPacksSent().at(-1)?.['packs']).toEqual([]);
+    expect(canvas.getState()).toMatchObject({ packs: {}, loadedPackData: [] });
+    const count = loadPacksSent().length;
+    store.getState().loadDocument(smallDocument());
+    await flush();
+    expect(loadPacksSent()).toHaveLength(count);
+  });
+
+  it('syncs the packs of a document loaded after ready, and drops a fetch made out of date', async () => {
+    ready();
+    const withAlpha = { ...smallDocument(), packs: { alpha: ALPHA } };
+    store.getState().loadDocument(withAlpha);
+    // Replaced before its files arrive: only the newer document's packs go out.
+    store.getState().loadDocument({ ...smallDocument(), packs: { beta: BETA } });
+    await flush();
+    const sent = loadPacksSent().map((m) => (m['packs'] as { id: string }[]).map(({ id }) => id));
+    expect(sent).toEqual([['beta']]);
+  });
+
+  it('asks a runtime that comes up again for the packs again', async () => {
+    store.getState().loadDocument({ ...smallDocument(), packs: { alpha: ALPHA } });
+    ready();
+    await flush();
+    expect(loadPacksSent()).toHaveLength(1);
+    ready();
+    await flush();
+    expect(loadPacksSent()).toHaveLength(2);
+    // The second time the files came from the earlier fetch.
+    expect(fetchPack).toHaveBeenCalledTimes(2);
+  });
+});

@@ -70,6 +70,34 @@ describe('createCodegenClient', () => {
     expect(outcomes[2]).toMatchObject({ ok: true, files: [{ path: 'doc-3.ts' }] });
   });
 
+  it('sends the pack data with a request, and none when there is none', async () => {
+    const held = heldGenerator();
+    const client = createCodegenClient(inlinePort(held.handle));
+    const pack = { id: 'alpha', version: '1.0.0', components: [], dependencies: {} };
+    const generated = client.generate(doc(1), [pack]);
+    await tick();
+    held.release.shift()?.();
+    await generated;
+    const zipped = client.zip(doc(2));
+    await tick();
+    held.release.shift()?.();
+    await zipped;
+    expect(held.requests.map((request) => request.packs)).toEqual([[pack], undefined]);
+    // A queued generate keeps its own packs.
+    const first = client.generate(doc(3), []);
+    const second = client.generate(doc(4), [pack]);
+    await tick();
+    held.release.shift()?.();
+    expect(await first).toBeNull();
+    await tick();
+    held.release.shift()?.();
+    await second;
+    expect(held.requests.slice(2).map((request) => [markerOf(request), request.packs])).toEqual([
+      [3, undefined],
+      [4, [pack]],
+    ]);
+  });
+
   it('ignores an answer whose id it is not waiting for', async () => {
     let listener: ((response: CodegenResponse) => void) | null = null;
     const sent: CodegenRequest[] = [];
