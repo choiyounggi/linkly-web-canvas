@@ -20,7 +20,7 @@ describe('RegistryError', () => {
     expect(new RegistryError('INVALID_PACK', '').message).toBe('INVALID_PACK: ');
   });
 
-  it('lists exactly the five codes from the plan', () => {
+  it('lists exactly the five codes from the plan plus the theme token code', () => {
     expect([...REGISTRY_ERROR_CODES].sort()).toEqual(
       [
         'INVALID_MANIFEST',
@@ -28,6 +28,7 @@ describe('RegistryError', () => {
         'DUPLICATE_PACK',
         'DUPLICATE_COMPONENT',
         'COMPONENT_NOT_FOUND',
+        'INVALID_THEME_TOKEN',
       ].sort(),
     );
   });

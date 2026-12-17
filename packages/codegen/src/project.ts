@@ -1,5 +1,12 @@
-import type { CanvasDocument } from '@linkly/ir';
-import type { ComponentPack, ProviderSpec, Registry } from '@linkly/registry';
+import type { CanvasDocument, PackRef } from '@linkly/ir';
+import {
+  buildTheme,
+  RegistryError,
+  type ComponentPack,
+  type ProviderSpec,
+  type Registry,
+  type ThemeSpec,
+} from '@linkly/registry';
 import { BASE_CSS, StyleError, tokensToCss } from '@linkly/style';
 import { freeName, viteReactAdapter, type FrameworkAdapter, type PageEntry } from './adapter';
 import { CodegenError } from './errors';
@@ -26,9 +33,12 @@ export interface GenerateProjectOptions {
   adapter?: FrameworkAdapter;
 }
 
-/** Where copied pack sources go, and the importPath prefix that points there. */
+/** Where the design files (tokens, base CSS, theme) go. */
 const DESIGN_DIR = 'src/design/';
-const DESIGN_IMPORT = '@/design/';
+const THEME_PATH = `${DESIGN_DIR}theme.ts`;
+/** The importPath prefix that points into the project's `src/` (vite alias and tsconfig paths). */
+const SOURCE_IMPORT = '@/';
+const PACKS_JSON = 'linkly.packs.json';
 /** `/`, or `/`-led segments of URL-safe characters or `:param`s, with no trailing `/`. */
 const ROUTE = /^(?:\/|(?:\/(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9]*))+)$/;
 /** A segment of dots only: browsers resolve `/.` and `/..`, so the page could not be reached. */
@@ -182,7 +192,12 @@ function dependenciesOf(packs: readonly ComponentPack[]): Record<string, string>
   return out;
 }
 
-/** `src/design/<path>` for each used component's source and each used pack's globalCss. */
+/**
+ * The source file keys (paths from the project root) to copy: for each used
+ * component whose importPath is `@/<p>`, the first of `src/<p>.tsx`,
+ * `src/<p>.ts` and `src/<p>/index.tsx` the pack has (an npm importPath has
+ * none to copy); then each used pack's `always` and `globalCss`.
+ */
 function packSourcePaths(
   packs: { pack: ComponentPack }[],
   uses: PackUse[],
@@ -191,22 +206,120 @@ function packSourcePaths(
   const byId = new Map(packs.map(({ pack }) => [pack.id, pack]));
   for (const use of uses) {
     const { importPath, name } = use.manifest;
-    if (!importPath.startsWith(DESIGN_IMPORT)) continue;
+    if (!importPath.startsWith(SOURCE_IMPORT)) continue;
     const pack = byId.get(use.pack) as ComponentPack;
-    const path = `${importPath.slice(DESIGN_IMPORT.length)}.tsx`;
-    if (pack.source === undefined || !Object.hasOwn(pack.source.files, path)) {
+    const base = `src/${importPath.slice(SOURCE_IMPORT.length)}`;
+    const candidates = [`${base}.tsx`, `${base}.ts`, `${base}/index.tsx`];
+    const files = pack.source?.files ?? {};
+    const path = candidates.find((candidate) => Object.hasOwn(files, candidate));
+    if (path === undefined) {
       throw new CodegenError(
         'PACK_SOURCE_MISSING',
-        `node ${use.nodeId} uses ${use.pack}/${name} from ${importPath}, but the pack has no source file ${path}`,
+        `node ${use.nodeId} uses ${use.pack}/${name} from ${importPath}, but the pack has none of the source files ${candidates.join(', ')}`,
         use.nodeId,
       );
     }
     out.push({ pack, path });
   }
   for (const { pack } of packs) {
+    for (const path of pack.source?.always ?? []) out.push({ pack, path });
     for (const path of pack.source?.globalCss ?? []) out.push({ pack, path });
   }
   return out;
+}
+
+/** A pack id as the start of a JS identifier: `@mui/material` → `muiMaterial`. */
+function packIdentifier(id: string): string {
+  const words = id.split(/[^A-Za-z0-9]+/).filter((word) => word !== '');
+  const name = words
+    .map((word, index) =>
+      index === 0
+        ? word.charAt(0).toLowerCase() + word.slice(1)
+        : word.charAt(0).toUpperCase() + word.slice(1),
+    )
+    .join('');
+  return /^[A-Za-z]/.test(name) ? name : `pack${name.charAt(0).toUpperCase()}${name.slice(1)}`;
+}
+
+/**
+ * `src/design/theme.ts` for the used packs that have a theme, and each such
+ * pack's export name (`theme` when there is one, else `<pack>Theme`), or
+ * undefined when no used pack has a theme.
+ */
+async function themeFile(
+  packs: readonly ComponentPack[],
+  tokens: CanvasDocument['tokens'],
+): Promise<{ file: GeneratedFile; names: Map<string, string> } | undefined> {
+  const themed = packs.filter(
+    (pack): pack is ComponentPack & { theme: ThemeSpec } => pack.theme !== undefined,
+  );
+  if (themed.length === 0) return undefined;
+  const taken = new Set<string>();
+  const names = new Map<string, string>();
+  for (const pack of themed) {
+    const name = themed.length === 1 ? 'theme' : freeName(`${packIdentifier(pack.id)}Theme`, taken);
+    taken.add(name);
+    names.set(pack.id, name);
+  }
+  // Factory imports: one local name per import path and export, clear of the theme names.
+  const locals = new Map<string, string>();
+  const byPath = new Map<string, Map<string, string>>();
+  for (const { theme } of themed) {
+    if (theme.factory === undefined) continue;
+    const { importPath, exportName } = theme.factory;
+    const key = `${importPath}\u0000${exportName}`;
+    if (locals.has(key)) continue;
+    const local = freeName(exportName, taken);
+    taken.add(local);
+    locals.set(key, local);
+    const imported = byPath.get(importPath) ?? new Map<string, string>();
+    imported.set(exportName, local);
+    byPath.set(importPath, imported);
+  }
+  const imports = [...byPath]
+    .sort(([a], [b]) => byCodeUnit(a, b))
+    .map(([path, imported]) => {
+      const specifiers = [...imported]
+        .sort(([a], [b]) => byCodeUnit(a, b))
+        .map(([exportName, local]) => (local === exportName ? local : `${exportName} as ${local}`));
+      return `import { ${specifiers.join(', ')} } from ${JSON.stringify(path)};`;
+    });
+  const exports = themed.map(({ id, theme }) => {
+    let value: Record<string, unknown>;
+    try {
+      value = buildTheme(theme, tokens);
+    } catch (error) {
+      if (error instanceof RegistryError) {
+        throw new CodegenError(
+          'INVALID_THEME_TOKEN',
+          `pack ${id}: ${error.message}`,
+          undefined,
+          error,
+        );
+      }
+      throw error;
+    }
+    const json = JSON.stringify(value);
+    const factory =
+      theme.factory && locals.get(`${theme.factory.importPath}\u0000${theme.factory.exportName}`);
+    return `export const ${names.get(id) as string} = ${factory ? `${factory}(${json})` : json};`;
+  });
+  const source = [...imports, ...(imports.length > 0 ? [''] : []), ...exports, ''].join('\n');
+  return {
+    file: await generated(THEME_PATH, await formatTsx(source, 'theme.ts')),
+    names,
+  };
+}
+
+/** `linkly.packs.json`: the pinned packs by id in code-unit order, 2-space indent, final newline. */
+function packsJsonSource(packs: NonNullable<CanvasDocument['packs']>): string {
+  const sorted = Object.keys(packs)
+    .sort(byCodeUnit)
+    .map((id) => {
+      const { version, adapter, sha256, cssSha256 } = packs[id] as PackRef;
+      return [id, { version, adapter, sha256, ...(cssSha256 !== undefined && { cssSha256 }) }];
+    });
+  return `${JSON.stringify({ packs: Object.fromEntries(sorted) }, null, 2)}\n`;
 }
 
 /** A JSON value as a JS expression; throws when `value` is not plain JSON data. */
@@ -235,11 +348,16 @@ function jsonExpression(value: unknown, where: string, seen = new Set<object>())
   throw new CodegenError('INVALID_PROVIDER_PROPS', `${where} is ${kind}, not JSON data`);
 }
 
-/** `src/App.tsx`: the global CSS, the providers (outermost first) and the router or the no-pages notice. */
+/**
+ * `src/App.tsx`: the global CSS, the providers (outermost first; one with a
+ * `themeProp` gets its pack's export of `./design/theme`, named in `themes`)
+ * and the router or the no-pages notice.
+ */
 async function appSource(
   globalCss: string[],
   providers: { pack: string; spec: ProviderSpec }[],
   hasPages: boolean,
+  themes: ReadonlyMap<string, string>,
 ): Promise<string> {
   const taken = new Set(['App', ...(hasPages ? ['RouterProvider', 'router'] : [])]);
   const locals = new Map<string, string>();
@@ -266,6 +384,31 @@ async function appSource(
         .map(([exportName, local]) => (local === exportName ? local : `${exportName} as ${local}`));
       return `import { ${specifiers.join(', ')} } from ${JSON.stringify(path)};`;
     });
+  // Export of ./design/theme → its local name here.
+  const themeLocals = new Map<string, string>();
+  for (const { pack, spec } of providers) {
+    if (spec.themeProp === undefined) continue;
+    const exported = themes.get(pack);
+    if (exported === undefined) {
+      throw new CodegenError(
+        'INVALID_PROVIDER_PROPS',
+        `pack ${pack} provider ${spec.exportName} takes the theme in ${spec.themeProp}, but the pack has no theme`,
+      );
+    }
+    if (themeLocals.has(exported)) continue;
+    const local = freeName(exported, taken);
+    taken.add(local);
+    themeLocals.set(exported, local);
+  }
+  const themeImport =
+    themeLocals.size === 0
+      ? []
+      : [
+          `import { ${[...themeLocals]
+            .sort(([a], [b]) => byCodeUnit(a, b))
+            .map(([exported, local]) => (local === exported ? local : `${exported} as ${local}`))
+            .join(', ')} } from './design/theme';`,
+        ];
 
   let body = hasPages
     ? '<RouterProvider router={router} />'
@@ -282,12 +425,17 @@ async function appSource(
       }
       return ` ${name}={${jsonExpression(value, where)}}`;
     });
+    if (spec.themeProp !== undefined) {
+      const themeLocal = themeLocals.get(themes.get(pack) as string) as string;
+      attrs.push(` ${spec.themeProp}={${themeLocal}}`);
+    }
     body = `<${local}${attrs.join('')}>${body}</${local}>`;
   }
   const source = [
     ...globalCss.map((path) => `import ${JSON.stringify(path)};`),
     ...(hasPages ? ["import { RouterProvider } from 'react-router/dom';"] : []),
     ...providerImports,
+    ...themeImport,
     ...(hasPages ? ["import { router } from './routes';"] : []),
     '',
     'export function App() {',
@@ -302,7 +450,9 @@ async function appSource(
  * The whole document as a Vite + React project: every page (see
  * generatePage; a local component's files once, however many pages use
  * it), `src/design/tokens.css` and `base.css`, the sources of the
- * pack components the pages use and their packs' global CSS, `src/routes.tsx`
+ * pack components the pages use and their packs' `always` files and global
+ * CSS, `src/design/theme.ts` (when a used pack has a theme),
+ * `linkly.packs.json` (when the document pins packs), `src/routes.tsx`
  * (from the adapter), `src/App.tsx`, the developer files `index.html`,
  * `src/main.tsx`, `vite.config.ts` and `tsconfig.json`, and `package.json`.
  * Expects a document that passes `parseDocument`. The same document and
@@ -351,10 +501,26 @@ export async function generateProject(
       );
     }
     copied.set(path.toLowerCase(), { pack: pack.id, path });
-    files.push(await generated(`${DESIGN_DIR}${path}`, pack.source?.files[path] as string));
+    const content = pack.source?.files[path] as string;
+    // JSON takes no header comment: a pack's components.json is the developer's once written.
+    files.push(
+      path.endsWith('.json')
+        ? { path, content, kind: 'developer' }
+        : await generated(path, content),
+    );
+  }
+
+  const theme = await themeFile(
+    packs.map(({ pack }) => pack),
+    doc.tokens,
+  );
+  if (theme !== undefined) files.push(theme.file);
+  if (doc.packs !== undefined && Object.keys(doc.packs).length > 0) {
+    files.push({ path: PACKS_JSON, content: packsJsonSource(doc.packs), kind: 'replaced' });
   }
 
   files.push(await adapter.emitRoutes(entries));
+  // globalCss keys are .css files, which only src/ holds: imported from src/App.tsx.
   const globalCss = packs.flatMap(({ pack }) => pack.source?.globalCss ?? []);
   const providers = packs.flatMap(({ pack }) =>
     (pack.providers ?? []).map((spec) => ({ pack: pack.id, spec })),
@@ -366,10 +532,11 @@ export async function generateProject(
         [
           './design/base.css',
           './design/tokens.css',
-          ...globalCss.map((path) => `./design/${path}`),
+          ...globalCss.map((path) => `./${path.slice('src/'.length)}`),
         ],
         providers,
         entries.length > 0,
+        theme?.names ?? new Map(),
       ),
     ),
   );

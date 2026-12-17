@@ -14,7 +14,7 @@ export interface CodegenRequest {
 export interface CodeFile {
   path: string;
   content: string;
-  kind: 'generated' | 'developer' | 'merged';
+  kind: 'generated' | 'developer' | 'merged' | 'replaced';
 }
 
 export interface CodegenFailure {

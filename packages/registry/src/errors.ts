@@ -4,6 +4,7 @@ export const REGISTRY_ERROR_CODES = [
   'DUPLICATE_PACK',
   'DUPLICATE_COMPONENT',
   'COMPONENT_NOT_FOUND',
+  'INVALID_THEME_TOKEN',
 ] as const;
 
 export type RegistryErrorCode = (typeof REGISTRY_ERROR_CODES)[number];

@@ -1,4 +1,4 @@
-import { isValidEventName, sizeSchema } from '@linkly/ir';
+import { isExactVersion, isValidEventName, isValidTokenName, sizeSchema } from '@linkly/ir';
 import { z } from 'zod';
 import type {
   ComponentManifest,
@@ -9,7 +9,8 @@ import type {
   ProviderSpec,
   SlotSpec,
   StyleTarget,
-  ThemeBridge,
+  ThemeSpec,
+  ThemeValueType,
 } from './types';
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
@@ -17,9 +18,6 @@ const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 // JSX attribute names such as `data-testid` and `aria-label`.
 const PROVIDER_PROP_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-// https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
 
 const text = z.string().min(1);
 const notBlank = z.string().regex(/\S/, 'must not be blank');
@@ -203,30 +201,101 @@ export const componentManifestSchema: z.ZodType<ComponentManifest> = z
     }
   });
 
-const providerSchema: z.ZodType<ProviderSpec> = z.strictObject({
-  importPath: notBlank,
-  exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
-  props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
-});
+const providerSchema: z.ZodType<ProviderSpec> = z
+  .strictObject({
+    importPath: notBlank,
+    exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
+    props: keyedRecord(providerPropKeySchema, z.unknown()).exactOptional(),
+    themeProp: propNameSchema
+      .refine((name) => name !== 'children', 'children is where the app goes')
+      .exactOptional(),
+  })
+  .superRefine((provider, ctx) => {
+    if (
+      provider.themeProp !== undefined &&
+      Object.hasOwn(provider.props ?? {}, provider.themeProp)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['themeProp'],
+        message: `${JSON.stringify(provider.themeProp)} is also a key of props`,
+      });
+    }
+  });
 
-// A path under the generated project's src/design/: no leading slash, no `.` or `..` segment.
-const SOURCE_PATH = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*\.(tsx|ts|css)$/;
+const THEME_PATH_MAX = 6;
+
+/** A dot path into a theme object: 1 to 6 JS identifiers, none a reserved name. */
+const themePathSchema = z.string().refine((path) => {
+  const parts = path.split('.');
+  return (
+    parts.length <= THEME_PATH_MAX &&
+    parts.every((part) => IDENTIFIER.test(part) && !FORBIDDEN_NAMES.has(part))
+  );
+}, `must be 1 to ${THEME_PATH_MAX} JS identifiers joined by dots`);
+
+export const themeSpecSchema: z.ZodType<ThemeSpec> = z
+  .strictObject({
+    factory: z
+      .strictObject({
+        importPath: notBlank,
+        exportName: z.string().regex(IDENTIFIER, 'must be a JS identifier'),
+      })
+      .exactOptional(),
+    map: keyedRecord(
+      themePathSchema,
+      z.strictObject({
+        token: z.string().refine(isValidTokenName, 'must be a design token name'),
+        type: z.enum(['color', 'number', 'string']) satisfies z.ZodType<ThemeValueType>,
+      }),
+    ),
+  })
+  .superRefine((spec, ctx) => {
+    // `a.b` and `a.b.c` cannot both be set: one is a value, the other needs an object there.
+    const paths = Object.keys(spec.map);
+    for (const path of paths) {
+      const inner = paths.find((other) => other.startsWith(`${path}.`));
+      if (inner !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['map', path],
+          message: `${JSON.stringify(path)} is the start of ${JSON.stringify(inner)}`,
+        });
+      }
+    }
+  });
+
+/** Files a pack may put at the generated project's root. */
+const ROOT_SOURCE_FILES = new Set(['components.json', 'postcss.config.mjs']);
+// A path under the generated project's src/: no `.` or `..` segment.
+const SOURCE_PATH = /^src\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*\.(tsx|ts|css)$/;
+
+const isSourcePath = (path: string): boolean =>
+  ROOT_SOURCE_FILES.has(path) ||
+  (SOURCE_PATH.test(path) && path.split('/').every((part) => part !== '.' && part !== '..'));
 
 const packSourceSchema: z.ZodType<PackSource> = z
   .strictObject({
     files: keyedRecord(z.string(), text),
+    always: z.array(z.string()).exactOptional(),
     globalCss: z.array(z.string()).exactOptional(),
   })
   .superRefine((source, ctx) => {
     for (const path of Object.keys(source.files)) {
-      if (
-        !SOURCE_PATH.test(path) ||
-        path.split('/').some((part) => part === '.' || part === '..')
-      ) {
+      if (!isSourcePath(path)) {
         ctx.addIssue({
           code: 'custom',
           path: ['files', path],
-          message: `${JSON.stringify(path)} is not a relative .tsx, .ts or .css path`,
+          message: `${JSON.stringify(path)} is not a src/ .tsx, .ts or .css path, components.json or postcss.config.mjs`,
+        });
+      }
+    }
+    for (const [index, path] of (source.always ?? []).entries()) {
+      if (!Object.hasOwn(source.files, path)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['always', index],
+          message: `${JSON.stringify(path)} is not in files`,
         });
       }
     }
@@ -265,22 +334,41 @@ const packSourceSchema: z.ZodType<PackSource> = z
     }
   });
 
-const themeBridgeSchema = z.custom<ThemeBridge>(
-  (value) => typeof value === 'function',
-  'must be a function',
-);
+const EXACT_VERSION_TEXT = 'is not an exact version such as 1.2.3 (no range or tag)';
 
-export const componentPackSchema: z.ZodType<ComponentPack> = z.strictObject({
-  id: z.string().regex(/^\S+$/, 'must be non-empty without spaces'),
-  version: z.string().regex(SEMVER, 'must be a semver version'),
-  components: z.array(
-    z.strictObject({ component: z.unknown(), manifest: componentManifestSchema }),
-  ),
-  providers: z.array(providerSchema).exactOptional(),
-  dependencies: keyedRecord(text, text),
-  themeBridge: themeBridgeSchema.exactOptional(),
-  source: packSourceSchema.exactOptional(),
-});
+export const componentPackSchema: z.ZodType<ComponentPack> = z
+  .strictObject({
+    id: z.string().regex(/^\S+$/, 'must be non-empty without spaces'),
+    version: z.string().refine(isExactVersion, EXACT_VERSION_TEXT),
+    components: z.array(
+      z.strictObject({ component: z.unknown(), manifest: componentManifestSchema }),
+    ),
+    providers: z.array(providerSchema).exactOptional(),
+    dependencies: keyedRecord(text, text),
+    theme: themeSpecSchema.exactOptional(),
+    source: packSourceSchema.exactOptional(),
+  })
+  .superRefine((pack, ctx) => {
+    for (const [name, version] of Object.entries(pack.dependencies)) {
+      if (!isExactVersion(version)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['dependencies', name],
+          message: `${name} ${JSON.stringify(version)} ${EXACT_VERSION_TEXT}`,
+        });
+      }
+    }
+    if (pack.theme !== undefined) return;
+    for (const [index, provider] of (pack.providers ?? []).entries()) {
+      if (provider.themeProp !== undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['providers', index, 'themeProp'],
+          message: 'the pack has no theme to pass',
+        });
+      }
+    }
+  });
 
 /** `props.size.default: "xl" is not one of the options` — every issue, `; `-separated. */
 export function formatIssues(error: z.ZodError): string {

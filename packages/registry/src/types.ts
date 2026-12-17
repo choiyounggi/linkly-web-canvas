@@ -2,7 +2,7 @@
 // generator read only these. schema.ts holds the matching zod schemas and
 // fails typecheck when the two drift apart.
 
-import type { Size, TokenValue } from '@linkly/ir';
+import type { Size } from '@linkly/ir';
 
 interface PropSpecBase {
   label?: string;
@@ -115,37 +115,70 @@ export interface RegisteredComponent<C = unknown> {
 export interface ProviderSpec {
   importPath: string;
   exportName: string;
-  /** Keys match `^[A-Za-z_][A-Za-z0-9_-]*$` (e.g. `data-testid`), not `__proto__`, `constructor`, `prototype`. */
+  /** Keys match `^[A-Za-z_][A-Za-z0-9_-]*$` (e.g. `data-testid`), not `__proto__`, `constructor`, `prototype`. JSON values only. */
   props?: Record<string, unknown>;
+  /**
+   * The prop that gets the pack's theme object (`theme` for MUI's
+   * ThemeProvider). A JS identifier, not `children` and not a key of `props`;
+   * the pack must have `theme`.
+   */
+  themeProp?: string;
+}
+
+/** The kind of design token a theme field takes. */
+export type ThemeValueType = 'color' | 'number' | 'string';
+
+/**
+ * How design tokens become the library's theme object, as data (it crosses
+ * iframe and worker boundaries). See `buildTheme`.
+ */
+export interface ThemeSpec {
+  /**
+   * The function the generated `src/design/theme.ts` passes the built object
+   * to (MUI `createTheme` from `@mui/material/styles`). Without it the object
+   * itself is the theme.
+   */
+  factory?: { importPath: string; exportName: string };
+  /**
+   * A dot path inside the theme object (`palette.primary.main`: 1 to 6 JS
+   * identifiers, no path the start of another) → the design token whose value
+   * goes there and the kind of token the field takes.
+   */
+  map: Record<string, { token: string; type: ThemeValueType }>;
 }
 
 /**
- * Source files the generated project copies under `src/design/`. Keys are
- * paths relative to that folder (`components/Button.tsx`, `ui-kit.css`),
- * values the file contents. Only the files of components a document uses are
- * copied, plus `globalCss`, which the app root imports. npm library packs
- * have no source and use `dependencies` only.
+ * Source files the generated project copies. Keys are paths from the
+ * generated project's root (`src/design/components/Button.tsx`,
+ * `src/lib/utils.ts`, `components.json`), values the file contents. A used
+ * component whose importPath is `@/<p>` gets `src/<p>.tsx`, `src/<p>.ts` or
+ * `src/<p>/index.tsx` (the first one present); `always` and `globalCss` are
+ * copied whenever the pack is used. npm library packs have no source and use
+ * `dependencies` only.
  */
 export interface PackSource {
-  /** Keys: `.tsx`, `.ts` or `.css` paths with no `.`/`..` segment and no leading `/`. Values are not empty. */
+  /**
+   * Keys: `src/…` `.tsx`, `.ts` or `.css` paths with no `.`/`..` segment, or
+   * one of the root files `components.json` and `postcss.config.mjs`. Values are not empty.
+   */
   files: Record<string, string>;
+  /** Keys of `files` copied whenever the pack is used (`src/lib/utils.ts`, `components.json`). */
+  always?: string[];
   /** `.css` keys of `files`, imported by the app root in this order. */
   globalCss?: string[];
 }
 
-export type ThemeBridge = (tokens: Record<string, TokenValue>) => Record<string, unknown>;
-
 export interface ComponentPack<C = unknown> {
   /** e.g. `@linkly/ui-kit`, `project`, `mui`. */
   id: string;
-  /** A semver version, e.g. `1.2.0`. */
+  /** An exact version, e.g. `1.2.0` or `1.0.0-beta.1` (isExactVersion). */
   version: string;
   components: RegisteredComponent<C>[];
   providers?: ProviderSpec[];
-  /** Added to the generated project's package.json. */
+  /** Added to the generated project's package.json; every value an exact version. */
   dependencies: Record<string, string>;
-  /** Turns design tokens into the library's theme object. */
-  themeBridge?: ThemeBridge;
+  /** Turns design tokens into the library's theme object (see `buildTheme`). */
+  theme?: ThemeSpec;
   /** Component sources copied into the generated project. */
   source?: PackSource;
 }

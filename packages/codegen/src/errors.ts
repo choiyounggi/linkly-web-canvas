@@ -20,6 +20,7 @@ export const CODEGEN_ERROR_CODES = [
   'COMPONENT_NAME_COLLISION',
   'UNSUPPORTED_IN_COMPONENT',
   'INVALID_SAMPLE',
+  'INVALID_THEME_TOKEN',
 ] as const;
 
 export type CodegenErrorCode = (typeof CODEGEN_ERROR_CODES)[number];
