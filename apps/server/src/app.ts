@@ -9,6 +9,9 @@ import { registerPackRoutes } from './packs/routes';
 import { InMemoryProjectRepository } from './projects/memory-repository';
 import type { ProjectRepository } from './projects/repository';
 import { registerProjectRoutes } from './projects/routes';
+import type { SourceLimits } from './sources/extract';
+import { DiskProjectFiles, type ProjectFiles } from './sources/project-files';
+import { registerSourceRoutes } from './sources/routes';
 
 /** Largest accepted request body; bigger ones get 413. */
 export const BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -29,6 +32,10 @@ export interface BuildAppOptions {
   packStorage?: PackStorage;
   /** Absent: pack builds are disabled (503). Closed when the app closes. */
   packQueue?: PackBuildQueue;
+  /** Defaults to disk storage in apps/server/.data/projects. */
+  projectFiles?: ProjectFiles;
+  /** Source upload limits. Defaults to DEFAULT_SOURCE_LIMITS. */
+  sourceLimits?: SourceLimits;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -56,6 +63,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     adapters: options.packAdapters ?? PACK_ADAPTERS,
     storage: options.packStorage ?? new DiskPackStorage(path.join(SERVER_DATA_DIR, 'packs')),
     queue: options.packQueue,
+  });
+  registerSourceRoutes(app, {
+    repository,
+    files: options.projectFiles ?? new DiskProjectFiles(path.join(SERVER_DATA_DIR, 'projects')),
+    ...(options.sourceLimits === undefined ? {} : { limits: options.sourceLimits }),
   });
 
   return app;

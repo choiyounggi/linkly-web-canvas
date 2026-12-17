@@ -87,7 +87,8 @@ export const SERVER_DATA_DIR = path.resolve(
 );
 
 /**
- * Parses a folder setting (LINKLY_PACK_STORAGE_DIR, LINKLY_PACK_WORK_DIR).
+ * Parses a folder setting (LINKLY_PACK_STORAGE_DIR, LINKLY_PACK_WORK_DIR,
+ * LINKLY_PROJECT_FILES_DIR).
  * Missing or blank → `fallback`; anything else must be an absolute path.
  */
 export function parseDirectory(name: string, value: string | undefined, fallback: string): string {

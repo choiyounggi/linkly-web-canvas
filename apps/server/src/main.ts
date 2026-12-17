@@ -16,6 +16,7 @@ import { BullPackBuildQueue, startPackBuildWorker } from './packs/queue';
 import { InMemoryProjectRepository } from './projects/memory-repository';
 import { PostgresProjectRepository } from './projects/postgres-repository';
 import type { ProjectRepository } from './projects/repository';
+import { DiskProjectFiles } from './sources/project-files';
 
 const port = parsePort(process.env['PORT']);
 const host = parseHost(process.env['HOST']);
@@ -30,6 +31,12 @@ const packWorkDir = parseDirectory(
   'LINKLY_PACK_WORK_DIR',
   process.env['LINKLY_PACK_WORK_DIR'],
   path.join(SERVER_DATA_DIR, 'pack-work'),
+);
+
+const projectFilesDir = parseDirectory(
+  'LINKLY_PROJECT_FILES_DIR',
+  process.env['LINKLY_PROJECT_FILES_DIR'],
+  path.join(SERVER_DATA_DIR, 'projects'),
 );
 
 let repository: ProjectRepository;
@@ -52,6 +59,7 @@ const app = buildApp({
   logger: true,
   repository,
   packStorage,
+  projectFiles: new DiskProjectFiles(projectFilesDir),
   ...(packQueue === undefined ? {} : { packQueue }),
 });
 if (databaseUrl === undefined) {
