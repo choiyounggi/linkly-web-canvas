@@ -3,6 +3,25 @@ export interface PaletteEntry {
   id: string;
   name: string;
   category: string;
+  /** The id of the pack it comes from; absent for the layout presets and the built-in UI kit. */
+  pack?: string;
+}
+
+/** The pack a project's own components are built into (컴포넌트 등록). */
+export const PROJECT_PACK_ID = 'project';
+export const PROJECT_PACK_NAME = '프로젝트';
+
+/**
+ * The name a palette item shows for its pack: 프로젝트 for `project`, else the
+ * adapter's label from `GET /api/packs/adapters`, else the id itself.
+ */
+export function packDisplayName(
+  packId: string,
+  adapters: readonly { id: string; label: string }[],
+): string {
+  if (packId === PROJECT_PACK_ID) return PROJECT_PACK_NAME;
+  const label = adapters.find((adapter) => adapter.id === packId)?.label.trim();
+  return label === undefined || label === '' ? packId : label;
 }
 
 /**

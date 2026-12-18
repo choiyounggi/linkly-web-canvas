@@ -138,6 +138,14 @@
   text-align: left;
 }
 
+/* A pack component: its pack's name under its own. */
+.packItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
 .itemName {
   max-width: 100%;
   overflow: hidden;

@@ -1,6 +1,7 @@
 import { useDraggable } from '@dnd-kit/core';
 import { findInstances } from '@linkly/ir';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useStore } from 'zustand';
 import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { getPackAdder } from '../packs/packAdder';
@@ -8,7 +9,13 @@ import { PackAddPanel } from '../packs/PackAddPanel';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { PackAlerts } from './PackAlerts';
-import { filterPalette, type PaletteEntry, type PaletteSource } from './paletteSource';
+import {
+  filterPalette,
+  packDisplayName,
+  PROJECT_PACK_ID,
+  type PaletteEntry,
+  type PaletteSource,
+} from './paletteSource';
 import styles from './Palette.module.css';
 
 export const PALETTE_QUERY_MAX_LENGTH = 64;
@@ -35,6 +42,7 @@ function PaletteItem({
   actions,
   blockedReason,
   detail,
+  packName,
 }: {
   entry: PaletteEntry;
   actions?: PaletteActions;
@@ -42,6 +50,8 @@ function PaletteItem({
   blockedReason?: string | undefined;
   /** A second line under the name. */
   detail?: string;
+  /** The pack it comes from, shown small under the name and added to its name: "Button (MUI)". */
+  packName?: string | undefined;
 }) {
   const enabled = (actions?.canCreate(entry.id) ?? false) && blockedReason === undefined;
   const data: PaletteDragData = { entryId: entry.id, name: entry.name };
@@ -54,7 +64,8 @@ function PaletteItem({
     <button
       ref={setNodeRef}
       type="button"
-      className={styles.item}
+      className={packName === undefined ? styles.item : `${styles.item} ${styles.packItem}`}
+      aria-label={packName === undefined ? undefined : `${entry.name} (${packName})`}
       data-testid="palette-item"
       data-entry-id={entry.id}
       data-entry-category={entry.category}
@@ -71,12 +82,12 @@ function PaletteItem({
         if (enabled) actions?.insert(entry.id);
       }}
     >
-      {detail === undefined ? (
+      {detail === undefined && packName === undefined ? (
         entry.name
       ) : (
         <>
           <span className={styles.itemName}>{entry.name}</span>
-          <span className={styles.itemDetail}>{detail}</span>
+          <span className={styles.itemDetail}>{detail ?? packName}</span>
         </>
       )}
     </button>
@@ -175,6 +186,15 @@ export function Palette({
   const packAdder = useMemo(() => getPackAdder(editor), [editor]);
   const [packsOpen, setPacksOpen] = useState(false);
   const packButtonRef = useRef<HTMLButtonElement>(null);
+  const adapters = useStore(packAdder.store, (state) => state.list.adapters);
+  const listStatus = useStore(packAdder.store, (state) => state.list.status);
+  // An adapter-built pack shows its adapter's label, which only the adapter list has.
+  const needsAdapterLabels = entries.some(
+    (entry) => entry.pack !== undefined && entry.pack !== PROJECT_PACK_ID,
+  );
+  useEffect(() => {
+    if (needsAdapterLabels && listStatus === 'idle') void packAdder.loadAdapters();
+  }, [needsAdapterLabels, listStatus, packAdder]);
 
   return (
     <div className={styles.palette}>
@@ -244,7 +264,13 @@ export function Palette({
               <ul className={styles.items}>
                 {group.entries.map((entry) => (
                   <li key={entry.id}>
-                    <PaletteItem entry={entry} {...(actions !== undefined && { actions })} />
+                    <PaletteItem
+                      entry={entry}
+                      {...(actions !== undefined && { actions })}
+                      packName={
+                        entry.pack === undefined ? undefined : packDisplayName(entry.pack, adapters)
+                      }
+                    />
                   </li>
                 ))}
               </ul>

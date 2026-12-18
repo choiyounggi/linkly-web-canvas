@@ -1,4 +1,5 @@
 import type { PaletteEntry as RuntimePaletteEntry } from '@linkly/canvas-runtime/protocol';
+import { BUILTIN_PACK_ID } from '@linkly/ir';
 import { useMemo } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore as defaultCanvasStore, type CanvasStore } from '../canvas/canvasStore';
@@ -24,6 +25,7 @@ export function createRuntimePaletteSource(
       id: `${entry.pack}/${entry.name}`,
       name: entry.name,
       category: entry.category,
+      ...(entry.pack !== BUILTIN_PACK_ID && { pack: entry.pack }),
     })),
   ];
   return { list: () => entries.map((entry) => ({ ...entry })) };
