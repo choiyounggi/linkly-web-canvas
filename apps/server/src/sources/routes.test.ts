@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { discover } from '@linkly/importer';
@@ -199,6 +199,17 @@ describe('source routes', () => {
     });
 
     it.each([
+      ['differ only in case', ['A.tsx', 'a.tsx']],
+      ['make a file and a folder of one name, by case', ['Readme', 'readme/x']],
+      ['differ only in NFC/NFD form', ['\u00e9.tsx', 'e\u0301.tsx']],
+    ])('refuses two names that %s with 400 INVALID_ZIP before writing', async (_label, names) => {
+      const res = await upload(rawZip(names.map((name) => ({ name, data: 'x' }))));
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toEqual({ error: 'INVALID_ZIP', entry: names[1] });
+      await expectNothingWritten();
+    });
+
+    it.each([
       ['total', { totalBytes: 15 }, { a: 'x'.repeat(10), b: 'x'.repeat(10) }],
       ['entries', { entries: 2 }, { a: '1', b: '2', c: '3' }],
       ['file', { fileBytes: 5 }, { a: '1', b: 'x'.repeat(6) }],
@@ -341,6 +352,15 @@ describe('source routes', () => {
       const res = await app.inject(`/projects/${projectId}/sources`);
       expect(res.statusCode).toBe(200);
       expect(res.json()).toEqual({ sources: ['alpha', 'zeta'] });
+    });
+
+    it('lists only folders whose names are valid source names', async () => {
+      const vendor = path.join(projectFiles.root(projectId), 'src', 'vendor');
+      await mkdir(path.join(vendor, 'Bad.Name'), { recursive: true });
+      await mkdir(path.join(vendor, 'good'));
+      const res = await app.inject(`/projects/${projectId}/sources`);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({ sources: ['good'] });
     });
 
     it('discovers a stored source again with the upload response shape', async () => {

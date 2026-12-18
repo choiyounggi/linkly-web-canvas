@@ -197,10 +197,33 @@ describe('extractZip', () => {
     expect(await rejection(bytes)).toEqual({ error: 'INVALID_ZIP', entry: 'a.ts' });
   });
 
-  it('refuses a path used twice, or as a file and a folder', async () => {
+  it('refuses a path used twice, or as a file and a folder, naming the second entry', async () => {
     const twice = rawZip([{ name: 'a.ts' }, { name: 'a.ts' }]);
     expect(await rejection(twice)).toEqual({ error: 'INVALID_ZIP', entry: 'a.ts' });
-    const both = rawZip([{ name: 'a' }, { name: 'a/b.ts' }]);
-    expect(await rejection(both)).toEqual({ error: 'INVALID_ZIP', entry: 'a' });
+    const fileFirst = rawZip([{ name: 'a' }, { name: 'a/b.ts' }]);
+    expect(await rejection(fileFirst)).toEqual({ error: 'INVALID_ZIP', entry: 'a/b.ts' });
+    const folderFirst = rawZip([{ name: 'a/b.ts' }, { name: 'a' }]);
+    expect(await rejection(folderFirst)).toEqual({ error: 'INVALID_ZIP', entry: 'a' });
+    const folderEntry = rawZip([{ name: 'a/' }, { name: 'a' }]);
+    expect(await rejection(folderEntry)).toEqual({ error: 'INVALID_ZIP', entry: 'a' });
+    expect(await listTree(dest)).toEqual([]);
+  });
+
+  it('keeps names that differ by more than case and normalization, as written', async () => {
+    const bytes = rawZip([
+      { name: 'Kit/A', data: '1' },
+      { name: 'Kit/B.tsx', data: '2' },
+      { name: 'Kit/a/', data: '' },
+      { name: 'other/a.tsx', data: '3' },
+    ]);
+    // On a case-insensitive disk the file `Kit/A` and the folder `Kit/a/` would clash.
+    expect(await rejection(bytes)).toEqual({ error: 'INVALID_ZIP', entry: 'Kit/a/' });
+    const fine = rawZip([
+      { name: 'Kit/A.tsx', data: '1' },
+      { name: 'Kit/B.tsx', data: '2' },
+      { name: 'other/a.tsx', data: '3' },
+    ]);
+    expect(await extractZip(fine, dest)).toEqual({ files: 3 });
+    expect(await listTree(dest)).toEqual(['Kit', 'Kit/A.tsx', 'Kit/B.tsx', 'other', 'other/a.tsx']);
   });
 });

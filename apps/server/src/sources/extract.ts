@@ -89,6 +89,8 @@ const isIgnored = (segments: readonly string[], isDirectory: boolean): boolean =
 
 interface Planned {
   entry: Entry;
+  /** The entry's name in the zip, as written. */
+  name: string;
   /** Segments below the destination, after the shared top folder is stripped. */
   segments: string[];
   isDirectory: boolean;
@@ -125,7 +127,7 @@ function plan(entries: readonly Entry[], dest: string): Planned[] {
     const isDirectory = name.endsWith('/');
     const segments = normalized === '.' ? [] : normalized.split('/');
     if (segments.length === 0 || isIgnored(segments, isDirectory)) continue;
-    kept.push({ entry, segments, isDirectory });
+    kept.push({ entry, name, segments, isDirectory });
   }
 
   const top = kept[0]?.segments[0];
@@ -142,21 +144,30 @@ function plan(entries: readonly Entry[], dest: string): Planned[] {
         .filter((item) => item.segments.length > 0)
     : kept;
 
-  // A path used twice, or as both a file and a folder, cannot be written as one tree.
+  // A path used twice, or as both a file and a folder, cannot be written as one
+  // tree. Keys ignore case and Unicode normalization (NFC vs NFD), as a
+  // case-insensitive disk such as default APFS does; names on disk stay as written.
   const files = new Set<string>();
   const folders = new Set<string>();
   for (const item of planned) {
-    const key = item.segments.join('/');
-    for (let i = 1; i < item.segments.length; i++) folders.add(item.segments.slice(0, i).join('/'));
+    const keys = item.segments.map((_, i) => pathKey(item.segments.slice(0, i + 1)));
+    const key = keys[keys.length - 1] ?? '';
+    const parents = keys.slice(0, -1);
+    const clash =
+      parents.some((parent) => files.has(parent)) ||
+      files.has(key) ||
+      (!item.isDirectory && folders.has(key));
+    if (clash) throw new ZipRejected({ error: 'INVALID_ZIP', entry: item.name });
+    for (const parent of parents) folders.add(parent);
     if (item.isDirectory) folders.add(key);
-    else if (files.has(key)) throw new ZipRejected({ error: 'INVALID_ZIP', entry: key });
     else files.add(key);
-  }
-  for (const file of files) {
-    if (folders.has(file)) throw new ZipRejected({ error: 'INVALID_ZIP', entry: file });
   }
   return planned;
 }
+
+/** Comparison key of a path: NFC, lower case. */
+const pathKey = (segments: readonly string[]): string =>
+  segments.join('/').normalize('NFC').toLowerCase();
 
 /**
  * Extracts `bytes` (a zip) into `dest`, an existing empty folder, and returns
