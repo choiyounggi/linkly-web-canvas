@@ -6,6 +6,7 @@ export {
   componentManifestSchema,
   componentNameSchema,
   componentPackSchema,
+  isSourcePath as isPackSourcePath,
   propNameSchema,
   propSpecSchema,
   themeSpecSchema,

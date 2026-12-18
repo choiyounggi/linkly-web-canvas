@@ -21,4 +21,11 @@ describe('@linkly/importer entry', () => {
   it('exports discover', () => {
     expect(typeof entry.discover).toBe('function');
   });
+
+  it('exports collectSources and its error class (T4.4a)', () => {
+    expect(typeof entry.collectSources).toBe('function');
+    expect(
+      new entry.SourceCollectError('UNKNOWN_DEPENDENCY', { file: 'a.ts', package: 'x' }),
+    ).toBeInstanceOf(Error);
+  });
 });

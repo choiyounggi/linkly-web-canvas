@@ -7,6 +7,19 @@ export const BUILDER_IMAGE = 'node:24.21.0-slim';
 /** A build still running after this is killed and fails. */
 export const BUILD_TIMEOUT_MS = 5 * 60 * 1000;
 
+/** A version resolution (`npm install --package-lock-only`) still running after this fails. */
+export const RESOLVE_TIMEOUT_MS = 2 * 60 * 1000;
+
+/** The container command that turns ranges into exact versions in package-lock.json. */
+export const RESOLVE_COMMAND = [
+  'npm',
+  'install',
+  '--package-lock-only',
+  '--ignore-scripts',
+  '--no-audit',
+  '--no-fund',
+] as const;
+
 /** Container output kept for the log: the last 200 KB. */
 export const OUTPUT_LIMIT_BYTES = 200 * 1024;
 
