@@ -32,6 +32,7 @@ import {
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CanvasArea } from './CanvasArea';
 import { EditingAllowedContext, isEditingAllowed } from './editingAllowed';
+import { ProjectIdContext } from './projectId';
 import { installKeymap } from './keymap';
 import { LeftPanel, type LeftPanelHandle } from './LeftPanel';
 import { RightPanel } from './RightPanel';
@@ -143,43 +144,45 @@ export function EditorShell({
 
   return (
     <EditingAllowedContext value={editingAllowed}>
-      <CanvasDndProvider>
-        <div className={styles.shell} data-testid="editor-shell">
-          <TopBar
-            breakpoint={breakpoint}
-            onBreakpointChange={setBreakpoint}
-            status={
-              save !== null &&
-              persistence !== undefined && (
-                <SaveStatus
-                  state={save}
-                  onReload={() => void persistence.reload()}
-                  onRetry={() => persistence.retry()}
-                />
-              )
-            }
-            message={save !== null && <SaveMessages state={save} />}
-            actions={<ZipExportButton client={codegenClient} />}
-          />
-          <div className={styles.body}>
-            <LeftPanel
-              ref={leftPanel}
-              paletteSource={paletteSource ?? runtimePaletteSource}
-              paletteActions={paletteActions}
+      <ProjectIdContext value={save?.projectId ?? null}>
+        <CanvasDndProvider>
+          <div className={styles.shell} data-testid="editor-shell">
+            <TopBar
+              breakpoint={breakpoint}
+              onBreakpointChange={setBreakpoint}
+              status={
+                save !== null &&
+                persistence !== undefined && (
+                  <SaveStatus
+                    state={save}
+                    onReload={() => void persistence.reload()}
+                    onRetry={() => persistence.retry()}
+                  />
+                )
+              }
+              message={save !== null && <SaveMessages state={save} />}
+              actions={<ZipExportButton client={codegenClient} />}
             />
-            {save === null || save.phase === 'ready' ? (
-              <CanvasArea breakpoint={breakpoint} controller={controller} />
-            ) : (
-              <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
-            )}
-            <RightPanel
-              codegenClient={codegenClient}
-              codeBlocked={save === null || save.phase === 'ready' ? null : save.phase}
-            />
+            <div className={styles.body}>
+              <LeftPanel
+                ref={leftPanel}
+                paletteSource={paletteSource ?? runtimePaletteSource}
+                paletteActions={paletteActions}
+              />
+              {save === null || save.phase === 'ready' ? (
+                <CanvasArea breakpoint={breakpoint} controller={controller} />
+              ) : (
+                <CanvasLoadState phase={save.phase} onRetry={() => void persistence?.start()} />
+              )}
+              <RightPanel
+                codegenClient={codegenClient}
+                codeBlocked={save === null || save.phase === 'ready' ? null : save.phase}
+              />
+            </div>
+            <ExtractComponentDialog />
           </div>
-          <ExtractComponentDialog />
-        </div>
-      </CanvasDndProvider>
+        </CanvasDndProvider>
+      </ProjectIdContext>
     </EditingAllowedContext>
   );
 }

@@ -8,7 +8,7 @@ import {
 } from '../canvas/canvasStore';
 import { isContainer } from '../canvas/geometry';
 import { createRuntimeBridge } from '../canvas/runtimeBridge';
-import { canvasRuntimeUrl, newNonce } from '../canvas/runtimeUrl';
+import { newRuntimeFrame } from '../canvas/runtimeUrl';
 import { useCanvasController, type CanvasController } from '../canvas/useCanvasController';
 import {
   effectiveZoom,
@@ -54,13 +54,6 @@ export function visibleFrameArea(
     width: right - left,
     height: bottom - top,
   };
-}
-
-/** Every iframe gets its own one-time nonce, carried in its URL. */
-function newRuntimeFrame(): { nonce: string; src: string } {
-  const nonce = newNonce();
-  const configured = import.meta.env['VITE_CANVAS_RUNTIME_URL'] as string | undefined;
-  return { nonce, src: canvasRuntimeUrl(configured, window.location.origin, nonce) };
 }
 
 export function CanvasArea({

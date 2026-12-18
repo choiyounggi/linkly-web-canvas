@@ -23,6 +23,12 @@
   overflow-wrap: anywhere;
 }
 
+.packButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .addPackButton {
   align-self: flex-start;
   min-height: 32px;

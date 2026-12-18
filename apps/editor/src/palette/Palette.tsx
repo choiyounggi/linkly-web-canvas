@@ -1,12 +1,16 @@
 import { useDraggable } from '@dnd-kit/core';
 import { findInstances } from '@linkly/ir';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from 'zustand';
 import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { getPackAdder } from '../packs/packAdder';
+import { ComponentRegisterDialog } from '../packs/ComponentRegisterDialog';
 import { PackAddPanel } from '../packs/PackAddPanel';
+import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
+import { useProjectId } from '../shell/projectId';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { PackAlerts } from './PackAlerts';
 import {
@@ -146,6 +150,53 @@ function LocalGroup({
   );
 }
 
+export const REGISTER_UNAVAILABLE = '프로젝트를 연 뒤 쓸 수 있습니다';
+
+/**
+ * 컴포넌트 등록: opens its dialog over the editor; closing it brings focus
+ * back here. Only with an open project that can be edited.
+ */
+function RegisterButton() {
+  const projectId = useProjectId();
+  const editingAllowed = useEditingAllowed();
+  const available = projectId !== null && editingAllowed;
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // The project reloading or going away closes the dialog for good, not just while it
+  // lasts (state adjusted while rendering, as React suggests instead of an effect).
+  if (open && !available) setOpen(false);
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={styles.addPackButton}
+        aria-haspopup="dialog"
+        aria-disabled={!available || undefined}
+        title={available ? undefined : REGISTER_UNAVAILABLE}
+        onClick={() => {
+          if (available) setOpen(true);
+        }}
+      >
+        컴포넌트 등록
+      </button>
+      {open &&
+        available &&
+        createPortal(
+          <ComponentRegisterDialog
+            key={projectId}
+            projectId={projectId}
+            onClose={() => {
+              setOpen(false);
+              buttonRef.current?.focus();
+            }}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
 /**
  * The search text lives with the caller so it survives this component
  * unmounting (the left panel drops its contents while collapsed).
@@ -199,16 +250,19 @@ export function Palette({
   return (
     <div className={styles.palette}>
       <PackAlerts />
-      <button
-        ref={packButtonRef}
-        type="button"
-        className={styles.addPackButton}
-        aria-expanded={packsOpen}
-        aria-controls={packsOpen ? packPanelId : undefined}
-        onClick={() => setPacksOpen((open) => !open)}
-      >
-        팩 추가
-      </button>
+      <div className={styles.packButtons}>
+        <button
+          ref={packButtonRef}
+          type="button"
+          className={styles.addPackButton}
+          aria-expanded={packsOpen}
+          aria-controls={packsOpen ? packPanelId : undefined}
+          onClick={() => setPacksOpen((open) => !open)}
+        >
+          팩 추가
+        </button>
+        <RegisterButton />
+      </div>
       {packsOpen && (
         <div id={packPanelId}>
           <PackAddPanel

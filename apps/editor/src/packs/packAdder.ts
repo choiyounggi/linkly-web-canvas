@@ -6,25 +6,39 @@
 import type { PackRef } from '@linkly/ir';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { EditorStore } from '../store';
+import {
+  buildFailedText,
+  createRequestPool,
+  defaultTimers,
+  disabledAnswer,
+  isRecord,
+  noTransaction,
+  onDocumentReplaced,
+  PACK_API_BASE,
+  pollBuild,
+  refOf,
+  requestFailedText,
+  statusText,
+  type PackAddFetch,
+  type PackAdderTimers,
+  type RequestStatus,
+} from './buildRequests';
 
-export const POLL_INTERVAL_MS = 1000;
-export const BUILD_TIMEOUT_MS = 10 * 60 * 1000;
-/** One request (POST, one poll, the list) with no answer by then is given up. */
-export const REQUEST_TIMEOUT_MS = 30_000;
-export const PACK_API_BASE = '/api';
+export {
+  BUILD_TIMEOUT_MS,
+  BUILD_TIMEOUT_TEXT,
+  BUILDS_DISABLED_TEXT,
+  buildFailedText,
+  PACK_API_BASE,
+  POLL_INTERVAL_MS,
+  REQUEST_TIMEOUT_MS,
+  requestFailedText,
+  type PackAddFetch,
+  type PackAdderTimers,
+  type PackFetchResponse,
+  type RequestStatus,
+} from './buildRequests';
 
-/** An HTTP status; null: the request failed (network); 'timeout': no answer in REQUEST_TIMEOUT_MS. */
-export type RequestStatus = number | null | 'timeout';
-
-const statusText = (status: RequestStatus): string =>
-  status === null ? '네트워크 오류' : status === 'timeout' ? '응답 없음' : String(status);
-
-export const BUILDS_DISABLED_TEXT = '이 서버는 팩 빌드가 꺼져 있습니다(REDIS_URL 없음)';
-export const BUILD_TIMEOUT_TEXT = '빌드가 10분 안에 끝나지 않았습니다';
-export const requestFailedText = (status: RequestStatus): string =>
-  `팩 빌드 요청이 실패했습니다(${statusText(status)})`;
-export const buildFailedText = (code: string, message: string): string =>
-  `팩을 만들지 못했습니다: ${code} — ${message}`;
 export const listFailedText = (status: RequestStatus): string =>
   `팩 목록을 불러오지 못했습니다(${statusText(status)})`;
 export const pinFailedText = (reason: string): string => `팩을 고정하지 못했습니다: ${reason}`;
@@ -52,18 +66,6 @@ export interface PackAdderState {
   errors: Readonly<Record<string, string>>;
   /** The last build request was refused with 503 PACK_BUILDS_DISABLED. */
   buildsDisabled: boolean;
-}
-
-export interface PackFetchResponse {
-  ok: boolean;
-  status: number;
-  json(): Promise<unknown>;
-}
-export type PackAddFetch = (url: string, init?: RequestInit) => Promise<PackFetchResponse>;
-
-export interface PackAdderTimers {
-  setTimeout(callback: () => void, ms: number): unknown;
-  clearTimeout(handle: unknown): void;
 }
 
 export interface CreatePackAdderOptions {
@@ -96,9 +98,6 @@ export function packRowStatus(
   return Object.hasOwn(building, id) ? 'building' : 'idle';
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 function parseAdapters(body: unknown): AdapterSummary[] | null {
   if (!isRecord(body) || !Array.isArray(body['adapters'])) return null;
   const rows: AdapterSummary[] = [];
@@ -124,19 +123,6 @@ function parseAdapters(body: unknown): AdapterSummary[] | null {
   return rows;
 }
 
-/** The answer's JSON, or undefined when it is not JSON. */
-async function readJson(response: PackFetchResponse): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch {
-    return undefined;
-  }
-}
-
-/** Not a full PackRef check: the setPack op checks the ref and refuses a bad one. */
-const refOf = (body: unknown): PackRef | undefined =>
-  isRecord(body) && isRecord(body['ref']) ? (body['ref'] as unknown as PackRef) : undefined;
-
 /** How one build ended. stale: the project changed meanwhile, so nothing is pinned or shown. */
 type BuildEnd =
   | { kind: 'ref'; ref: PackRef }
@@ -154,10 +140,7 @@ export function createPackAdder({
   editor,
   fetch,
   base = PACK_API_BASE,
-  timers = {
-    setTimeout: (callback, ms) => globalThis.setTimeout(callback, ms),
-    clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
-  },
+  timers = defaultTimers,
   now = () => Date.now(),
 }: CreatePackAdderOptions): PackAdder {
   const store = createStore<PackAdderState>()(() => ({
@@ -169,93 +152,18 @@ export function createPackAdder({
   /** +1 for every loaded document (another project, or a reload) and on dispose. */
   let generation = 0;
   let listRequest = 0;
-  const sleeps = new Set<{ handle: unknown; resolve: () => void }>();
-  /** Requests on their way; aborted when the project changes. */
-  const requests = new Set<AbortController>();
+  /** Waits and requests on their way; all stopped when the project changes. */
+  const pool = createRequestPool(fetch, timers);
+  const { request } = pool;
 
   const stale = (started: number): boolean => started !== generation;
 
-  /** Ends every wait and request in flight; each build then sees it is stale. */
-  const stopAll = (): void => {
-    for (const sleep of sleeps) {
-      timers.clearTimeout(sleep.handle);
-      sleep.resolve();
-    }
-    sleeps.clear();
-    for (const controller of [...requests]) controller.abort();
-  };
-
-  const stopEditor = editor.subscribe((state, previous) => {
-    // Only loadDocument replaces the doc and leaves docVersion at 0 (every op adds 1).
-    if (state.doc === previous.doc || state.docVersion !== 0) return;
+  const stopEditor = onDocumentReplaced(editor, () => {
     generation += 1;
-    stopAll();
+    // Each build then sees it is stale.
+    pool.stopAll();
     store.setState({ errors: {}, buildsDisabled: false });
   });
-
-  const sleep = (ms: number): Promise<void> =>
-    new Promise((resolve) => {
-      const entry = {
-        handle: undefined as unknown,
-        resolve: () => resolve(),
-      };
-      entry.handle = timers.setTimeout(() => {
-        sleeps.delete(entry);
-        resolve();
-      }, ms);
-      sleeps.add(entry);
-    });
-
-  /** Waits until no drag or other transaction is open, so the op becomes its own undo step. */
-  const noTransaction = (): Promise<void> =>
-    new Promise((resolve) => {
-      if (editor.getState().transaction === null) {
-        resolve();
-        return;
-      }
-      const stop = editor.subscribe((state) => {
-        if (state.transaction !== null) return;
-        stop();
-        resolve();
-      });
-    });
-
-  const request = async (
-    url: string,
-    init?: RequestInit,
-  ): Promise<{ status: RequestStatus; ok: boolean; body: unknown }> => {
-    // The adder's own timer rather than AbortSignal.timeout: the same 30 s abort, and
-    // it follows the timers the adder is given (tests run them as fake timers).
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer = timers.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, REQUEST_TIMEOUT_MS);
-    requests.add(controller);
-    // Settles the request even when a fetch ignores its signal.
-    const aborted = new Promise<never>((_resolve, reject) => {
-      controller.signal.addEventListener('abort', () => reject(new Error('aborted')), {
-        once: true,
-      });
-    });
-    try {
-      const response = await Promise.race([
-        fetch(url, { ...init, signal: controller.signal }),
-        aborted,
-      ]);
-      const body = await Promise.race([readJson(response), aborted]);
-      return { status: response.status, ok: response.ok, body };
-    } catch {
-      return { status: timedOut ? 'timeout' : null, ok: false, body: undefined };
-    } finally {
-      timers.clearTimeout(timer);
-      requests.delete(controller);
-    }
-  };
-
-  const disabledAnswer = (status: RequestStatus, body: unknown): boolean =>
-    status === 503 && isRecord(body) && body['error'] === 'PACK_BUILDS_DISABLED';
 
   const build = async (id: string, started: number): Promise<BuildEnd> => {
     const posted = await request(`${base}/packs/builds`, {
@@ -264,7 +172,7 @@ export function createPackAdder({
       body: JSON.stringify({ adapter: id }),
     });
     if (stale(started)) return { kind: 'stale' };
-    if (disabledAnswer(posted.status, posted.body)) return { kind: 'disabled' };
+    if (disabledAnswer(posted)) return { kind: 'disabled' };
     store.setState({ buildsDisabled: false });
     if (!posted.ok) return { kind: 'error', text: requestFailedText(posted.status) };
     const body = posted.body;
@@ -275,36 +183,26 @@ export function createPackAdder({
     if (posted.status !== 202 || !isRecord(body) || typeof body['jobId'] !== 'string') {
       return { kind: 'error', text: requestFailedText(posted.status) };
     }
-    const statusUrl = `${base}/packs/builds/${encodeURIComponent(body['jobId'])}`;
-    const deadline = now() + BUILD_TIMEOUT_MS;
-    for (;;) {
-      await sleep(POLL_INTERVAL_MS);
-      if (stale(started)) return { kind: 'stale' };
-      if (now() >= deadline) return { kind: 'error', text: BUILD_TIMEOUT_TEXT };
-      const polled = await request(statusUrl);
-      if (stale(started)) return { kind: 'stale' };
-      if (disabledAnswer(polled.status, polled.body)) return { kind: 'disabled' };
-      if (!polled.ok || !isRecord(polled.body)) {
-        return { kind: 'error', text: requestFailedText(polled.status) };
-      }
-      const status = polled.body;
-      if (status['state'] === 'succeeded') {
-        const ref = refOf(status);
-        if (ref !== undefined) return { kind: 'ref', ref };
-        return { kind: 'error', text: requestFailedText(polled.status) };
-      }
-      if (status['state'] === 'failed') {
-        const error = isRecord(status['error']) ? status['error'] : {};
-        const code = typeof error['code'] === 'string' ? error['code'] : 'INTERNAL_ERROR';
-        const message = typeof error['message'] === 'string' ? error['message'] : '';
-        return { kind: 'error', text: buildFailedText(code, message) };
-      }
+    const end = await pollBuild({
+      pool,
+      base,
+      jobId: body['jobId'],
+      now,
+      stale: () => stale(started),
+    });
+    switch (end.kind) {
+      case 'succeeded':
+        return { kind: 'ref', ref: end.ref };
+      case 'failed':
+        return { kind: 'error', text: buildFailedText(end.code, end.message) };
+      default:
+        return end;
     }
   };
 
   /** Pins `ref` as one undoable edit; the error text when the op is refused. */
   const pin = async (id: string, ref: PackRef, started: number): Promise<BuildEnd> => {
-    await noTransaction();
+    await noTransaction(editor);
     if (stale(started)) return { kind: 'stale' };
     const result = editor
       .getState()
@@ -355,7 +253,7 @@ export function createPackAdder({
 
     dispose() {
       generation += 1;
-      stopAll();
+      pool.stopAll();
       stopEditor();
     },
   };
