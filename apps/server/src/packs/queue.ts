@@ -3,12 +3,14 @@ import {
   buildPack,
   OUTPUT_LIMIT_BYTES,
   PackBuildError,
+  resolveVersions,
   type BuiltPackRef,
   type ContainerRunner,
   type PackStorage,
 } from '@linkly/pack-builder';
 import type { PackAdapter } from '@linkly/registry';
 import { Queue, UnrecoverableError, Worker, type JobState } from 'bullmq';
+import { projectAdapter, type ProjectPackDraft } from './project';
 
 export const PACK_BUILD_QUEUE = 'pack-builds';
 
@@ -17,18 +19,31 @@ export type PackBuildState = 'queued' | 'running' | 'succeeded' | 'failed';
 export interface PackBuildStatus {
   state: PackBuildState;
   ref?: PackRef;
+  /** The built pack's `dependencies` (exact versions, keys sorted); succeeded builds only. */
+  dependencies?: Record<string, string>;
   error?: { code: string; message: string };
   /** The build's log, last `OUTPUT_LIMIT_BYTES` only. */
   log: string;
 }
 
+/** One queued build: a known adapter by id, or a project pack draft. */
+export type PackBuildJob =
+  { kind: 'adapter'; adapter: string } | { kind: 'project'; draft: ProjectPackDraft };
+
+/** Job data as stored: jobs queued before T4.4a hold `{ adapter }` only. */
+export type StoredPackBuildJob = PackBuildJob | { adapter: string };
+
+/** The job a stored job's data describes, old adapter jobs included. */
+export const jobOf = (data: StoredPackBuildJob): PackBuildJob =>
+  'kind' in data ? data : { kind: 'adapter', adapter: data.adapter };
+
 /** Where pack builds wait and run. The job id is the build's cache key. */
 export interface PackBuildQueue {
   /**
-   * Queues a build of adapter `adapterId` as job `jobId`. A queued or running
-   * job with that id is reused; a finished one is replaced.
+   * Queues `job` as job `jobId`. A queued or running job with that id is
+   * reused; a finished one is replaced.
    */
-  enqueue(jobId: string, adapterId: string): Promise<void>;
+  enqueue(jobId: string, job: PackBuildJob): Promise<void>;
   /** The job's state, or undefined when there is no such job. */
   status(jobId: string): Promise<PackBuildStatus | undefined>;
   close(): Promise<void>;
@@ -70,12 +85,14 @@ export function parseFailure(reason: string | undefined): { code: string; messag
   return { code: match[1]!, message: match[2]! };
 }
 
-interface JobData {
-  adapter: string;
-}
-interface JobResult {
+/** A finished job's result. Jobs finished before T4.4a hold `{ ref }` only. */
+export interface PackBuildResult {
   ref: BuiltPackRef;
+  dependencies?: Record<string, string>;
 }
+
+const sortedRecord = (record: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 
 /**
  * What `enqueue` does with the job already under the id (`undefined`: none):
@@ -93,7 +110,7 @@ export function enqueueAction(
 export function statusFromJob(job: {
   state: JobState | 'unknown';
   failedReason?: string | undefined;
-  returnvalue?: JobResult | null | undefined;
+  returnvalue?: PackBuildResult | null | undefined;
   log: string;
 }): PackBuildStatus | undefined {
   const state = buildState(job.state);
@@ -101,6 +118,8 @@ export function statusFromJob(job: {
   const status: PackBuildStatus = { state, log: tailText(job.log) };
   if (state === 'succeeded' && job.returnvalue !== null && job.returnvalue !== undefined) {
     status.ref = toPackRef(job.returnvalue.ref);
+    const { dependencies } = job.returnvalue;
+    if (dependencies !== undefined) status.dependencies = sortedRecord(dependencies);
   }
   if (state === 'failed') status.error = parseFailure(job.failedReason);
   return status;
@@ -127,25 +146,26 @@ const connectionOptions = (redis: RedisConnection) => ({
 });
 
 export class BullPackBuildQueue implements PackBuildQueue {
-  private readonly queue: Queue<JobData, JobResult>;
+  private readonly queue: Queue<StoredPackBuildJob, PackBuildResult>;
 
   constructor(redis: RedisConnection) {
-    this.queue = new Queue<JobData, JobResult>(PACK_BUILD_QUEUE, {
+    this.queue = new Queue<StoredPackBuildJob, PackBuildResult>(PACK_BUILD_QUEUE, {
       connection: connectionOptions(redis),
     });
   }
 
-  async enqueue(jobId: string, adapterId: string): Promise<void> {
+  async enqueue(jobId: string, job: PackBuildJob): Promise<void> {
     const existing = await this.queue.getJob(jobId);
     const action = enqueueAction(existing === undefined ? undefined : await existing.getState());
     if (action === 'reuse') return;
     if (action === 'replace') await this.queue.remove(jobId);
     // Two requests racing here add one job: BullMQ ignores a second add with the same id.
-    await this.queue.add(
-      'build',
-      { adapter: adapterId },
-      { jobId, attempts: 1, removeOnComplete: false, removeOnFail: false },
-    );
+    await this.queue.add('build', job, {
+      jobId,
+      attempts: 1,
+      removeOnComplete: false,
+      removeOnFail: false,
+    });
   }
 
   async status(jobId: string): Promise<PackBuildStatus | undefined> {
@@ -175,29 +195,59 @@ export interface PackBuildWorkerOptions {
   workRoot: string;
 }
 
+/**
+ * Runs one build: an adapter's as it is; a project draft after its ranges are
+ * resolved to exact versions. Resolves with the ref and the pack's
+ * dependencies (keys sorted); rejects with the build's PackBuildError, or
+ * UnknownAdapterError for an adapter id this server does not have.
+ */
+export async function runPackBuild(
+  job: PackBuildJob,
+  options: Omit<PackBuildWorkerOptions, 'redis'> & { log: (line: string) => void },
+): Promise<PackBuildResult> {
+  const deps = {
+    runner: options.runner,
+    storage: options.storage,
+    workRoot: options.workRoot,
+    log: options.log,
+  };
+  let adapter: PackAdapter;
+  if (job.kind === 'adapter') {
+    const known = options.adapters.get(job.adapter);
+    if (known === undefined) throw new UnknownAdapterError(job.adapter);
+    adapter = known;
+  } else {
+    adapter = projectAdapter(job.draft, await resolveVersions(job.draft.ranges, deps));
+  }
+  const { ref } = await buildPack(adapter, deps);
+  return { ref, dependencies: sortedRecord(adapter.pack.dependencies) };
+}
+
+/** A queued adapter id this server does not have. */
+export class UnknownAdapterError extends Error {
+  constructor(readonly adapter: string) {
+    super(`UNKNOWN_ADAPTER: ${adapter}`);
+    this.name = 'UnknownAdapterError';
+  }
+}
+
 /** Runs queued builds one at a time in this process. */
-export function startPackBuildWorker(options: PackBuildWorkerOptions): Worker<JobData, JobResult> {
-  return new Worker<JobData, JobResult>(
+export function startPackBuildWorker(
+  options: PackBuildWorkerOptions,
+): Worker<StoredPackBuildJob, PackBuildResult> {
+  return new Worker<StoredPackBuildJob, PackBuildResult>(
     PACK_BUILD_QUEUE,
     async (job) => {
-      const adapter = options.adapters.get(job.data.adapter);
-      if (adapter === undefined) {
-        throw new UnrecoverableError(`UNKNOWN_ADAPTER: ${job.data.adapter}`);
-      }
       let logged: Promise<unknown> = Promise.resolve();
       const log = (line: string) => {
         logged = logged.then(() => job.log(tailText(line)));
       };
       try {
-        const { ref } = await buildPack(adapter, {
-          runner: options.runner,
-          storage: options.storage,
-          workRoot: options.workRoot,
-          log,
-        });
-        return { ref };
+        return await runPackBuild(jobOf(job.data), { ...options, log });
       } catch (error) {
-        throw new UnrecoverableError(failureReason(error));
+        throw new UnrecoverableError(
+          error instanceof UnknownAdapterError ? error.message : failureReason(error),
+        );
       } finally {
         await logged;
       }

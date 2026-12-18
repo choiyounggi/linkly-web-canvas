@@ -7,7 +7,7 @@ import { PACK_FILES, packFilePath, type PackAdapter } from '@linkly/registry';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
-import type { PackBuildQueue, PackBuildStatus } from './queue';
+import { FakeQueue } from './test-queue';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 // Scratch storage in the git-ignored .claude/tmp at the repo root, one folder per test process.
@@ -46,23 +46,6 @@ const CODE = 'export const linklyExports = {};';
 const CSS = '.a{color:red}';
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
-/** A queue kept in memory: records enqueues, answers status from a map. */
-class FakeQueue implements PackBuildQueue {
-  readonly enqueued: { jobId: string; adapterId: string }[] = [];
-  readonly statuses = new Map<string, PackBuildStatus>();
-  closed = false;
-  async enqueue(jobId: string, adapterId: string) {
-    this.enqueued.push({ jobId, adapterId });
-    if (!this.statuses.has(jobId)) this.statuses.set(jobId, { state: 'queued', log: '' });
-  }
-  async status(jobId: string) {
-    return this.statuses.get(jobId);
-  }
-  async close() {
-    this.closed = true;
-  }
-}
-
 async function storePack(storage: PackStorage, withCss: boolean) {
   await storage.write(KEY, PACK_FILES.code, Buffer.from(CODE));
   if (withCss) await storage.write(KEY, PACK_FILES.css, Buffer.from(CSS));
@@ -98,7 +81,9 @@ describe('pack routes', () => {
     const res = await postBuild({ adapter: '@demo/ui' });
     expect(res.statusCode).toBe(202);
     expect(res.json()).toEqual({ jobId: '@demo/ui@1.2.3+0.1.0', state: 'queued' });
-    expect(queue.enqueued).toEqual([{ jobId: '@demo/ui@1.2.3+0.1.0', adapterId: '@demo/ui' }]);
+    expect(queue.enqueued).toEqual([
+      { jobId: '@demo/ui@1.2.3+0.1.0', job: { kind: 'adapter', adapter: '@demo/ui' } },
+    ]);
   });
 
   it('POST /packs/builds with a stored pack → 200 cached, nothing queued', async () => {

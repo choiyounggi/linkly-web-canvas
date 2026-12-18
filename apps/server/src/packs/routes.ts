@@ -92,7 +92,7 @@ export function registerPackRoutes(app: FastifyInstance, options: PackRouteOptio
       return { state: 'succeeded' as const, ref: toPackRef(stored), cached: true };
     }
     const jobId = cacheKey(adapter);
-    await queue.enqueue(jobId, adapter.id);
+    await queue.enqueue(jobId, { kind: 'adapter', adapter: adapter.id });
     return reply.code(202).send({ jobId, state: 'queued' as const });
   });
 
