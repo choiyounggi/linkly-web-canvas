@@ -669,6 +669,7 @@ export default function UserManagement() {
 
   <h3>매니페스트</h3>
   <p>기존 레포에 <code>linkly.components.ts</code>를 두면 그대로 읽는다. 없으면 팩 빌더가 컴포넌트의 props 타입을 읽어 초안을 만들고, 사용자는 '컴포넌트 등록' 화면에서 확인만 한다.</p>
+  <p><b>소스 업로드.</b> <code>POST /projects/:id/sources/:name</code>에 zip(<code>application/zip</code>, 최대 20 MiB)을 올리면 서버가 프로젝트 폴더(<code>apps/server/.data/projects/&lt;projectId&gt;/</code>, env <code>LINKLY_PROJECT_FILES_DIR</code>는 절대 경로만, 저장은 <code>ProjectFiles</code> 인터페이스 뒤)의 <code>src/vendor/&lt;name&gt;</code>에 풀고 <code>discover</code>로 컴포넌트를 찾아 <code>{ name, files, components, problems, dependencies }</code>로 답한다(<code>importPath</code>는 <code>@/vendor/&lt;name&gt;/…</code>, 팔레트 분류는 <code>name</code>). 엔트리 이름은 쓰기 전에 모두 검사해 절대 경로·<code>\</code>·<code>..</code>·심볼릭 링크·대상 밖 경로가 하나라도 있으면 아무것도 남기지 않고 <code>UNSAFE_ZIP_ENTRY</code>로 거부한다. 풀린 총합 100 MiB·엔트리 5000개·파일 하나 10 MiB는 헤더 값이 아니라 실제로 읽은 바이트로 세고, 넘는 순간 멈춘다(<code>413 SOURCE_TOO_LARGE</code>). 임시 폴더에 다 푼 뒤 rename으로 교체하므로 실패해도 예전 폴더가 그대로 남고, 같은 (프로젝트, 이름) 업로드는 차례로 처리한다. <code>__MACOSX</code>·<code>.DS_Store</code>·<code>node_modules</code>·<code>.git</code>은 버리고, 모든 엔트리가 한 최상위 폴더 아래면 그 폴더를 벗긴다. zip 안 <code>package.json</code>의 <code>dependencies</code>는 있는 그대로 돌려주며, 버전 고정은 등록 단계(T4.4)가 한다.</p>
 <pre><span class="c">// linkly.components.ts — 프로젝트 레포에 두면 자동 인식</span>
 import { defineComponent } from '@linkly/registry';
 import { DataGrid } from '@/components/DataGrid';
