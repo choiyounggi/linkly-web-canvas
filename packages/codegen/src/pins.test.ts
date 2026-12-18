@@ -85,6 +85,24 @@ describe('generateProject: pin check', () => {
     );
   });
 
+  it('refuses a pin that is only the start of the registered version, or the other way round (error)', async () => {
+    for (const [pinned, registered] of [
+      ['7.3.1', '7.3.11'],
+      ['7.3.11', '7.3.1'],
+      ['1.0.0', '1.0.0-beta.1'],
+    ] as const) {
+      const error = await errorOf(
+        generateProject(usingLib({ lib: pinRef(pinned) }), {
+          registry: registryOf(libPack('lib', registered)),
+        }),
+      );
+      expect(error.code).toBe('PACK_NOT_PINNED');
+      expect(error.message).toBe(
+        `PACK_NOT_PINNED: node c uses pack lib: pinned ${pinned} but registered ${registered}`,
+      );
+    }
+  });
+
   it('refuses a pack used only inside a local component, naming the node in it (error)', async () => {
     const doc = pageDoc(
       ['i'],
