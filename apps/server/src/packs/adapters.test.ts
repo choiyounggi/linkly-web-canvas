@@ -121,10 +121,11 @@ describe('GET /packs/adapters', () => {
 
   it('lists injected adapters in id order, labelled by id when unlabelled, with a queue', async () => {
     app = buildApp({
+      // Neither this order nor its reverse is id order, so only a real sort passes.
       packAdapters: new Map([
-        ['zeta-ui', demo('zeta-ui')],
         ['mui', muiAdapter],
         ['@acme/ui', demo('@acme/ui')],
+        ['zeta-ui', demo('zeta-ui')],
       ]),
       packStorage: storage,
       packQueue: queue,
