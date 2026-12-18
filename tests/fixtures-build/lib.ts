@@ -4,7 +4,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import pixelmatch from 'pixelmatch';
 
-/** The seven fixtures in fixtures/documents, in the order they run. */
+/** The eight fixtures in fixtures/documents, in the order they run. */
 export const FIXTURES = [
   'login',
   'dashboard',
@@ -13,7 +13,24 @@ export const FIXTURES = [
   'states',
   'components',
   'variants',
+  'mixed',
 ] as const;
+
+/**
+ * Fixtures that are generated, installed, type-checked and built but not
+ * compared with the canvas, each with the reason: the harness's canvas
+ * runtime draws ui-kit only, not packs loaded at run time.
+ */
+export const COMPARE_SKIPPED: Readonly<Record<string, string>> = { mixed: 'packs' };
+
+/** Whether fixture `name` is compared with the canvas (see COMPARE_SKIPPED). */
+export const comparesCanvas = (name: string): boolean => !Object.hasOwn(COMPARE_SKIPPED, name);
+
+/** The line a fixture not compared with the canvas prints: `mixed: compare skipped (packs)`. */
+export const compareSkippedLine = (name: string): string => {
+  if (comparesCanvas(name)) throw new Error(`fixture ${name} is compared with the canvas`);
+  return `${name}: compare skipped (${COMPARE_SKIPPED[name] as string})`;
+};
 
 /** Widths of the editor's breakpoints (apps/editor/src/shell/breakpoints.ts). */
 export const BREAKPOINT_WIDTHS = { desktop: 1440, tablet: 768, mobile: 375 } as const;
@@ -262,13 +279,17 @@ export const mayContinue = (codes: readonly (number | null)[]): boolean =>
   codes.every((code) => code === 0);
 
 /**
- * Whether a fixture passed: every step `ok`, at least one page compared, and
- * every compared page within the limits.
+ * Whether a fixture passed: every step `ok`, and, when it is `compared` with
+ * the canvas, at least one page compared and every compared page within the
+ * limits.
  */
-export function fixturePassed(steps: Steps, pages: readonly { ok: boolean }[]): boolean {
-  return (
-    STEPS.every((step) => steps[step] === 'ok') && pages.length > 0 && pages.every((p) => p.ok)
-  );
+export function fixturePassed(
+  steps: Steps,
+  pages: readonly { ok: boolean }[],
+  compared = true,
+): boolean {
+  const built = STEPS.every((step) => steps[step] === 'ok');
+  return compared ? built && pages.length > 0 && pages.every((p) => p.ok) : built;
 }
 
 /**

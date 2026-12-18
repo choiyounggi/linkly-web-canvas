@@ -99,6 +99,7 @@ describe('generateProject: files', () => {
     const project = await generateProject(usingButton(), { registry: registryOf(kitPack()) });
     expect(project.files.map((f) => [f.path, f.kind])).toEqual([
       ['index.html', 'developer'],
+      ['linkly.packs.json', 'replaced'],
       ['package.json', 'merged'],
       ['src/App.tsx', 'generated'],
       ['src/design/base.css', 'generated'],

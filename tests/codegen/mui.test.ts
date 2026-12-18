@@ -152,6 +152,7 @@ function muiDoc(tokens: CanvasDocument['tokens']): CanvasDocument {
     nodes: Object.fromEntries([root, ...nodes].map((node) => [node.id, node])),
     components: {},
     tokens,
+    packs: { mui: { version: muiPackData.version, adapter: '0.1.0', sha256: '0'.repeat(64) } },
   };
 }
 

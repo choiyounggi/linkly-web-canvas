@@ -113,5 +113,8 @@ describe('parseDirectory', () => {
     expect(() => parseDirectory('LINKLY_PACK_WORK_DIR', 'work', '/f')).toThrow(
       'LINKLY_PACK_WORK_DIR must be an absolute path',
     );
+    expect(() => parseDirectory('LINKLY_PROJECT_FILES_DIR', './projects', '/f')).toThrow(
+      'LINKLY_PROJECT_FILES_DIR must be an absolute path, got "./projects"',
+    );
   });
 });

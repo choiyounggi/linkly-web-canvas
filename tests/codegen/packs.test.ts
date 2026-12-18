@@ -123,6 +123,7 @@ function doc(tokens: CanvasDocument['tokens']): CanvasDocument {
     },
     components: {},
     tokens,
+    packs: { 'fake-mui': { version: '1.0.0', adapter: '1.0.0', sha256: '0'.repeat(64) } },
   };
 }
 
