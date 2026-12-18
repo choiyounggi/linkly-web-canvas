@@ -3,6 +3,7 @@
 // builds it, then compares each page as the canvas runtime draws it with the
 // same page in the built app (vite preview), pixel by pixel. One line per
 // fixture × page × breakpoint, a summary line, exit 1 when anything failed.
+// A fixture in COMPARE_SKIPPED is only built, and prints why it is not compared.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
@@ -15,6 +16,8 @@ import { loadFixture, pagesOf, writeFixtureProject, type PageInfo } from './gene
 import {
   BREAKPOINT_WIDTHS,
   breakpointsOf,
+  compareSkippedLine,
+  comparesCanvas,
   FIXTURES,
   fixturePassed,
   formatLine,
@@ -386,6 +389,10 @@ async function verifyFixture(browser: Browser, name: string): Promise<boolean> {
   const pages = pagesOf(doc);
   const dir = await writeFixtureProject(REPO, name, doc);
   const steps = await buildProject(name, dir);
+  if (!comparesCanvas(name)) {
+    console.log(compareSkippedLine(name));
+    return fixturePassed(steps, [], false);
+  }
   const built = steps.build === 'ok';
   const rows = pages.flatMap((page) => breakpointsOf(name).map((bp) => ({ page, bp })));
   if (rows.length === 0) console.log(`fixture=${name} has no pages: nothing to compare`);

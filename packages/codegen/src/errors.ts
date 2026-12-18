@@ -21,6 +21,7 @@ export const CODEGEN_ERROR_CODES = [
   'UNSUPPORTED_IN_COMPONENT',
   'INVALID_SAMPLE',
   'INVALID_THEME_TOKEN',
+  'PACK_NOT_PINNED',
 ] as const;
 
 export type CodegenErrorCode = (typeof CODEGEN_ERROR_CODES)[number];

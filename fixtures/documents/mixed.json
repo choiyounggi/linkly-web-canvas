@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_mixed": {
+      "id": "page_mixed",
+      "name": "Mixed",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 16,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": ["n_kit_button", "n_grid", "n_mui_button", "n_mui_email", "n_mui_card"]
+    },
+    "n_kit_button": {
+      "id": "n_kit_button",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Button" },
+      "props": { "label": "ui-kit 버튼" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onClick": "onKitClick" },
+      "children": []
+    },
+    "n_grid": {
+      "id": "n_grid",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "project", "name": "DataGrid" },
+      "props": {
+        "columns": [
+          { "key": "name", "header": "이름" },
+          { "key": "role", "header": "역할" }
+        ],
+        "rows": [
+          { "name": "Jane Doe", "role": "관리자" },
+          { "name": "John Roe", "role": "멤버" }
+        ],
+        "dense": true
+      },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_mui_button": {
+      "id": "n_mui_button",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "mui", "name": "Button" },
+      "props": { "label": "MUI 버튼", "variant": "contained", "color": "primary" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onClick": "onMuiClick" },
+      "children": []
+    },
+    "n_mui_email": {
+      "id": "n_mui_email",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "mui", "name": "TextField" },
+      "props": { "label": "이메일", "placeholder": "jane@example.com" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onChange": "onEmailChange" },
+      "children": []
+    },
+    "n_mui_card": {
+      "id": "n_mui_card",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "mui", "name": "Card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": ["n_card_text"]
+    },
+    "n_card_text": {
+      "id": "n_card_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "MUI 카드 안의 ui-kit 텍스트" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {
+    "color.primary": { "type": "color", "value": "#3366ff" }
+  },
+  "packs": {
+    "mui": {
+      "version": "7.3.11",
+      "adapter": "0.1.0",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "project": {
+      "version": "1.0.0",
+      "adapter": "0.1.0",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

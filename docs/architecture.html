@@ -731,7 +731,7 @@ export default [
       </tbody>
     </table>
   </div>
-  <div class="callout"><p><b>버전 고정과 업그레이드.</b> IR 문서의 <code>packs</code>(팩 id → <code>{ version, adapter, sha256, cssSha256? }</code>, op <code>setPack</code>, 내장 <code>@linkly/ui-kit</code>은 넣지 않음)에 팩마다 정확한 버전과 번들 해시를 적고, 코드 생성기가 이를 프로젝트 루트의 <code>linkly.packs.json</code>(팩 id 정렬, 매번 덮어씀)으로 내보낸다. 인스턴스가 쓰는 팩은 지울 수 없다(<code>PACK_IN_USE</code>). 버전을 올리면 새 매니페스트와 이전 매니페스트를 비교해 "사라진 prop <code>variant</code>를 쓰는 노드 6곳"처럼 영향받는 노드를 먼저 보여주고 확인을 받는다.</p></div>
+  <div class="callout"><p><b>버전 고정과 업그레이드.</b> IR 문서의 <code>packs</code>(팩 id → <code>{ version, adapter, sha256, cssSha256? }</code>, op <code>setPack</code>, 내장 <code>@linkly/ui-kit</code>은 넣지 않음)에 팩마다 정확한 버전과 번들 해시를 적고, 코드 생성기가 이를 프로젝트 루트의 <code>linkly.packs.json</code>(팩 id 정렬, 매번 덮어씀)으로 내보낸다. 코드 생성기는 노드가 쓰는 팩(내장 ui-kit 제외)이 <code>packs</code>에 없거나 고정 버전이 등록된 버전과 다르면 생성을 거부한다(<code>PACK_NOT_PINNED</code>). 쓰이지 않은 팩은 검사하지 않고 의존성·Provider·테마·소스에도 넣지 않는다. 인스턴스가 쓰는 팩은 지울 수 없다(<code>PACK_IN_USE</code>). 버전을 올리면 새 매니페스트와 이전 매니페스트를 비교해 "사라진 prop <code>variant</code>를 쓰는 노드 6곳"처럼 영향받는 노드를 먼저 보여주고 확인을 받는다.</p></div>
 </section>
 
 <section id="modules">
