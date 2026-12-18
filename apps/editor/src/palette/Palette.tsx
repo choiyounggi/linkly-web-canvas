@@ -1,8 +1,10 @@
 import { useDraggable } from '@dnd-kit/core';
 import { findInstances } from '@linkly/ir';
-import { useId, useMemo } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
+import { getPackAdder } from '../packs/packAdder';
+import { PackAddPanel } from '../packs/PackAddPanel';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { PackAlerts } from './PackAlerts';
@@ -168,10 +170,36 @@ export function Palette({
   );
   const inputId = useId();
   const groupIdPrefix = useId();
+  const packPanelId = useId();
+  const editor = useEditorStoreApi();
+  const packAdder = useMemo(() => getPackAdder(editor), [editor]);
+  const [packsOpen, setPacksOpen] = useState(false);
+  const packButtonRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div className={styles.palette}>
       <PackAlerts />
+      <button
+        ref={packButtonRef}
+        type="button"
+        className={styles.addPackButton}
+        aria-expanded={packsOpen}
+        aria-controls={packsOpen ? packPanelId : undefined}
+        onClick={() => setPacksOpen((open) => !open)}
+      >
+        팩 추가
+      </button>
+      {packsOpen && (
+        <div id={packPanelId}>
+          <PackAddPanel
+            packAdder={packAdder}
+            onClose={() => {
+              setPacksOpen(false);
+              packButtonRef.current?.focus();
+            }}
+          />
+        </div>
+      )}
       <div className={styles.search}>
         <label className={styles.searchLabel} htmlFor={inputId}>
           컴포넌트 검색

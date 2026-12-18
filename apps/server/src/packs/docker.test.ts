@@ -4,7 +4,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -67,18 +66,15 @@ const library = (id: string, version: string): PackAdapter => ({
 const GOOD = library('react-error-boundary', '6.1.6');
 const MISSING = library('linkly-test-missing-version', '999.0.0');
 
-const portIsFree = (port: number) =>
-  new Promise<boolean>((resolve) => {
-    const server = net.createServer();
-    server.once('error', () => resolve(false));
-    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
-  });
-
-async function freePort(): Promise<number> {
-  for (let port = 6390; port <= 6399; port++) {
-    if (await portIsFree(port)) return port;
-  }
-  throw new Error('no free port in 6390-6399 for the test Redis');
+/**
+ * The host port Docker picked for the test Redis (`-p 127.0.0.1::6379`), so
+ * test files running in parallel never ask for the same one.
+ */
+async function redisHostPort(): Promise<number> {
+  const { stdout } = await run('docker', ['port', REDIS_NAME, '6379']);
+  const match = /:(\d+)\s*$/m.exec(stdout.trim().split('\n')[0] ?? '');
+  if (match === null) throw new Error(`docker port gave no host port: ${stdout}`);
+  return Number(match[1]);
 }
 
 async function waitForRedis(): Promise<void> {
@@ -101,7 +97,6 @@ describe('pack builds with real Docker and Redis', () => {
 
   beforeAll(async () => {
     if (!ENABLED) return;
-    const port = await freePort();
     await run('docker', [
       'run',
       '-d',
@@ -109,12 +104,12 @@ describe('pack builds with real Docker and Redis', () => {
       '--name',
       REDIS_NAME,
       '-p',
-      `127.0.0.1:${port}:6379`,
+      '127.0.0.1::6379',
       'redis:7',
     ]);
     redisStarted = true;
     await waitForRedis();
-    const url = `redis://127.0.0.1:${port}`;
+    const url = `redis://127.0.0.1:${await redisHostPort()}`;
     const docker = new DockerRunner();
     // Reads the metafile before buildPack removes the work folder.
     const runner: ContainerRunner = {
