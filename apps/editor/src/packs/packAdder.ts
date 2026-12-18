@@ -9,17 +9,24 @@ import type { EditorStore } from '../store';
 
 export const POLL_INTERVAL_MS = 1000;
 export const BUILD_TIMEOUT_MS = 10 * 60 * 1000;
+/** One request (POST, one poll, the list) with no answer by then is given up. */
+export const REQUEST_TIMEOUT_MS = 30_000;
 export const PACK_API_BASE = '/api';
+
+/** An HTTP status; null: the request failed (network); 'timeout': no answer in REQUEST_TIMEOUT_MS. */
+export type RequestStatus = number | null | 'timeout';
+
+const statusText = (status: RequestStatus): string =>
+  status === null ? '네트워크 오류' : status === 'timeout' ? '응답 없음' : String(status);
 
 export const BUILDS_DISABLED_TEXT = '이 서버는 팩 빌드가 꺼져 있습니다(REDIS_URL 없음)';
 export const BUILD_TIMEOUT_TEXT = '빌드가 10분 안에 끝나지 않았습니다';
-/** A request that got no answer has null for its status. */
-export const requestFailedText = (status: number | null): string =>
-  `팩 빌드 요청이 실패했습니다(${status ?? '네트워크 오류'})`;
+export const requestFailedText = (status: RequestStatus): string =>
+  `팩 빌드 요청이 실패했습니다(${statusText(status)})`;
 export const buildFailedText = (code: string, message: string): string =>
   `팩을 만들지 못했습니다: ${code} — ${message}`;
-export const listFailedText = (status: number | null): string =>
-  `팩 목록을 불러오지 못했습니다(${status ?? '네트워크 오류'})`;
+export const listFailedText = (status: RequestStatus): string =>
+  `팩 목록을 불러오지 못했습니다(${statusText(status)})`;
 export const pinFailedText = (reason: string): string => `팩을 고정하지 못했습니다: ${reason}`;
 
 /** One row of `GET /api/packs/adapters`. */
@@ -163,22 +170,26 @@ export function createPackAdder({
   let generation = 0;
   let listRequest = 0;
   const sleeps = new Set<{ handle: unknown; resolve: () => void }>();
+  /** Requests on their way; aborted when the project changes. */
+  const requests = new Set<AbortController>();
 
   const stale = (started: number): boolean => started !== generation;
 
-  const stopSleeps = (): void => {
+  /** Ends every wait and request in flight; each build then sees it is stale. */
+  const stopAll = (): void => {
     for (const sleep of sleeps) {
       timers.clearTimeout(sleep.handle);
       sleep.resolve();
     }
     sleeps.clear();
+    for (const controller of [...requests]) controller.abort();
   };
 
   const stopEditor = editor.subscribe((state, previous) => {
     // Only loadDocument replaces the doc and leaves docVersion at 0 (every op adds 1).
     if (state.doc === previous.doc || state.docVersion !== 0) return;
     generation += 1;
-    stopSleeps();
+    stopAll();
     store.setState({ errors: {}, buildsDisabled: false });
   });
 
@@ -212,16 +223,38 @@ export function createPackAdder({
   const request = async (
     url: string,
     init?: RequestInit,
-  ): Promise<{ status: number | null; ok: boolean; body: unknown }> => {
+  ): Promise<{ status: RequestStatus; ok: boolean; body: unknown }> => {
+    // The adder's own timer rather than AbortSignal.timeout: the same 30 s abort, and
+    // it follows the timers the adder is given (tests run them as fake timers).
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = timers.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    requests.add(controller);
+    // Settles the request even when a fetch ignores its signal.
+    const aborted = new Promise<never>((_resolve, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new Error('aborted')), {
+        once: true,
+      });
+    });
     try {
-      const response = await fetch(url, init);
-      return { status: response.status, ok: response.ok, body: await readJson(response) };
+      const response = await Promise.race([
+        fetch(url, { ...init, signal: controller.signal }),
+        aborted,
+      ]);
+      const body = await Promise.race([readJson(response), aborted]);
+      return { status: response.status, ok: response.ok, body };
     } catch {
-      return { status: null, ok: false, body: undefined };
+      return { status: timedOut ? 'timeout' : null, ok: false, body: undefined };
+    } finally {
+      timers.clearTimeout(timer);
+      requests.delete(controller);
     }
   };
 
-  const disabledAnswer = (status: number | null, body: unknown): boolean =>
+  const disabledAnswer = (status: RequestStatus, body: unknown): boolean =>
     status === 503 && isRecord(body) && body['error'] === 'PACK_BUILDS_DISABLED';
 
   const build = async (id: string, started: number): Promise<BuildEnd> => {
@@ -322,7 +355,7 @@ export function createPackAdder({
 
     dispose() {
       generation += 1;
-      stopSleeps();
+      stopAll();
       stopEditor();
     },
   };

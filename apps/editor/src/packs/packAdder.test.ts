@@ -12,6 +12,7 @@ import {
   packRowStatus,
   pinFailedText,
   POLL_INTERVAL_MS,
+  REQUEST_TIMEOUT_MS,
   requestFailedText,
   type PackAddFetch,
   type PackAdder,
@@ -170,6 +171,86 @@ describe('createPackAdder', () => {
     expect(server.polls()).toHaveLength(BUILD_TIMEOUT_MS / POLL_INTERVAL_MS - 1);
     expect(ops).toEqual([]);
     // No timer is left running.
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits 10 minutes, polling once a second: still building at 9:59, given up at 10:00', async () => {
+    // Literal values: a test that reads the constants would pass whatever they are.
+    expect(BUILD_TIMEOUT_MS).toBe(600_000);
+    expect(POLL_INTERVAL_MS).toBe(1_000);
+    expect(REQUEST_TIMEOUT_MS).toBe(30_000);
+    const server = fakeServer(queued, [running()]);
+    const added = make(server.fetch).add('mui');
+    await vi.advanceTimersByTimeAsync(599_000);
+    expect(adder!.store.getState().building).toEqual({ mui: true });
+    expect(adder!.store.getState().errors).toEqual({});
+    expect(server.polls()).toHaveLength(599);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await added;
+    expect(adder!.store.getState()).toMatchObject({
+      building: {},
+      errors: { mui: '빌드가 10분 안에 끝나지 않았습니다' },
+    });
+  });
+
+  it('a POST with no answer in 30 s fails the row with 응답 없음; it can be tried again', async () => {
+    let calls = 0;
+    const signals: AbortSignal[] = [];
+    const added = make(async (_url, init) => {
+      calls += 1;
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<never>(() => {});
+    }).add('mui');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(adder!.store.getState().building).toEqual({ mui: true });
+
+    await vi.advanceTimersByTimeAsync(1);
+    await added;
+    expect(adder!.store.getState().errors).toEqual({
+      mui: '팩 빌드 요청이 실패했습니다(응답 없음)',
+    });
+    expect(
+      packRowStatus('mui', editor.getState().doc.packs, adder!.store.getState().building),
+    ).toBe('idle');
+    expect(signals[0]?.aborted).toBe(true);
+    expect(ops).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const again = adder!.add('mui');
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await again;
+    expect(adder!.store.getState().errors['mui']).toBe(requestFailedText('timeout'));
+  });
+
+  it('a poll with no answer in 30 s fails the row with 응답 없음', async () => {
+    const fetch: PackAddFetch = async (_url, init) =>
+      init?.method === 'POST' ? queued() : new Promise<never>(() => {});
+    const added = make(fetch).add('mui');
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + 30_000);
+    await added;
+    expect(adder!.store.getState().errors).toEqual({
+      mui: '팩 빌드 요청이 실패했습니다(응답 없음)',
+    });
+    expect(ops).toEqual([]);
+  });
+
+  it('loading another document aborts the request in flight: no error, no op', async () => {
+    const signals: AbortSignal[] = [];
+    const added = make(async (_url, init) => {
+      if (init?.signal) signals.push(init.signal);
+      return new Promise<never>(() => {});
+    }).add('mui');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+
+    editor.getState().loadDocument(createEmptyDocument());
+    expect(signals[0]!.aborted).toBe(true);
+    await added;
+    expect(adder!.store.getState()).toMatchObject({ building: {}, errors: {} });
+    expect(ops).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

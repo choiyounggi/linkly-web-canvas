@@ -1,7 +1,7 @@
 import type { PackRef } from '@linkly/ir';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Palette } from '../palette/Palette';
 import { staticPaletteSource } from '../palette/paletteSource';
 import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
@@ -27,6 +27,9 @@ const answer = (status: number, body: unknown): PackFetchResponse => ({
   status,
   json: async () => body,
 });
+
+/** The row button says it cannot be used (aria-disabled), while staying focusable. */
+const blocked = (button: HTMLElement) => button.getAttribute('aria-disabled') === 'true';
 
 let adder: PackAdder | undefined;
 
@@ -73,7 +76,7 @@ describe('PackAddPanel in the palette', () => {
     const row = await openPanel(user);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(row.textContent).toContain('MUI 7.3.11 · 컴포넌트 10개');
-    expect(within(row).getByRole('button', { name: '추가' })).toHaveProperty('disabled', false);
+    expect(blocked(within(row).getByRole('button', { name: '추가' }))).toBe(false);
     // Not a dialog: the palette search stays usable next to it.
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByLabelText('컴포넌트 검색')).toBeTruthy();
@@ -97,7 +100,7 @@ describe('PackAddPanel in the palette', () => {
     renderPalette(() => new Promise(() => {}), { store });
     const row = await openPanel(user);
     const button = within(row).getByRole('button', { name: '추가됨' });
-    expect(button).toHaveProperty('disabled', true);
+    expect(blocked(button)).toBe(true);
   });
 
   it('빌드 중… while building, then 추가됨 after the pin; undo brings 추가 back', async () => {
@@ -112,13 +115,13 @@ describe('PackAddPanel in the palette', () => {
     const row = await openPanel(user);
     await user.click(within(row).getByRole('button', { name: '추가' }));
     const building = within(row).getByRole('button', { name: '빌드 중…' });
-    expect(building).toHaveProperty('disabled', true);
+    expect(blocked(building)).toBe(true);
     expect(building.getAttribute('aria-busy')).toBe('true');
 
     await act(async () => {
       release(answer(200, { state: 'succeeded', ref: REF, cached: true }));
     });
-    expect(within(row).getByRole('button', { name: '추가됨' })).toHaveProperty('disabled', true);
+    expect(blocked(within(row).getByRole('button', { name: '추가됨' }))).toBe(true);
     expect(store.getState().doc.packs).toEqual({ mui: REF });
     // The panel stays open.
     expect(screen.getByTestId('pack-add-panel')).toBeTruthy();
@@ -126,7 +129,7 @@ describe('PackAddPanel in the palette', () => {
     act(() => {
       store.getState().undo();
     });
-    expect(within(row).getByRole('button', { name: '추가' })).toHaveProperty('disabled', false);
+    expect(blocked(within(row).getByRole('button', { name: '추가' }))).toBe(false);
   });
 
   it('a failed build: an alert under the row and 추가 again', async () => {
@@ -136,7 +139,61 @@ describe('PackAddPanel in the palette', () => {
     await user.click(within(row).getByRole('button', { name: '추가' }));
     const alert = await within(row).findByRole('alert');
     expect(alert.textContent).toBe('팩 빌드 요청이 실패했습니다(500)');
-    expect(within(row).getByRole('button', { name: '추가' })).toHaveProperty('disabled', false);
+    expect(blocked(within(row).getByRole('button', { name: '추가' }))).toBe(false);
+  });
+
+  it('추가 by keyboard keeps focus on the button, ignores presses while building, and Esc still closes', async () => {
+    const user = userEvent.setup();
+    let posts = 0;
+    renderPalette(() => {
+      posts += 1;
+      return new Promise(() => {});
+    });
+    const row = await openPanel(user);
+    const button = within(row).getByRole('button', { name: '추가' });
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(button.textContent).toBe('빌드 중…');
+    expect(blocked(button)).toBe(true);
+    // Never natively disabled: that would drop focus to body.
+    expect(button).toHaveProperty('disabled', false);
+    expect(document.activeElement).toBe(button);
+
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(posts).toBe(1);
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('pack-add-panel')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '팩 추가' }));
+  });
+
+  it('a build request with no answer in 30 s: the 응답 없음 alert and 추가 again', async () => {
+    vi.useFakeTimers();
+    try {
+      renderPalette(() => new Promise(() => {}));
+      fireEvent.click(screen.getByRole('button', { name: '팩 추가' }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      const row = screen.getByTestId('pack-add-row');
+      fireEvent.click(within(row).getByRole('button', { name: '추가' }));
+      expect(within(row).getByRole('button', { name: '빌드 중…' })).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(29_999);
+      });
+      expect(within(row).queryByRole('alert')).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(within(row).getByRole('alert').textContent).toBe(
+        '팩 빌드 요청이 실패했습니다(응답 없음)',
+      );
+      expect(blocked(within(row).getByRole('button', { name: '추가' }))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('503 PACK_BUILDS_DISABLED: the alert at the top of the panel', async () => {

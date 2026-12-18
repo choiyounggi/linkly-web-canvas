@@ -28,13 +28,17 @@ function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder
         <span id={labelId} className={styles.rowLabel}>
           {adapter.label} {adapter.version} · 컴포넌트 {adapter.components}개
         </span>
+        {/* aria-disabled, not disabled: a disabled button drops its focus to body, and
+            Esc would then no longer reach the panel. */}
         <button
           type="button"
           className={styles.addButton}
           aria-describedby={labelId}
           aria-busy={status === 'building' || undefined}
-          disabled={status !== 'idle'}
-          onClick={() => void packAdder.add(adapter.id)}
+          aria-disabled={status !== 'idle' || undefined}
+          onClick={() => {
+            if (status === 'idle') void packAdder.add(adapter.id);
+          }}
         >
           {BUTTON_TEXT[status]}
         </button>
