@@ -40,6 +40,11 @@ describe('@linkly/registry entry', () => {
         'SHARED_MODULES',
         // T4.4a: the PackSource key rule, for the importer's collectSources
         'isPackSourcePath',
+        // T4.8: comparing two versions of a pack
+        'CHILDREN_SLOT',
+        'diffPackManifests',
+        'isEmptyPackDiff',
+        'upgradeImpact',
       ].sort(),
     );
   });

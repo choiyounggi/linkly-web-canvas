@@ -28,6 +28,16 @@ export {
 export { isExactVersion } from '@linkly/ir';
 export { defineComponent } from './define';
 export {
+  CHILDREN_SLOT,
+  diffPackManifests,
+  isEmptyPackDiff,
+  upgradeImpact,
+  type PackManifestDiff,
+  type UpgradeImpactNode,
+  type UpgradeOwner,
+  type UpgradeProblem,
+} from './upgrade';
+export {
   createRegistry,
   PRIORITY_CATEGORIES,
   type Listener,
