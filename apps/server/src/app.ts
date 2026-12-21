@@ -4,6 +4,7 @@ import type { PackAdapter } from '@linkly/registry';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { SERVER_DATA_DIR } from './config';
 import { PACK_ADAPTERS } from './packs/adapters';
+import { registerProjectPackRoutes } from './packs/project-routes';
 import type { PackBuildQueue } from './packs/queue';
 import { registerPackRoutes } from './packs/routes';
 import { InMemoryProjectRepository } from './projects/memory-repository';
@@ -11,7 +12,7 @@ import type { ProjectRepository } from './projects/repository';
 import { registerProjectRoutes } from './projects/routes';
 import type { SourceLimits } from './sources/extract';
 import { DiskProjectFiles, type ProjectFiles } from './sources/project-files';
-import { registerSourceRoutes } from './sources/routes';
+import { KeyedQueue, registerSourceRoutes } from './sources/routes';
 
 /** Largest accepted request body; bigger ones get 413. */
 export const BODY_LIMIT_BYTES = 2 * 1024 * 1024;
@@ -64,10 +65,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     storage: options.packStorage ?? new DiskPackStorage(path.join(SERVER_DATA_DIR, 'packs')),
     queue: options.packQueue,
   });
+  const projectFiles =
+    options.projectFiles ?? new DiskProjectFiles(path.join(SERVER_DATA_DIR, 'projects'));
+  // One lock per project for uploads and project pack builds alike.
+  const sourceLocks = new KeyedQueue();
   registerSourceRoutes(app, {
     repository,
-    files: options.projectFiles ?? new DiskProjectFiles(path.join(SERVER_DATA_DIR, 'projects')),
+    files: projectFiles,
+    locks: sourceLocks,
     ...(options.sourceLimits === undefined ? {} : { limits: options.sourceLimits }),
+  });
+  registerProjectPackRoutes(app, {
+    repository,
+    files: projectFiles,
+    queue: options.packQueue,
+    locks: sourceLocks,
   });
 
   return app;

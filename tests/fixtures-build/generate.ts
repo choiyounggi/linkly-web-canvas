@@ -1,7 +1,9 @@
 // Writes one fixture's generated project to fixtures/out/<name>/ the way the
 // editor's export would: generateProject with the ui-kit pack's data (plus
-// the MUI and project packs for `mixed`), then planProjectWrite over an empty
+// the MUI and project packs for `mixed`, an uploaded-source project pack for
+// `vendor`), then planProjectWrite over an empty
 // disk, then every planned write.
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { generateProject, planProjectWrite } from '../../packages/codegen/src/index';
@@ -17,7 +19,7 @@ import {
 import { manifests } from '../../packages/ui-kit/src/manifests';
 import { uiKitPackData } from '../../packages/ui-kit/src/data';
 import { fileInside, outputDir } from './lib';
-import { projectPackFromDiscover } from './project-pack';
+import { projectPackFromDiscover, projectPackFromSource } from './project-pack';
 
 export interface PageInfo {
   /** The page's name in the document (`Login`). */
@@ -41,6 +43,11 @@ const uiKitPack = {
 /** The repo whose discovered components are the `mixed` fixture's project pack. */
 export const MIXED_REPO = 'fixtures/repos/m4-mixed';
 
+/** The source repo the `vendor` fixture's project pack is uploaded from, as source `acme`. */
+export const VENDOR_REPO = 'fixtures/repos/vendor-acme';
+/** The exact versions the server would resolve vendor-acme's `clsx: ^2.1.0` to. */
+export const VENDOR_DEPENDENCIES = { clsx: '2.1.1' } as const;
+
 /** Pack data with stand-ins for its components (codegen reads manifests only). */
 const standIns = (data: ComponentPack<null>): ComponentPack => ({
   ...data,
@@ -60,7 +67,20 @@ export async function mixedProjectPack(repo: string): Promise<ComponentPack<null
   return projectPackFromDiscover(result, contents);
 }
 
-/** The registry fixture `name` is generated with: ui-kit, and for `mixed` also MUI and the project pack. */
+/** The project pack of `<repo>/<VENDOR_REPO>` uploaded as `acme`, gathered in a scratch folder under .claude/tmp. */
+export function vendorProjectPack(repo: string): Promise<ComponentPack<null>> {
+  return projectPackFromSource({
+    repoDir: `${repo}/${VENDOR_REPO}`,
+    scratch: `${repo}/.claude/tmp/fixtures-vendor/${process.pid}-${randomUUID().slice(0, 8)}`,
+    name: 'acme',
+    dependencies: VENDOR_DEPENDENCIES,
+  });
+}
+
+/**
+ * The registry fixture `name` is generated with: ui-kit, for `mixed` also MUI
+ * and the discovered project pack, for `vendor` also the uploaded-source project pack.
+ */
 export async function fixtureRegistry(repo: string, name: string): Promise<Registry> {
   const registry = createRegistry();
   registry.registerPack(uiKitPack);
@@ -68,6 +88,7 @@ export async function fixtureRegistry(repo: string, name: string): Promise<Regis
     registry.registerPack(standIns(muiPackData));
     registry.registerPack(standIns(await mixedProjectPack(repo)));
   }
+  if (name === 'vendor') registry.registerPack(standIns(await vendorProjectPack(repo)));
   return registry;
 }
 

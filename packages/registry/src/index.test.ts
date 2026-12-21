@@ -38,6 +38,8 @@ describe('@linkly/registry entry', () => {
         'packFilePath',
         'SHARED_GLOBAL',
         'SHARED_MODULES',
+        // T4.4a: the PackSource key rule, for the importer's collectSources
+        'isPackSourcePath',
       ].sort(),
     );
   });

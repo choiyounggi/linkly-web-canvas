@@ -15,7 +15,8 @@ import { isProjectId, type ProjectFiles } from './project-files';
 /** Folder name under `src/vendor`: also the palette category of its components. */
 export const SOURCE_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-const VENDOR_DIR = 'src/vendor';
+/** Project folder that holds one folder per uploaded source. */
+export const VENDOR_DIR = 'src/vendor';
 
 export interface SourceResult {
   name: string;
@@ -32,10 +33,18 @@ export interface SourceRouteOptions {
   files: ProjectFiles;
   /** Defaults to DEFAULT_SOURCE_LIMITS. */
   limits?: SourceLimits;
+  /**
+   * Work on one project's sources runs one task at a time under the project
+   * id (`sourceLockKey`). Share it with other routes that read the sources.
+   */
+  locks?: KeyedQueue;
 }
 
+/** The `KeyedQueue` key under which a project's sources are written and read. */
+export const sourceLockKey = (projectId: string): string => projectId.toLowerCase();
+
 /** Runs tasks with the same key one after another, in arrival order. */
-class KeyedQueue {
+export class KeyedQueue {
   private readonly tails = new Map<string, Promise<void>>();
 
   run<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -110,6 +119,46 @@ async function readDependencies(
   return dependencies as Record<string, string>;
 }
 
+/** Root-relative tsconfig of source `name`: its own `@/` paths, not the project's. */
+export const sourceTsconfig = (name: string): string => `${VENDOR_DIR}/${name}/tsconfig.json`;
+
+/**
+ * Discovers the stored source folder `name` of project `id` (with the
+ * source's own tsconfig); a discovery crash is a problem, not a 500.
+ */
+export async function inspectSource(
+  files: ProjectFiles,
+  id: string,
+  name: string,
+  written?: number,
+): Promise<SourceResult> {
+  const root = files.root(id);
+  const relDir = `${VENDOR_DIR}/${name}`;
+  const dir = path.join(root, ...relDir.split('/'));
+  const problems: DiscoverProblem[] = [];
+  let components: DiscoveredComponent[] = [];
+  try {
+    const result = await discover({
+      root,
+      include: [`${relDir}/**/*.tsx`],
+      category: name,
+      tsconfig: sourceTsconfig(name),
+    });
+    components = result.components;
+    problems.push(...result.problems);
+  } catch (error) {
+    problems.push({ file: '.', message: `탐지하지 못했습니다: ${errorText(error)}` });
+  }
+  const dependencies = await readDependencies(dir, `${relDir}/package.json`, problems);
+  return {
+    name,
+    files: written ?? (await countFiles(dir)),
+    components,
+    problems,
+    dependencies,
+  };
+}
+
 /**
  * Upload (zip → `src/vendor/<name>` → component discovery) and the reads
  * that go with it. Registered in its own scope so the `application/zip`
@@ -118,34 +167,13 @@ async function readDependencies(
 export function registerSourceRoutes(app: FastifyInstance, options: SourceRouteOptions): void {
   const { repository, files } = options;
   const limits = options.limits ?? DEFAULT_SOURCE_LIMITS;
-  const queue = new KeyedQueue();
+  const queue = options.locks ?? new KeyedQueue();
 
   const projectExists = async (id: string): Promise<boolean> =>
     isProjectId(id) && (await repository.getProject(id)) !== null;
 
-  /** Discovers the stored folder; a discovery crash is a problem, not a 500. */
-  const inspect = async (id: string, name: string, written?: number): Promise<SourceResult> => {
-    const root = files.root(id);
-    const relDir = `${VENDOR_DIR}/${name}`;
-    const dir = path.join(root, ...relDir.split('/'));
-    const problems: DiscoverProblem[] = [];
-    let components: DiscoveredComponent[] = [];
-    try {
-      const result = await discover({ root, include: [`${relDir}/**/*.tsx`], category: name });
-      components = result.components;
-      problems.push(...result.problems);
-    } catch (error) {
-      problems.push({ file: '.', message: `탐지하지 못했습니다: ${errorText(error)}` });
-    }
-    const dependencies = await readDependencies(dir, `${relDir}/package.json`, problems);
-    return {
-      name,
-      files: written ?? (await countFiles(dir)),
-      components,
-      problems,
-      dependencies,
-    };
-  };
+  const inspect = (id: string, name: string, written?: number): Promise<SourceResult> =>
+    inspectSource(files, id, name, written);
 
   app.register(async (scope) => {
     scope.addContentTypeParser(
@@ -169,7 +197,7 @@ export function registerSourceRoutes(app: FastifyInstance, options: SourceRouteO
         if (!(await projectExists(id))) return projectNotFound(reply);
         if (!SOURCE_NAME.test(name)) return invalidName(reply);
         const bytes = Buffer.isBuffer(request.body) ? request.body : Buffer.alloc(0);
-        return queue.run(`${id.toLowerCase()}/${name}`, async () => {
+        return queue.run(sourceLockKey(id), async () => {
           const temp = await files.tempDir(id);
           let written: number;
           try {
@@ -200,7 +228,7 @@ export function registerSourceRoutes(app: FastifyInstance, options: SourceRouteO
         const { id, name } = request.params;
         if (!(await projectExists(id))) return projectNotFound(reply);
         if (!SOURCE_NAME.test(name)) return invalidName(reply);
-        return queue.run(`${id.toLowerCase()}/${name}`, async () => {
+        return queue.run(sourceLockKey(id), async () => {
           if (!(await files.list(id, VENDOR_DIR)).includes(name)) {
             return reply.code(404).send({ error: 'SOURCE_NOT_FOUND' });
           }

@@ -6,6 +6,7 @@ export const PACK_BUILD_ERROR_CODES = [
   'OUTPUT_MISSING',
   'BUILD_TIMEOUT',
   'RUNNER_FAILED',
+  'RESOLVE_FAILED',
 ] as const;
 
 export type PackBuildErrorCode = (typeof PACK_BUILD_ERROR_CODES)[number];
