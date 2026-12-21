@@ -3,14 +3,16 @@ import { useStore } from 'zustand';
 import { useEditorStore } from '../store';
 import {
   BUILDS_DISABLED_TEXT,
+  PINNED_LOADING_TEXT,
   packRowStatus,
   type AdapterSummary,
   type PackAdder,
   type PackRowStatus,
 } from './packAdder';
 import styles from './PackAddPanel.module.css';
+import { PackUpgradeDialog } from './PackUpgradeDialog';
 
-const BUTTON_TEXT: Readonly<Record<PackRowStatus, string>> = {
+const BUTTON_TEXT: Readonly<Record<Exclude<PackRowStatus, 'upgrade'>, string>> = {
   idle: '추가',
   building: '빌드 중…',
   added: '추가됨',
@@ -18,10 +20,19 @@ const BUTTON_TEXT: Readonly<Record<PackRowStatus, string>> = {
 
 function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder: PackAdder }) {
   const packs = useEditorStore((state) => state.doc.packs);
+  const pinned =
+    packs !== undefined && Object.hasOwn(packs, adapter.id) ? packs[adapter.id] : undefined;
   const building = useStore(packAdder.store, (state) => state.building);
   const error = useStore(packAdder.store, (state) => state.errors[adapter.id]);
-  const status = packRowStatus(adapter.id, packs, building);
+  const dataLoaded = useStore(packAdder.canvasStore, (state) =>
+    state.loadedPackData.some((data) => data.id === adapter.id),
+  );
+  const status = packRowStatus(adapter.id, packs, building, adapter);
+  // An upgrade compares with the pinned version's pack.json: it waits until the canvas has it.
+  const waiting = status === 'upgrade' && !dataLoaded;
+  const actionable = status === 'idle' || (status === 'upgrade' && !waiting);
   const labelId = useId();
+  const waitingId = useId();
   return (
     <li className={styles.row} data-testid="pack-add-row" data-pack-id={adapter.id}>
       <div className={styles.rowMain}>
@@ -33,17 +44,26 @@ function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder
         <button
           type="button"
           className={styles.addButton}
-          aria-describedby={labelId}
+          aria-describedby={waiting ? `${labelId} ${waitingId}` : labelId}
           aria-busy={status === 'building' || undefined}
-          aria-disabled={status !== 'idle' || undefined}
+          aria-disabled={!actionable || undefined}
           onClick={() => {
+            if (!actionable) return;
             if (status === 'idle') void packAdder.add(adapter.id);
+            else void packAdder.upgrade(adapter.id);
           }}
         >
-          {BUTTON_TEXT[status]}
+          {status === 'upgrade'
+            ? `업그레이드 (${pinned?.version ?? ''} → ${adapter.version})`
+            : BUTTON_TEXT[status]}
         </button>
       </div>
-      {error !== undefined && status === 'idle' && (
+      {waiting && (
+        <p id={waitingId} className={styles.note} data-testid="pack-upgrade-waiting">
+          {PINNED_LOADING_TEXT}
+        </p>
+      )}
+      {error !== undefined && (status === 'idle' || status === 'upgrade') && (
         <p role="alert" className={styles.alert} data-testid="pack-add-error">
           {error}
         </p>
@@ -53,7 +73,28 @@ function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder
 }
 
 /**
- * The adapters the server can build, each with 추가 / 빌드 중… / 추가됨. Opened
+ * The 팩 업그레이드 dialog while `packAdder` has a built version waiting.
+ * Mounted with the palette, not the panel: a build finishing after the panel
+ * closed still asks.
+ */
+export function PackUpgradeHost({ packAdder }: { packAdder: PackAdder }) {
+  const upgrade = useStore(packAdder.store, (state) => state.upgrade);
+  if (upgrade === null) return null;
+  return (
+    <PackUpgradeDialog
+      key={`${upgrade.plan.id}@${upgrade.plan.to}`}
+      plan={upgrade.plan}
+      busy={upgrade.busy}
+      failure={upgrade.failure}
+      onConfirm={() => void packAdder.confirmUpgrade()}
+      onCancel={() => packAdder.cancelUpgrade()}
+    />
+  );
+}
+
+/**
+ * The adapters the server can build, each with 추가 / 빌드 중… / 추가됨 (or
+ * 업그레이드 when the pin is at another version or adapter). Opened
  * inside the palette (not a dialog); 닫기 or Esc closes it. Builds keep going
  * after it closes: they live in `packAdder`.
  */

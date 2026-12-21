@@ -2,6 +2,7 @@ import type { PackRef } from '@linkly/ir';
 import { describe, expect, it, vi } from 'vitest';
 import {
   fetchFailureReason,
+  fetchPackData,
   fetchPackFiles,
   PACK_FAILURE_REASON,
   packFailureText,
@@ -73,6 +74,46 @@ describe('fetchPackFiles', () => {
         ok: true,
         files: { id: 'alpha', ref: REF, code: 'code', data: null },
       });
+    }
+  });
+});
+
+describe('fetchPackData', () => {
+  const PACK_JSON = JSON.stringify({
+    id: 'alpha',
+    version: '1.2.0',
+    components: [],
+    dependencies: {},
+  });
+
+  it('fetches pack.json alone and gives the checked pack', async () => {
+    const fetch = vi.fn<PackFetch>(async () => ok(PACK_JSON));
+    const result = await fetchPackData('alpha', REF, fetch);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/api/packs/alpha/1.2.0/0.3.1/pack.json',
+    ]);
+    expect(result).toEqual({ ok: true, data: JSON.parse(PACK_JSON) as unknown });
+  });
+
+  it('fails with the HTTP status, or 네트워크 오류 when no answer comes', async () => {
+    const missing: PackFetch = async () => ({ ok: false, status: 404, text: async () => '' });
+    expect(await fetchPackData('alpha', REF, missing)).toEqual({
+      ok: false,
+      reason: '팩 파일을 가져오지 못했습니다(404)',
+    });
+    const offline: PackFetch = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    expect(await fetchPackData('alpha', REF, offline)).toEqual({
+      ok: false,
+      reason: '팩 파일을 가져오지 못했습니다(네트워크 오류)',
+    });
+  });
+
+  it('fails as an invalid pack for empty text, not JSON, a bad pack, or another id', async () => {
+    const invalid = { ok: false, reason: '팩 설명이 올바르지 않습니다' };
+    for (const body of ['', 'not json', '{"id":"alpha"}', PACK_JSON.replace('alpha', 'beta')]) {
+      expect(await fetchPackData('alpha', REF, async () => ok(body))).toEqual(invalid);
     }
   });
 });

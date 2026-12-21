@@ -5,7 +5,8 @@
 import type { CanvasDocument, PackRef } from '@linkly/ir';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { canvasStore as defaultCanvasStore, type CanvasStore } from '../canvas/canvasStore';
-import { PROJECT_PACK_ID } from '../palette/paletteSource';
+import { fetchPackData, type PackFetch } from '../canvas/packFiles';
+import { PROJECT_PACK_ID, PROJECT_PACK_NAME } from '../palette/paletteSource';
 import type { EditorStore } from '../store';
 import {
   buildFailedText,
@@ -31,6 +32,7 @@ import {
   previewDocument,
   parseSourceList,
   parseSourceResult,
+  PINNED_LOADING_TEXT,
   pinnedPackBlock,
   pinnedProjectPack,
   projectUsageCounts,
@@ -43,6 +45,7 @@ import {
   type RowInput,
   type SourceResult,
 } from './componentRegister';
+import { dispatchUpgrade, planUpgrade, removedBlockText, type UpgradePlan } from './packUpgrade';
 
 export const REGISTER_LABEL = '컴포넌트 등록';
 export const UNCHANGED_TEXT = '바뀐 것이 없습니다';
@@ -99,6 +102,11 @@ export interface RegisterState {
   build: BuildState;
   /** A message under 등록: 바뀐 것이 없습니다, a changed source, or why the pin was refused. */
   notice: string | null;
+  /**
+   * 등록 of a new version over a pinned project pack: the 팩 업그레이드
+   * dialog, stacked on this one, until 업그레이드 or 취소. null: none.
+   */
+  upgrade: { plan: UpgradePlan; busy: boolean; failure: string | null } | null;
 }
 
 /** The fields of a row the user edits. */
@@ -109,9 +117,11 @@ export type RowPatch = Partial<
 /**
  * pinned: the op went out. unchanged: the same version is pinned. changed: a
  * source was uploaded again meanwhile, so the build is not of what is stored
- * now. stale: the project changed.
+ * now. stale: the project changed. upgrade: another version is pinned, so the
+ * 팩 업그레이드 dialog opened (`upgrade`) and confirmUpgrade pins.
  */
-export type RegisterOutcome = 'pinned' | 'unchanged' | 'changed' | 'blocked' | 'failed' | 'stale';
+export type RegisterOutcome =
+  'pinned' | 'unchanged' | 'changed' | 'blocked' | 'failed' | 'stale' | 'upgrade';
 
 export interface RegisterController {
   store: StoreApi<RegisterState>;
@@ -123,8 +133,15 @@ export interface RegisterController {
   setRow(key: string, patch: RowPatch): void;
   /** Builds the checked rows (미리보기). Nothing while blocked or building. Never rejects. */
   preview(): Promise<void>;
-  /** Builds when no matching preview did, then pins the result. Never rejects. */
+  /**
+   * Builds when no matching preview did, then pins the result, or opens the
+   * 팩 업그레이드 dialog when another version is pinned. Never rejects.
+   */
   register(): Promise<RegisterOutcome>;
+  /** 업그레이드 in the stacked dialog: pinned (both dialogs close), or why not. Never rejects. */
+  confirmUpgrade(): Promise<'pinned' | 'failed' | 'stale'>;
+  /** 취소 in the stacked dialog: back to 컴포넌트 등록. */
+  cancelUpgrade(): void;
   /**
    * Starts listening to the editor (another document drops all work) and loads
    * the sources. May run again after dispose: StrictMode mounts twice.
@@ -140,6 +157,8 @@ export interface CreateRegisterControllerOptions {
   fetch: PackAddFetch;
   /** Where the pinned project pack's pack.json comes from. */
   canvasStore?: CanvasStore;
+  /** Fetches a new version's pack.json for an upgrade. Default: the window's fetch. */
+  packFetch?: PackFetch;
   base?: string;
   timers?: PackAdderTimers;
   now?: () => number;
@@ -150,6 +169,7 @@ export function createRegisterController({
   projectId,
   fetch,
   canvasStore = defaultCanvasStore,
+  packFetch = (url) => globalThis.fetch(url),
   base = PACK_API_BASE,
   timers = defaultTimers,
   now = () => Date.now(),
@@ -162,6 +182,7 @@ export function createRegisterController({
     upload: { busy: false, error: null },
     build: { status: 'idle' },
     notice: null,
+    upgrade: null,
   }));
   const pool = createRequestPool(fetch, timers);
   /** +1 when the editor loads another document and on dispose: work started before is dropped. */
@@ -437,6 +458,32 @@ export function createRegisterController({
         store.setState({ build: { status: 'idle' }, notice: SOURCE_CHANGED_TEXT });
         return 'changed';
       }
+      // Another version is pinned: show what it changes before pinning (T4.8).
+      if (editor.getState().doc.packs?.[PROJECT_PACK_ID] !== undefined) {
+        const before = canvasStore
+          .getState()
+          .loadedPackData.find((data) => data.id === PROJECT_PACK_ID);
+        // pinnedBlock keeps 등록 off until it loads; the pack may have been re-pinned since.
+        if (before === undefined) {
+          store.setState({ notice: PINNED_LOADING_TEXT });
+          return 'blocked';
+        }
+        const fetched = await fetchPackData(PROJECT_PACK_ID, ref, packFetch);
+        if (started !== generation) return 'stale';
+        if (!fetched.ok) {
+          store.setState({ notice: pinFailedText(fetched.reason) });
+          return 'failed';
+        }
+        const plan = planUpgrade({
+          id: PROJECT_PACK_ID,
+          label: PROJECT_PACK_NAME,
+          ref,
+          before,
+          after: fetched.data,
+        });
+        store.setState({ upgrade: { plan, busy: false, failure: null } });
+        return 'upgrade';
+      }
       const result = editor
         .getState()
         .dispatch({ t: 'setPack', id: PROJECT_PACK_ID, ref }, { label: REGISTER_LABEL });
@@ -446,12 +493,36 @@ export function createRegisterController({
       return 'failed';
     },
 
+    async confirmUpgrade() {
+      const open = store.getState().upgrade;
+      if (open === null || open.busy) return 'failed';
+      const started = generation;
+      store.setState({ upgrade: { ...open, busy: true, failure: null } });
+      // The 컴포넌트 등록 label, not the 팩 업그레이드 one: this is still a registration.
+      const result = await dispatchUpgrade(editor, open.plan, REGISTER_LABEL);
+      if (started !== generation) return 'stale';
+      if (result.ok) {
+        store.setState({ upgrade: null });
+        return 'pinned';
+      }
+      const failure =
+        'blocked' in result ? removedBlockText(result.blocked) : pinFailedText(result.reason);
+      store.setState({ upgrade: { plan: open.plan, busy: false, failure } });
+      return 'failed';
+    },
+
+    cancelUpgrade() {
+      store.setState({ upgrade: null });
+    },
+
     start() {
       if (stopListening !== null) return;
       const stops = [
         onDocumentReplaced(editor, () => {
           generation += 1;
           pool.stopAll();
+          // Its plan names the old document's nodes.
+          store.setState({ upgrade: null });
         }),
         editor.subscribe(syncPinned),
         canvasStore.subscribe(syncPinned),

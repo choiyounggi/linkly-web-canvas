@@ -4,8 +4,18 @@
 // it through the pack sync (runtimeBridge). One adder per editor store, so a
 // build keeps going while the panel or the left panel is closed.
 import type { PackRef } from '@linkly/ir';
+import type { ComponentPack } from '@linkly/registry';
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { canvasStore as defaultCanvasStore, type CanvasStore } from '../canvas/canvasStore';
+import { fetchPackData, type PackFetch } from '../canvas/packFiles';
 import type { EditorStore } from '../store';
+import {
+  dispatchUpgrade,
+  planUpgrade,
+  removedBlockText,
+  upgradeLabel,
+  type UpgradePlan,
+} from './packUpgrade';
 import {
   buildFailedText,
   createRequestPool,
@@ -66,11 +76,23 @@ export interface PackAdderState {
   errors: Readonly<Record<string, string>>;
   /** The last build request was refused with 503 PACK_BUILDS_DISABLED. */
   buildsDisabled: boolean;
+  /** A built new version waiting in the 팩 업그레이드 dialog; null: none. */
+  upgrade: {
+    plan: UpgradePlan;
+    /** 업그레이드 was pressed and the dispatch has not finished. */
+    busy: boolean;
+    /** Why the last 업그레이드 was refused. */
+    failure: string | null;
+  } | null;
 }
 
 export interface CreatePackAdderOptions {
   editor: EditorStore;
   fetch: PackAddFetch;
+  /** Where the pinned version's pack.json comes from, for an upgrade. */
+  canvasStore?: CanvasStore;
+  /** Fetches a new version's pack.json. Default: the window's fetch. */
+  packFetch?: PackFetch;
   base?: string;
   timers?: PackAdderTimers;
   now?: () => number;
@@ -78,25 +100,52 @@ export interface CreatePackAdderOptions {
 
 export interface PackAdder {
   store: StoreApi<PackAdderState>;
+  /** The canvas store whose loaded pack data an upgrade compares with. */
+  canvasStore: CanvasStore;
   /** Asks the server for the adapters again. Never rejects. */
   loadAdapters(): Promise<void>;
   /** Builds and pins adapter `id`; nothing when it is pinned or building. Never rejects. */
   add(id: string): Promise<void>;
+  /**
+   * Builds the listed version of pinned adapter `id`, fetches its pack.json
+   * and opens the 팩 업그레이드 dialog (`upgrade`). Nothing unless the row
+   * shows 업그레이드 and the pinned version's data is loaded. Never rejects.
+   */
+  upgrade(id: string): Promise<void>;
+  /** 업그레이드 in the dialog: the one dispatch; the dialog closes when it went out. */
+  confirmUpgrade(): Promise<void>;
+  /** 취소 in the dialog. */
+  cancelUpgrade(): void;
   /** Stops every build without pinning and stops listening to the editor. */
   dispose(): void;
 }
 
-/** What a row shows: `doc.packs` decides "추가됨", whatever version is pinned. */
-export type PackRowStatus = 'idle' | 'building' | 'added';
+/**
+ * What a row shows: a pin at the listed version and adapter is "추가됨", a
+ * pin at another one "업그레이드". `latest` absent: any pin is "추가됨".
+ */
+export type PackRowStatus = 'idle' | 'building' | 'added' | 'upgrade';
 
 export function packRowStatus(
   id: string,
   packs: Readonly<Record<string, PackRef>> | undefined,
   building: Readonly<Record<string, true>>,
+  latest?: Pick<AdapterSummary, 'version' | 'adapterVersion'>,
 ): PackRowStatus {
-  if (packs !== undefined && Object.hasOwn(packs, id)) return 'added';
-  return Object.hasOwn(building, id) ? 'building' : 'idle';
+  if (Object.hasOwn(building, id)) return 'building';
+  const ref = packs !== undefined && Object.hasOwn(packs, id) ? packs[id] : undefined;
+  if (ref === undefined) return 'idle';
+  return latest !== undefined &&
+    (ref.version !== latest.version || ref.adapter !== latest.adapterVersion)
+    ? 'upgrade'
+    : 'added';
 }
+
+export const PINNED_LOADING_TEXT = '고정된 팩을 불러오는 중입니다';
+
+/** The pinned version's pack.json, once the canvas loaded it. */
+export const loadedPack = (canvas: CanvasStore, id: string): ComponentPack<null> | undefined =>
+  canvas.getState().loadedPackData.find((data) => data.id === id);
 
 function parseAdapters(body: unknown): AdapterSummary[] | null {
   if (!isRecord(body) || !Array.isArray(body['adapters'])) return null;
@@ -139,6 +188,8 @@ const omitKey = <T>(record: Readonly<Record<string, T>>, key: string): Record<st
 export function createPackAdder({
   editor,
   fetch,
+  canvasStore = defaultCanvasStore,
+  packFetch = (url) => globalThis.fetch(url),
   base = PACK_API_BASE,
   timers = defaultTimers,
   now = () => Date.now(),
@@ -148,6 +199,7 @@ export function createPackAdder({
     building: {},
     errors: {},
     buildsDisabled: false,
+    upgrade: null,
   }));
   /** +1 for every loaded document (another project, or a reload) and on dispose. */
   let generation = 0;
@@ -162,7 +214,8 @@ export function createPackAdder({
     generation += 1;
     // Each build then sees it is stale.
     pool.stopAll();
-    store.setState({ errors: {}, buildsDisabled: false });
+    // A plan for another document's nodes: the dialog closes.
+    store.setState({ errors: {}, buildsDisabled: false, upgrade: null });
   });
 
   const build = async (id: string, started: number): Promise<BuildEnd> => {
@@ -214,6 +267,7 @@ export function createPackAdder({
 
   return {
     store,
+    canvasStore,
 
     async loadAdapters() {
       const mine = ++listRequest;
@@ -249,6 +303,62 @@ export function createPackAdder({
         ...(end.kind === 'error' && { errors: { ...state.errors, [id]: end.text } }),
         ...(end.kind === 'disabled' && { buildsDisabled: true }),
       }));
+    },
+
+    async upgrade(id) {
+      const adapter = store.getState().list.adapters.find((row) => row.id === id);
+      if (adapter === undefined) return;
+      const { building } = store.getState();
+      if (packRowStatus(id, editor.getState().doc.packs, building, adapter) !== 'upgrade') return;
+      const before = loadedPack(canvasStore, id);
+      if (before === undefined || store.getState().upgrade !== null) return;
+      const started = generation;
+      store.setState((state) => ({
+        building: { ...state.building, [id]: true },
+        errors: omitKey(state.errors, id),
+      }));
+      let end = await build(id, started);
+      let plan: UpgradePlan | null = null;
+      if (end.kind === 'ref') {
+        const ref = end.ref;
+        const fetched = await fetchPackData(id, ref, packFetch);
+        if (stale(started)) end = { kind: 'stale' };
+        else if (!fetched.ok) end = { kind: 'error', text: fetched.reason };
+        else plan = planUpgrade({ id, label: adapter.label, ref, before, after: fetched.data });
+      }
+      const failed = end;
+      store.setState((state) => ({
+        building: omitKey(state.building, id),
+        ...(failed.kind === 'error' && { errors: { ...state.errors, [id]: failed.text } }),
+        ...(failed.kind === 'disabled' && { buildsDisabled: true }),
+        ...(plan !== null && { upgrade: { plan, busy: false, failure: null } }),
+      }));
+    },
+
+    async confirmUpgrade() {
+      const open = store.getState().upgrade;
+      if (open === null || open.busy) return;
+      const { plan } = open;
+      const started = generation;
+      store.setState({ upgrade: { ...open, busy: true, failure: null } });
+      const result = await dispatchUpgrade(editor, plan, upgradeLabel(plan.id, plan.from, plan.to));
+      if (stale(started)) return;
+      store.setState({
+        upgrade: result.ok
+          ? null
+          : {
+              plan,
+              busy: false,
+              failure:
+                'blocked' in result
+                  ? removedBlockText(result.blocked)
+                  : pinFailedText(result.reason),
+            },
+      });
+    },
+
+    cancelUpgrade() {
+      store.setState({ upgrade: null });
     },
 
     dispose() {

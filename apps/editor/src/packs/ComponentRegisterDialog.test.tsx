@@ -305,6 +305,92 @@ describe('ComponentRegisterDialog', () => {
   });
 });
 
+describe('등록 over another pinned version (T4.8)', () => {
+  const OLD = { ...TEST_REF, version: '1.0.0-r000000000000' };
+  /** The built version: StatusBadge without `text`. */
+  const NEW_PACK_JSON = JSON.stringify({
+    id: 'project',
+    version: TEST_REF.version,
+    dependencies: {},
+    components: [
+      {
+        component: null,
+        manifest: {
+          name: 'StatusBadge',
+          category: '상태',
+          importPath: '@/vendor/acme/src/components/StatusBadge',
+          props: { onClick: { type: 'event', signature: '() => void' } },
+          style: { target: 'className' },
+          defaultSize: { width: 120, height: 'hug' },
+          canHaveChildren: false,
+        },
+      },
+    ],
+  });
+
+  function setupPinned() {
+    const doc = usedDocument();
+    doc.packs = { project: OLD };
+    doc.nodes['b1'] = { ...doc.nodes['b1']!, props: { text: '안녕' } };
+    const editor = createEditorStore({ doc });
+    canvasStore.setState({
+      packs: { project: { state: 'loaded' } },
+      loadedPackData: [
+        { id: 'project', version: OLD.version, ...pinnedPack() } as unknown as ComponentPack<null>,
+      ],
+    });
+    const { fetch } = fakeFetch({
+      sources: ['acme'],
+      results: { acme: acmeSource() },
+      poll: answer(200, { state: 'succeeded', ref: TEST_REF }),
+    });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <EditorStoreProvider store={editor}>
+        <ComponentRegisterDialog
+          projectId="p1"
+          onClose={onClose}
+          fetch={fetch}
+          packFetch={async () => ({ ok: true, status: 200, text: async () => NEW_PACK_JSON })}
+          timers={instantTimers}
+        />
+      </EditorStoreProvider>,
+    );
+    return { editor, onClose, user };
+  }
+
+  it('stacks 팩 업그레이드 inside the dialog; Escape closes only it, and 업그레이드 closes both', async () => {
+    const { editor, onClose, user } = setupPinned();
+    await screen.findByTestId('register-source');
+    await user.click(button('등록'));
+    const upgrade = await screen.findByRole('dialog', { name: '팩 업그레이드' });
+    const register = screen.getByRole('dialog', { name: '컴포넌트 등록' });
+    expect(register.contains(upgrade)).toBe(true);
+    expect(within(upgrade).getByTestId('pack-upgrade-versions').textContent).toBe(
+      `프로젝트 ${OLD.version} → ${TEST_REF.version}`,
+    );
+    expect(within(upgrade).getByTestId('pack-upgrade-row').textContent).toContain(
+      '속성 text이(가) 없어져 값을 지웁니다',
+    );
+    expect(document.activeElement).toBe(within(upgrade).getByRole('button', { name: '취소' }));
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: '팩 업그레이드' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: '컴포넌트 등록' })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(editor.getState().doc.packs).toEqual({ project: OLD });
+
+    await user.click(button('등록'));
+    const again = await screen.findByRole('dialog', { name: '팩 업그레이드' });
+    await user.click(within(again).getByRole('button', { name: '업그레이드' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(editor.getState().doc.packs).toEqual({ project: TEST_REF });
+    expect(editor.getState().doc.nodes['b1']?.props).toEqual({});
+    expect(editor.getState().undoStack.map((entry) => entry.label)).toEqual(['컴포넌트 등록']);
+  });
+});
+
 describe('the palette entry point', () => {
   const renderPalette = (projectId: string | null) => {
     render(

@@ -1,0 +1,25 @@
+{
+  "id": "alpha",
+  "version": "1.1.0",
+  "components": [
+    {
+      "component": null,
+      "manifest": {
+        "name": "AlphaCard",
+        "label": "알파 카드",
+        "category": "알파",
+        "importPath": "alpha-lib",
+        "props": { "heading": { "type": "text", "default": "알파 카드" } },
+        "style": { "target": "wrapper" },
+        "defaultSize": { "width": 240, "height": "hug" },
+        "canHaveChildren": false
+      }
+    }
+  ],
+  "providers": [{ "importPath": "alpha-lib", "exportName": "AlphaProvider", "themeProp": "theme" }],
+  "dependencies": { "alpha-lib": "1.1.0" },
+  "theme": {
+    "factory": { "importPath": "alpha-lib", "exportName": "createAlphaTheme" },
+    "map": { "palette.primary": { "token": "color.primary", "type": "color" } }
+  }
+}
