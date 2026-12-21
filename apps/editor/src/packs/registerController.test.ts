@@ -10,12 +10,20 @@ import {
   type PackAddFetch,
   type PackFetchResponse,
 } from './buildRequests';
-import { NOTHING_CHECKED, rowKey, UPLOAD_TIMEOUT_MS } from './componentRegister';
+import {
+  NOTHING_CHECKED,
+  PINNED_FAILED_TEXT,
+  PINNED_LOADING_TEXT,
+  rowKey,
+  UPLOAD_TIMEOUT_MS,
+} from './componentRegister';
 import {
   createRegisterController,
   discoverFailedText,
   listSourcesFailedText,
+  pinFailedText,
   REGISTER_LABEL,
+  SOURCE_CHANGED_TEXT,
   UNCHANGED_TEXT,
   type RegisterController,
 } from './registerController';
@@ -389,6 +397,7 @@ describe('createRegisterController', () => {
         expect(state().build).toEqual({ status: 'failed', text, log: null });
         expect(server.calls.filter((call) => call.url === STATUS_URL)).toEqual([]);
       }
+      expect(BUILDS_DISABLED_TEXT).toBe('이 서버는 팩 빌드가 꺼져 있습니다(REDIS_URL 없음)');
     });
 
     it('sends nothing while blocked or already building', async () => {
@@ -444,6 +453,7 @@ describe('createRegisterController', () => {
       editor.getState().subscribeOps((event) => {
         if (event.source === 'dispatch') ops.push(event.ops);
       });
+      canvas.setState({ loadedPackData: [pinnedPackData()] });
       await start();
       const registered = controller!.register();
       await settle();
@@ -483,6 +493,166 @@ describe('createRegisterController', () => {
       await expect(controller!.register()).resolves.toBe('blocked');
       expect(server.posts()).toEqual([]);
       expect(NOTHING_CHECKED).toBe('등록할 컴포넌트를 고르세요');
+    });
+
+    it('says why the op was refused, whether the error is a string or has a message', async () => {
+      const refusals = [
+        { ok: false, error: 'bad ref' },
+        { ok: false, error: { message: 'bad ref' } },
+      ];
+      for (const refusal of refusals) {
+        controller?.dispose();
+        editor = createEditorStore();
+        editor.setState({ dispatch: () => refusal } as never);
+        await start();
+        const registered = controller!.register();
+        await settle();
+        await expect(registered).resolves.toBe('failed');
+        expect(state().notice).toBe(pinFailedText('bad ref'));
+        expect(pinFailedText('bad ref')).toBe('팩을 고정하지 못했습니다: bad ref');
+      }
+    });
+  });
+
+  describe('a source uploaded again', () => {
+    const zip = new Blob(['PK'], { type: 'application/zip' });
+    const other: PackRef = { ...TEST_REF, version: '1.0.0-rffffffffffff' };
+
+    it('builds again on 등록 after a preview, and pins the new ref', async () => {
+      const server = await start({ polls: [succeededPoll(), succeededPoll(other)] });
+      const previewed = controller!.preview();
+      await settle();
+      await previewed;
+      // Same name, same discovery result: only the zip's contents differ.
+      await expect(controller!.upload('acme', zip)).resolves.toBe(true);
+      const registered = controller!.register();
+      await settle();
+      await expect(registered).resolves.toBe('pinned');
+      expect(server.posts().filter((call) => call.url === `${BASE}/pack/builds`)).toHaveLength(2);
+      expect(ops).toEqual([[{ t: 'setPack', id: 'project', ref: other }]]);
+    });
+
+    it('throws away a preview whose build was running when the upload finished', async () => {
+      const server = await start({
+        polls: [runningPoll(), runningPoll(), succeededPoll(), succeededPoll(other)],
+      });
+      const previewed = controller!.preview();
+      await vi.advanceTimersByTimeAsync(0);
+      await controller!.upload('acme', zip);
+      await settle();
+      await previewed;
+      expect(state().build).toEqual({ status: 'idle' });
+      expect(state().notice).toBe(SOURCE_CHANGED_TEXT);
+
+      const registered = controller!.register();
+      await settle();
+      await expect(registered).resolves.toBe('pinned');
+      expect(server.posts().filter((call) => call.url === `${BASE}/pack/builds`)).toHaveLength(2);
+      expect(ops).toEqual([[{ t: 'setPack', id: 'project', ref: other }]]);
+    });
+
+    it('pins nothing when the upload finishes while 등록 waits for an edit to end', async () => {
+      await start();
+      const previewed = controller!.preview();
+      await settle();
+      await previewed;
+      expect(editor.getState().beginTransaction('drag')).toEqual({ ok: true });
+      const registered = controller!.register();
+      await vi.advanceTimersByTimeAsync(0);
+      await controller!.upload('acme', zip);
+      expect(editor.getState().commitTransaction()).toEqual({ ok: true });
+      await expect(registered).resolves.toBe('changed');
+      expect(ops).toEqual([]);
+      expect(state().notice).toBe(SOURCE_CHANGED_TEXT);
+    });
+
+    it('drops the old preview and package list as soon as the upload is stored', async () => {
+      await start();
+      const previewed = controller!.preview();
+      await settle();
+      await previewed;
+      expect(state().build.status).toBe('succeeded');
+      await controller!.upload('acme', zip);
+      expect(state().build).toEqual({ status: 'idle' });
+    });
+
+    it('keeps the build of an upload that failed', async () => {
+      await start({ upload: () => answer(400, { error: 'INVALID_ZIP' }) });
+      const previewed = controller!.preview();
+      await settle();
+      await previewed;
+      await controller!.upload('acme', zip);
+      expect(state().build.status).toBe('succeeded');
+    });
+
+    it('pins nothing when the upload finishes while 등록 builds', async () => {
+      await start({ polls: [runningPoll(), runningPoll(), succeededPoll()] });
+      const registered = controller!.register();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state().build).toEqual({ status: 'building' });
+      await controller!.upload('acme', zip);
+      // The build keeps going; its end is not of what is stored now.
+      expect(state().build).toEqual({ status: 'building' });
+      await settle();
+      await expect(registered).resolves.toBe('changed');
+      expect(ops).toEqual([]);
+      expect(state().build).toEqual({ status: 'idle' });
+      expect(state().notice).toBe(SOURCE_CHANGED_TEXT);
+      expect(SOURCE_CHANGED_TEXT).toBe('소스가 바뀌었습니다. 미리보기를 다시 하세요');
+    });
+  });
+
+  describe('a pinned project pack not loaded yet', () => {
+    const PACK_LOADING = { project: { state: 'loading' as const } };
+
+    beforeEach(() => {
+      editor = createEditorStore({ doc: pinnedDocument(TEST_REF) });
+    });
+
+    it('blocks 미리보기 and 등록 while the pack loads, and after it failed', async () => {
+      canvas.setState({ packs: PACK_LOADING });
+      const server = await start();
+      expect(state().pinnedBlock).toBe(PINNED_LOADING_TEXT);
+      expect(PINNED_LOADING_TEXT).toBe('고정된 프로젝트 팩을 불러오는 중입니다');
+      await controller!.preview();
+      await expect(controller!.register()).resolves.toBe('blocked');
+      expect(server.posts()).toEqual([]);
+
+      canvas.setState({ packs: { project: { state: 'failed', message: 'x' } } });
+      expect(state().pinnedBlock).toBe(PINNED_FAILED_TEXT);
+      expect(PINNED_FAILED_TEXT).toBe('고정된 프로젝트 팩을 불러오지 못했습니다');
+      await expect(controller!.register()).resolves.toBe('blocked');
+      expect(server.posts()).toEqual([]);
+    });
+
+    it('starts the rows from the pack when it arrives, keeping rows the user changed', async () => {
+      canvas.setState({ packs: PACK_LOADING });
+      await start();
+      expect(state().rows.map((row) => [row.name, row.checked, row.category])).toEqual([
+        ['StatusBadge', true, 'acme'],
+        ['Card', true, 'acme'],
+      ]);
+      controller!.setRow(CARD_KEY, { category: '내 분류' });
+
+      canvas.setState({
+        packs: { project: { state: 'loaded' } },
+        loadedPackData: [pinnedPackData()],
+      });
+      expect(state().pinnedBlock).toBeNull();
+      expect(state().pinned).not.toBeNull();
+      expect(state().rows.map((row) => [row.name, row.checked, row.category])).toEqual([
+        ['StatusBadge', true, '상태'],
+        ['Card', true, '내 분류'],
+      ]);
+      // StatusBadge is in use now that the pack says what the document uses.
+      controller!.setRow(BADGE_KEY, { checked: false });
+      expect(state().rows.find((row) => row.key === BADGE_KEY)!.checked).toBe(true);
+    });
+
+    it('blocks nothing when no project pack is pinned', async () => {
+      editor = createEditorStore();
+      await start();
+      expect(state().pinnedBlock).toBeNull();
     });
   });
 });

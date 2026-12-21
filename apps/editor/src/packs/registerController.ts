@@ -31,6 +31,7 @@ import {
   previewDocument,
   parseSourceList,
   parseSourceResult,
+  pinnedPackBlock,
   pinnedProjectPack,
   projectUsageCounts,
   rowUsage,
@@ -50,6 +51,7 @@ export const listSourcesFailedText = (status: Parameters<typeof statusText>[0]):
 export const discoverFailedText = (status: Parameters<typeof statusText>[0]): string =>
   `소스를 읽지 못했습니다(${statusText(status)})`;
 export const pinFailedText = (reason: string): string => `팩을 고정하지 못했습니다: ${reason}`;
+export const SOURCE_CHANGED_TEXT = '소스가 바뀌었습니다. 미리보기를 다시 하세요';
 
 /** One source: what discovery found in it, or why it could not be read. */
 export interface SourceEntry {
@@ -63,7 +65,11 @@ export type BuildState =
   | { status: 'building' }
   | {
       status: 'succeeded';
-      /** The request body as JSON: a later request with the same JSON reuses `ref`. */
+      /**
+       * The request body and the revisions of the sources it uses, as JSON: a
+       * later request with the same key reuses `ref`. A re-uploaded source has
+       * the same body but a new revision.
+       */
       key: string;
       body: BuildRequestBody;
       ref: PackRef;
@@ -83,9 +89,15 @@ export interface RegisterState {
   rows: readonly RowInput[];
   /** The pinned project pack the rows started from; null when none is pinned (or loaded). */
   pinned: PinnedPack | null;
+  /**
+   * Set while the document pins a project pack whose pack.json the canvas has
+   * not loaded (loading or failed): 미리보기 and 등록 wait, since the rows
+   * cannot tell what the document uses.
+   */
+  pinnedBlock: string | null;
   upload: { busy: boolean; error: string | null };
   build: BuildState;
-  /** A message under 등록: 바뀐 것이 없습니다, or why the pin was refused. */
+  /** A message under 등록: 바뀐 것이 없습니다, a changed source, or why the pin was refused. */
   notice: string | null;
 }
 
@@ -94,8 +106,12 @@ export type RowPatch = Partial<
   Pick<RowInput, 'checked' | 'label' | 'category' | 'width' | 'height' | 'exposed'>
 >;
 
-/** pinned: the op went out. unchanged: the same version is pinned. stale: the project changed. */
-export type RegisterOutcome = 'pinned' | 'unchanged' | 'blocked' | 'failed' | 'stale';
+/**
+ * pinned: the op went out. unchanged: the same version is pinned. changed: a
+ * source was uploaded again meanwhile, so the build is not of what is stored
+ * now. stale: the project changed.
+ */
+export type RegisterOutcome = 'pinned' | 'unchanged' | 'changed' | 'blocked' | 'failed' | 'stale';
 
 export interface RegisterController {
   store: StoreApi<RegisterState>;
@@ -142,6 +158,7 @@ export function createRegisterController({
     sources: { status: 'loading', message: null, entries: [] },
     rows: [],
     pinned: null,
+    pinnedBlock: null,
     upload: { busy: false, error: null },
     build: { status: 'idle' },
     notice: null,
@@ -149,7 +166,49 @@ export function createRegisterController({
   const pool = createRequestPool(fetch, timers);
   /** +1 when the editor loads another document and on dispose: work started before is dropped. */
   let generation = 0;
-  let stopEditor: (() => void) | null = null;
+  let stopListening: (() => void) | null = null;
+  /** Source name → +1 every time its contents are read again (load, upload). */
+  const revisions = new Map<string, number>();
+  /** Rows the user changed: the pinned pack arriving late does not overwrite them. */
+  const edited = new Set<string>();
+
+  const bumpRevision = (name: string): void => {
+    revisions.set(name, (revisions.get(name) ?? 0) + 1);
+  };
+
+  /** What a build of `body` stands for: the request and the revision of every source it uses. */
+  const buildKey = (body: BuildRequestBody): string => {
+    const used = [...new Set(body.components.map((component) => component.source))].sort();
+    return JSON.stringify([body, used.map((name) => [name, revisions.get(name) ?? 0])]);
+  };
+
+  /**
+   * Follows the pinned project pack: blocks while its pack.json is missing and,
+   * once it arrives, starts the rows from it (decision 6), except rows the user
+   * already changed.
+   */
+  const syncPinned = (): void => {
+    const doc = editor.getState().doc;
+    const { packs, loadedPackData } = canvasStore.getState();
+    const state = store.getState();
+    const pinnedBlock = pinnedPackBlock(doc, packs, loadedPackData);
+    const patch: Partial<RegisterState> = {};
+    if (pinnedBlock !== state.pinnedBlock) patch.pinnedBlock = pinnedBlock;
+    if (state.pinned === null && state.sources.status === 'ready') {
+      const pinned = pinnedProjectPack(doc, loadedPackData);
+      if (pinned !== null) {
+        patch.pinned = pinned;
+        patch.rows = state.sources.entries.flatMap((entry) =>
+          entry.result === null
+            ? []
+            : initialRows(entry.result, pinned).map((row) =>
+                edited.has(row.key) ? (state.rows.find((old) => old.key === row.key) ?? row) : row,
+              ),
+        );
+      }
+    }
+    if (Object.keys(patch).length > 0) store.setState(patch);
+  };
   const projectUrl = `${base}/projects/${encodeURIComponent(projectId)}`;
   const sourceUrl = (name: string) => `${projectUrl}/sources/${encodeURIComponent(name)}`;
 
@@ -163,6 +222,10 @@ export function createRegisterController({
 
   /** Puts `entry` in place of the source with its name (or last), and its rows likewise. */
   const putSource = (entry: SourceEntry): void => {
+    bumpRevision(entry.name);
+    for (const key of [...edited]) {
+      if ((JSON.parse(key) as string[])[0] === entry.name) edited.delete(key);
+    }
     store.setState((state) => {
       const entries = state.sources.entries.some((old) => old.name === entry.name)
         ? state.sources.entries.map((old) => (old.name === entry.name ? entry : old))
@@ -176,10 +239,14 @@ export function createRegisterController({
   type BuildEnd =
     | { kind: 'succeeded'; ref: PackRef; dependencies: Record<string, string> }
     | { kind: 'failed'; text: string; log: string | null }
+    | { kind: 'changed' }
     | { kind: 'stale' };
 
   /** POST the build, then poll it; how it ended. */
-  const runBuild = async (body: BuildRequestBody, started: number): Promise<BuildEnd> => {
+  const runBuild = async (
+    body: BuildRequestBody,
+    started: number,
+  ): Promise<Exclude<BuildEnd, { kind: 'changed' }>> => {
     const stale = () => started !== generation;
     const posted = await pool.request(`${projectUrl}/pack/builds`, {
       method: 'POST',
@@ -217,25 +284,34 @@ export function createRegisterController({
 
   /** The checked rows as a request, or null (nothing sent) while blocked or building. */
   const ready = (): BuildRequestBody | null => {
-    const { rows, pinned, build } = store.getState();
+    const { rows, pinned, pinnedBlock, build } = store.getState();
     if (build.status === 'building') return null;
+    if (pinnedBlock !== null) return null;
     if (submitBlock(rows, pinned, projectUsageCounts(editor.getState().doc)) !== null) return null;
     return buildRequestBody(rows);
   };
 
-  /** Builds `body` and records how it went; the end, for register. */
+  /**
+   * Builds `body` and records how it went; the end, for register. A source
+   * uploaded again while it built makes the result 'changed': not kept, not shown.
+   */
   const build = async (body: BuildRequestBody, started: number): Promise<BuildEnd> => {
     // The rows the body was made from, for the preview's props.
     const { rows } = store.getState();
+    const key = buildKey(body);
     store.setState({ build: { status: 'building' }, notice: null });
     const end = await runBuild(body, started);
     if (end.kind === 'stale') return end;
+    if (buildKey(body) !== key) {
+      store.setState({ build: { status: 'idle' }, notice: SOURCE_CHANGED_TEXT });
+      return { kind: 'changed' };
+    }
     store.setState({
       build:
         end.kind === 'succeeded'
           ? {
               status: 'succeeded',
-              key: JSON.stringify(body),
+              key,
               body,
               ref: end.ref,
               dependencies: end.dependencies,
@@ -269,6 +345,8 @@ export function createRegisterController({
       }
       const entries = await Promise.all(names.map(discover));
       if (started !== generation) return;
+      for (const entry of entries) bumpRevision(entry.name);
+      edited.clear();
       const pinned = pinnedProjectPack(
         editor.getState().doc,
         canvasStore.getState().loadedPackData,
@@ -280,6 +358,7 @@ export function createRegisterController({
           entry.result === null ? [] : initialRows(entry.result, pinned),
         ),
       });
+      syncPinned();
     },
 
     async upload(name, file) {
@@ -299,6 +378,9 @@ export function createRegisterController({
       }
       store.setState({ upload: { busy: false, error: null } });
       putSource({ name: result.name, result, error: null });
+      // The old preview and package list were built from what is no longer stored.
+      if (store.getState().build.status !== 'building')
+        store.setState({ build: { status: 'idle' } });
       return true;
     },
 
@@ -312,6 +394,7 @@ export function createRegisterController({
       ) {
         return;
       }
+      edited.add(key);
       store.setState({
         rows: rows.map((candidate) =>
           candidate.key === key ? { ...candidate, ...patch } : candidate,
@@ -330,7 +413,7 @@ export function createRegisterController({
       const body = ready();
       if (body === null) return 'blocked';
       const started = generation;
-      const key = JSON.stringify(body);
+      const key = buildKey(body);
       const done = store.getState().build;
       let ref: PackRef;
       if (done.status === 'succeeded' && done.key === key) {
@@ -338,6 +421,7 @@ export function createRegisterController({
       } else {
         const end = await build(body, started);
         if (end.kind === 'stale') return 'stale';
+        if (end.kind === 'changed') return 'changed';
         if (end.kind === 'failed') return 'failed';
         ref = end.ref;
       }
@@ -348,6 +432,11 @@ export function createRegisterController({
       }
       await noTransaction(editor);
       if (started !== generation) return 'stale';
+      // A source uploaded again while the edit finished: `ref` is of the old contents.
+      if (buildKey(body) !== key) {
+        store.setState({ build: { status: 'idle' }, notice: SOURCE_CHANGED_TEXT });
+        return 'changed';
+      }
       const result = editor
         .getState()
         .dispatch({ t: 'setPack', id: PROJECT_PACK_ID, ref }, { label: REGISTER_LABEL });
@@ -358,19 +447,27 @@ export function createRegisterController({
     },
 
     start() {
-      if (stopEditor !== null) return;
-      stopEditor = onDocumentReplaced(editor, () => {
-        generation += 1;
-        pool.stopAll();
-      });
+      if (stopListening !== null) return;
+      const stops = [
+        onDocumentReplaced(editor, () => {
+          generation += 1;
+          pool.stopAll();
+        }),
+        editor.subscribe(syncPinned),
+        canvasStore.subscribe(syncPinned),
+      ];
+      stopListening = () => {
+        for (const stop of stops) stop();
+      };
+      syncPinned();
       void controller.loadSources();
     },
 
     dispose() {
       generation += 1;
       pool.stopAll();
-      stopEditor?.();
-      stopEditor = null;
+      stopListening?.();
+      stopListening = null;
     },
   };
   return controller;

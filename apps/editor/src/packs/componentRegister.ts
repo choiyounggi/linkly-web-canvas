@@ -206,6 +206,27 @@ export function pinnedProjectPack(
   return pack === undefined ? null : (pack as unknown as PinnedPack);
 }
 
+export const PINNED_LOADING_TEXT = '고정된 프로젝트 팩을 불러오는 중입니다';
+export const PINNED_FAILED_TEXT = '고정된 프로젝트 팩을 불러오지 못했습니다';
+
+/**
+ * Why nothing can be built or registered yet because of the pinned project
+ * pack, or null: the document pins one but the canvas has not loaded its
+ * pack.json (still loading, or failed). Without it the rows cannot tell which
+ * components the document uses.
+ */
+export function pinnedPackBlock(
+  doc: CanvasDocument,
+  canvasPacks: Readonly<Record<string, { state: string }>>,
+  loadedPackData: readonly { id: string }[],
+): string | null {
+  if (doc.packs === undefined || !Object.hasOwn(doc.packs, PROJECT_PACK_ID)) return null;
+  if (loadedPackData.some((data) => data.id === PROJECT_PACK_ID)) return null;
+  return canvasPacks[PROJECT_PACK_ID]?.state === 'failed'
+    ? PINNED_FAILED_TEXT
+    : PINNED_LOADING_TEXT;
+}
+
 const findPinned = (pinned: PinnedPack, manifest: DetectedManifest) =>
   pinned.components.find(
     (component) =>

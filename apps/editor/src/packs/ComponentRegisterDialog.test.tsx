@@ -15,6 +15,7 @@ import {
   EMPTY_TITLE,
   NO_COMPONENTS_TITLE,
 } from './ComponentRegisterDialog';
+import { PREVIEW_MIN_HEIGHT } from './RegisterPreview';
 import { acmeSource, pinnedPack, TEST_REF } from './registerTestData';
 
 const answer = (status: number, body: unknown): PackFetchResponse => ({
@@ -76,7 +77,7 @@ function usedDocument(): CanvasDocument {
 }
 
 afterEach(() => {
-  canvasStore.setState({ loadedPackData: [] });
+  canvasStore.setState({ packs: {}, loadedPackData: [] });
 });
 
 function setup(server: Server, editor: EditorStore = createEditorStore()) {
@@ -171,6 +172,43 @@ describe('ComponentRegisterDialog', () => {
     expect(within(row('Card')).getByLabelText('Card 등록')).toHaveProperty('checked', false);
   });
 
+  it('waits for the pinned project pack before 미리보기 and 등록, then locks the row in use', async () => {
+    canvasStore.setState({ packs: { project: { state: 'loading' } } });
+    const { user, calls } = setup(
+      { sources: ['acme'], results: { acme: acmeSource() } },
+      createEditorStore({ doc: usedDocument() }),
+    );
+    await screen.findByTestId('register-source');
+    expect(screen.getByTestId('register-block').textContent).toBe(
+      '고정된 프로젝트 팩을 불러오는 중입니다',
+    );
+    expect(button('미리보기').getAttribute('aria-disabled')).toBe('true');
+    expect(button('등록').getAttribute('aria-disabled')).toBe('true');
+    await user.click(button('미리보기'));
+    await user.click(button('등록'));
+    expect(calls.filter((call) => call.startsWith('POST'))).toEqual([]);
+
+    act(() => {
+      canvasStore.setState({ packs: { project: { state: 'failed', message: 'x' } } });
+    });
+    expect(screen.getByTestId('register-block').textContent).toBe(
+      '고정된 프로젝트 팩을 불러오지 못했습니다',
+    );
+
+    act(() => {
+      canvasStore.setState({
+        packs: { project: { state: 'loaded' } },
+        loadedPackData: [{ id: 'project', ...pinnedPack() } as unknown as ComponentPack<null>],
+      });
+    });
+    expect(screen.queryByTestId('register-block')).toBeNull();
+    expect(button('미리보기').getAttribute('aria-disabled')).toBeNull();
+    const check = within(row('StatusBadge')).getByLabelText('StatusBadge 등록');
+    expect(check.getAttribute('aria-disabled')).toBe('true');
+    expect(within(row('StatusBadge')).getByLabelText('분류')).toHaveProperty('value', '상태');
+    expect(within(row('Card')).getByLabelText('Card 등록')).toHaveProperty('checked', false);
+  });
+
   it('fills the source name from the zip, checks it, and offers 바꾸기 for a known name', async () => {
     const { user } = setup({ sources: ['acme'], results: { acme: acmeSource() } });
     await screen.findByTestId('register-source');
@@ -255,6 +293,9 @@ describe('ComponentRegisterDialog', () => {
     );
     const frame = screen.getByTestId('register-preview-frame');
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    // The runtime has not said how tall the page is yet (contentHeight 0).
+    expect(frame.style.height).toBe(`${PREVIEW_MIN_HEIGHT}px`);
+    expect(PREVIEW_MIN_HEIGHT).toBe(160);
     expect(editor.getState().undoStack).toEqual([]);
 
     await user.click(button('등록'));

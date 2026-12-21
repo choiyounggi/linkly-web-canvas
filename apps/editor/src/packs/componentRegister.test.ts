@@ -13,6 +13,9 @@ import {
   parseSize,
   parseSourceList,
   parseSourceResult,
+  PINNED_FAILED_TEXT,
+  PINNED_LOADING_TEXT,
+  pinnedPackBlock,
   pinnedProjectPack,
   previewDocument,
   projectUsageCounts,
@@ -267,6 +270,28 @@ describe('buildRequestBody', () => {
   });
 });
 
+describe('pinnedPackBlock', () => {
+  const pinnedDoc = (): CanvasDocument => ({ ...createEmptyDocument(), packs: { project: REF } });
+
+  it('blocks while the pinned project pack loads, and says when it failed', () => {
+    expect(pinnedPackBlock(pinnedDoc(), {}, [])).toBe(PINNED_LOADING_TEXT);
+    expect(pinnedPackBlock(pinnedDoc(), { project: { state: 'loading' } }, [])).toBe(
+      PINNED_LOADING_TEXT,
+    );
+    expect(pinnedPackBlock(pinnedDoc(), { project: { state: 'failed' } }, [])).toBe(
+      PINNED_FAILED_TEXT,
+    );
+  });
+
+  it('blocks nothing once the pack data is there, or with no project pack pinned', () => {
+    const loaded = { project: { state: 'loaded' } };
+    expect(pinnedPackBlock(pinnedDoc(), loaded, [{ id: 'project' }])).toBeNull();
+    expect(pinnedPackBlock(createEmptyDocument(), {}, [])).toBeNull();
+    const otherPack = { ...createEmptyDocument(), packs: { other: REF } };
+    expect(pinnedPackBlock(otherPack, {}, [])).toBeNull();
+  });
+});
+
 describe('previewDocument', () => {
   it('stacks one instance per requested component with exposed defaults and the size, pinning only project', () => {
     const rows = rowsOf().map((row) =>
@@ -284,6 +309,25 @@ describe('previewDocument', () => {
       [{ source: 'pack', pack: 'project', name: 'Card' }, {}, { width: 240, height: 'hug' }],
     ]);
     expect(doc.packs).toEqual({ project: REF });
+  });
+
+  it('lays the root out as a top-left column with a 16 px gap and padding', () => {
+    const doc = previewDocument(rowsOf(), buildRequestBody(rowsOf()), REF);
+    const root = doc.nodes[Object.values(doc.pages)[0]!.root]!;
+    expect(root.layout).toEqual({
+      mode: 'stack',
+      direction: 'column',
+      gap: 16,
+      align: 'start',
+      justify: 'start',
+      wrap: false,
+    });
+    expect(root.style).toEqual({
+      paddingTop: 16,
+      paddingRight: 16,
+      paddingBottom: 16,
+      paddingLeft: 16,
+    });
   });
 
   it('draws an empty page for an empty request', () => {

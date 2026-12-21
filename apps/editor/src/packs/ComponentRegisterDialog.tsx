@@ -121,6 +121,7 @@ function DialogBody({
   const sources = useStore(controller.store, (state) => state.sources);
   const rows = useStore(controller.store, (state) => state.rows);
   const pinned = useStore(controller.store, (state) => state.pinned);
+  const pinnedBlock = useStore(controller.store, (state) => state.pinnedBlock);
   const build = useStore(controller.store, (state) => state.build);
   const notice = useStore(controller.store, (state) => state.notice);
   const doc = useEditorStore((state) => state.doc);
@@ -128,7 +129,7 @@ function DialogBody({
   const block = submitBlock(rows, pinned, usages);
   const building = build.status === 'building';
   const blockId = useId();
-  const reason = building ? BUILDING_TEXT : block;
+  const reason = building ? BUILDING_TEXT : (pinnedBlock ?? block);
 
   return (
     <div className={styles.body}>
