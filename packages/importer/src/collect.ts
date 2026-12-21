@@ -40,7 +40,8 @@ export type SourceCollectErrorCode = 'UNSUPPORTED_SOURCE_FILE' | 'UNKNOWN_DEPEND
  * - `css-import`: a `.css` file uses `@import`
  * - `file-name`: the path has characters a pack source path may not have
  * - `empty-file`: the file is empty (a pack source file may not be)
- * - `unsupported-specifier`: an `@/` import written with escapes, which cannot be rewritten
+ * - `unsupported-specifier`: an `@/` import written with escapes, which cannot be
+ *   rewritten, or a path of `react`/`react-dom` that is not a shared module (`react-dom/server`)
  */
 export type UnsupportedSourceReason =
   | 'not-found'
@@ -84,6 +85,8 @@ export class SourceCollectError extends Error {
 
 const ALLOWED_FILE = /\.(tsx|ts|css)$/;
 const REWRITTEN_EXTENSION = /\.tsx?$/;
+/** Specifiers the canvas provides; only these exact ones, no other path of their packages. */
+const SHARED_SPECIFIERS: ReadonlySet<string> = new Set(SHARED_MODULES);
 const SHARED_PACKAGES: ReadonlySet<string> = new Set(SHARED_MODULES.map((s) => s.split('/')[0]!));
 
 /** `@scope/name` or `name`: the package an import specifier names. */
@@ -152,10 +155,18 @@ export async function collectSources(options: CollectSourcesOptions): Promise<Co
   };
 
   /** The file `base` names (as is, then `.tsx`, `.ts`, `/index.tsx`, `/index.ts`). */
-  const resolve = async (from: string, specifier: string, base: string): Promise<string> => {
+  const resolve = async (from: string, specifier: string, written: string): Promise<string> => {
     const fail = (reason: UnsupportedSourceReason) =>
       new SourceCollectError('UNSUPPORTED_SOURCE_FILE', { file: from, specifier, reason });
-    if (base === '..' || base.startsWith('../') || (!inside(base) && base !== sourceDir)) {
+    // A folder import (`./`, `../`, `@/components/`) names the folder itself.
+    const base = written.replace(/\/+$/, '');
+    if (
+      base === '' ||
+      base === '.' ||
+      base === '..' ||
+      base.startsWith('../') ||
+      (!inside(base) && base !== sourceDir)
+    ) {
       throw fail('outside-source');
     }
     const candidates = [base, `${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`];
@@ -245,8 +256,16 @@ export async function collectSources(options: CollectSourcesOptions): Promise<Co
           reason: 'outside-source',
         });
       } else {
+        if (SHARED_SPECIFIERS.has(specifier)) continue;
         const name = packageOf(specifier);
-        if (SHARED_PACKAGES.has(name)) continue;
+        // Only the exact shared modules come from the canvas; `react-dom/server` and the like do not.
+        if (SHARED_PACKAGES.has(name)) {
+          throw new SourceCollectError('UNSUPPORTED_SOURCE_FILE', {
+            file,
+            specifier,
+            reason: 'unsupported-specifier',
+          });
+        }
         const range = Object.hasOwn(dependencies, name) ? dependencies[name] : undefined;
         if (typeof range !== 'string') {
           throw new SourceCollectError('UNKNOWN_DEPENDENCY', { file, package: name });

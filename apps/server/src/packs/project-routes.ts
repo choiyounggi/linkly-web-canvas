@@ -83,7 +83,8 @@ function overridden(
     return new Refusal(400, { error: 'COMPONENT_NOT_FOUND', source, file, name });
   }
   const props = { ...found.manifest.props };
-  for (const prop of requested.hiddenProps ?? []) {
+  // A name listed twice is hidden once.
+  for (const prop of new Set(requested.hiddenProps ?? [])) {
     if (!Object.hasOwn(props, prop)) {
       return new Refusal(400, { error: 'INVALID_HIDDEN_PROP', name, prop });
     }

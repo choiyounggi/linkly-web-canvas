@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Project, ts } from 'ts-morph';
 import { afterEach, describe, expect, it } from 'vitest';
 import { collectSources, SourceCollectError } from './collect';
 import { discover } from './discover';
@@ -350,6 +351,96 @@ describe('collectSources — boundaries', () => {
     expect(Object.keys(result.files)).toEqual([`${SOURCE}/src/A.tsx`, `${SOURCE}/src/B.tsx`]);
     expect(result.files[`${SOURCE}/src/A.tsx`]).toContain("from './B';");
     expect(result.packages).toEqual({});
+  });
+
+  it("folder imports ('./', '../', '@/components/') collect the folder's index.tsx, rewritten so tsc resolves it", async () => {
+    const root = await scratchSource({
+      'tsconfig.json': TSCONFIG,
+      'src/components/index.tsx': 'export const Button = 1;\n',
+      'src/components/A.tsx': "import { Button } from './';\nexport const A = Button;\n",
+      'src/components/inner/B.tsx': "import { Button } from '../';\nexport const B = Button;\n",
+      'src/pages/C.tsx': "import { Button } from '@/components/';\nexport const C = Button;\n",
+    });
+    const result = await collectSources({
+      root,
+      sourceDir: SOURCE,
+      entries: [
+        `${SOURCE}/src/components/A.tsx`,
+        `${SOURCE}/src/components/inner/B.tsx`,
+        `${SOURCE}/src/pages/C.tsx`,
+      ],
+      dependencies: {},
+    });
+    expect(Object.keys(result.files)).toEqual([
+      `${SOURCE}/src/components/A.tsx`,
+      `${SOURCE}/src/components/index.tsx`,
+      `${SOURCE}/src/components/inner/B.tsx`,
+      `${SOURCE}/src/pages/C.tsx`,
+    ]);
+    expect(result.files[`${SOURCE}/src/pages/C.tsx`]).toContain("from '../components/index';");
+    // The copies type-check on their own, with no `@/` path mapping (as in the exported project's folder).
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        jsx: ts.JsxEmit.Preserve,
+        strict: true,
+        noEmit: true,
+        types: [],
+      },
+    });
+    for (const [file, text] of Object.entries(result.files))
+      project.createSourceFile(`/${file}`, text);
+    const diagnostics = project
+      .getPreEmitDiagnostics()
+      .map((d) => ts.flattenDiagnosticMessageText(d.compilerObject.messageText, ' '));
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('a folder import of the source root itself through @/ (empty after the slash) is not-found, not a crash (boundary)', async () => {
+    const root = await scratchSource({
+      'tsconfig.json': TSCONFIG,
+      'src/A.tsx': "import x from '@/';\nexport const A = x;\n",
+    });
+    const error = await collectError(
+      collectSources({
+        root,
+        sourceDir: SOURCE,
+        entries: [`${SOURCE}/src/A.tsx`],
+        dependencies: {},
+      }),
+    );
+    expect(error).toMatchObject({ specifier: '@/', reason: 'not-found' });
+  });
+
+  it('only the exact shared modules are shared: react/jsx-runtime passes, react-dom/server is unsupported-specifier', async () => {
+    const root = await scratchSource({
+      'src/A.tsx': "import 'react/jsx-runtime';\nimport 'react-dom/client';\nexport const A = 1;\n",
+      'src/B.tsx':
+        "import { renderToString } from 'react-dom/server';\nexport const B = renderToString;\n",
+    });
+    const ok = await collectSources({
+      root,
+      sourceDir: SOURCE,
+      entries: [`${SOURCE}/src/A.tsx`],
+      dependencies: {},
+    });
+    expect(ok.packages).toEqual({});
+    const error = await collectError(
+      collectSources({
+        root,
+        sourceDir: SOURCE,
+        entries: [`${SOURCE}/src/B.tsx`],
+        dependencies: {},
+      }),
+    );
+    expect(error).toMatchObject({
+      code: 'UNSUPPORTED_SOURCE_FILE',
+      file: `${SOURCE}/src/B.tsx`,
+      specifier: 'react-dom/server',
+      reason: 'unsupported-specifier',
+    });
   });
 
   it('dynamic import() and require() are followed too', async () => {

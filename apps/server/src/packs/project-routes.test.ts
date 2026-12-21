@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../app';
+import { InMemoryProjectRepository } from '../projects/memory-repository';
 import { DiskProjectFiles } from '../sources/project-files';
 import { makeTestRoot, removeTestRoot, zipOf } from '../sources/test-zips';
 import { PACK_SOURCE_LIMITS, PROJECT_PACK_BODY_LIMIT } from './project-routes';
@@ -199,6 +200,56 @@ describe('POST /projects/:id/pack/builds', () => {
     expect(res.json()).toEqual({ error: 'INVALID_HIDDEN_PROP', name: 'StatusBadge', prop: 'nope' });
   });
 
+  it('a hidden prop listed twice is hidden once (boundary) → 202 without that prop', async () => {
+    await upload('acme', await acmeZip());
+    const res = await build({ components: [badge({ hiddenProps: ['label', 'label'] })] });
+    expect(res.statusCode).toBe(202);
+    const job = queue.enqueued[0]!.job;
+    if (job.kind !== 'project') throw new Error('expected a project job');
+    const { props } = job.draft.components[0]!.manifest;
+    expect(Object.hasOwn(props, 'label')).toBe(false);
+    expect(Object.hasOwn(props, 'status')).toBe(true);
+  });
+
+  it('400 INVALID_REQUEST when two sources need one package at different ranges, naming both', async () => {
+    const withClsx = (range: string, name: string) =>
+      sourceZip({
+        'package.json': JSON.stringify({ dependencies: { clsx: range } }),
+        [`src/${name}.tsx`]: `import clsx from 'clsx';\nexport function ${name}({ label }: { label: string }) {\n  return <span className={clsx('x')}>{label}</span>;\n}\n`,
+      });
+    await upload('a', await withClsx('^1.0.0', 'A'));
+    await upload('b', await withClsx('^2.0.0', 'B'));
+    const res = await build({
+      components: [
+        badge({ source: 'a', file: 'src/vendor/a/src/A.tsx', name: 'A' }),
+        badge({ source: 'b', file: 'src/vendor/b/src/B.tsx', name: 'B' }),
+      ],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: 'INVALID_REQUEST',
+      message: 'sources a and b need clsx at different ranges: ^1.0.0 and ^2.0.0',
+    });
+    expect(queue.enqueued).toEqual([]);
+  });
+
+  it('400 UNSUPPORTED_SOURCE_FILE unsupported-specifier for react-dom/server (not a shared module)', async () => {
+    await upload(
+      'ssr',
+      await sourceZip({ 'src/A.tsx': COMPONENT_A("import 'react-dom/server';") }),
+    );
+    const res = await build({
+      components: [badge({ source: 'ssr', file: 'src/vendor/ssr/src/A.tsx', name: 'A' })],
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toEqual({
+      error: 'UNSUPPORTED_SOURCE_FILE',
+      file: 'src/vendor/ssr/src/A.tsx',
+      specifier: 'react-dom/server',
+      reason: 'unsupported-specifier',
+    });
+  });
+
   it('400 UNSUPPORTED_SOURCE_FILE for an imported .svg', async () => {
     await upload(
       'bad',
@@ -280,5 +331,98 @@ describe('POST /projects/:id/pack/builds', () => {
     const res = await build({ components: [badge()] });
     expect(res.statusCode).toBe(503);
     expect(res.json()).toEqual({ error: 'PACK_BUILDS_DISABLED' });
+  });
+});
+
+/** Disk project files that can hold `replaceDir` until released, and record replace and list calls. */
+class GatedProjectFiles extends DiskProjectFiles {
+  readonly events: string[] = [];
+  gate: Promise<void> | undefined;
+  onHeld: (() => void) | undefined;
+
+  override async replaceDir(projectId: string, relDir: string, fromDir: string): Promise<void> {
+    if (this.gate !== undefined) {
+      this.events.push('upload:held');
+      this.onHeld?.();
+      await this.gate;
+    }
+    await super.replaceDir(projectId, relDir, fromDir);
+    this.events.push('upload:replaced');
+  }
+
+  override async list(projectId: string, relDir: string): Promise<string[]> {
+    this.events.push('build:list');
+    return super.list(projectId, relDir);
+  }
+}
+
+/** Finds projects whatever the letter case of the id, as Postgres's uuid column does. */
+class CaseInsensitiveRepository extends InMemoryProjectRepository {
+  override getProject(id: string) {
+    return super.getProject(id.toLowerCase());
+  }
+}
+
+describe('POST /projects/:id/pack/builds — one project, one lock with uploads', () => {
+  it('a build sent (with an upper-case id) during an upload waits for it and reads the new source', async () => {
+    const storage = await makeTestRoot();
+    const files = new GatedProjectFiles(storage);
+    const queue = new FakeQueue();
+    const app = buildApp({
+      projectFiles: files,
+      repository: new CaseInsensitiveRepository(),
+      packQueue: queue,
+    });
+    try {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/projects',
+        payload: { name: 'P' },
+      });
+      const id = created.json<{ id: string }>().id;
+      const upload = async (zip: Buffer) =>
+        app.inject({
+          method: 'POST',
+          url: `/projects/${id}/sources/acme`,
+          headers: { 'content-type': 'application/zip' },
+          payload: zip,
+        });
+      const component = (name: string) =>
+        `export function ${name}({ label }: { label: string }) {\n  return <span>{label}</span>;\n}\n`;
+      // v1 has A only; v2 adds B.
+      expect((await upload(await sourceZip({ 'src/A.tsx': component('A') }))).statusCode).toBe(200);
+      files.events.length = 0;
+
+      let release!: () => void;
+      files.gate = new Promise<void>((resolve) => (release = resolve));
+      const held = new Promise<void>((resolve) => (files.onHeld = resolve));
+      const uploading = upload(
+        await sourceZip({ 'src/A.tsx': component('A'), 'src/B.tsx': component('B') }),
+      );
+      await held;
+      const building = app.inject({
+        method: 'POST',
+        url: `/projects/${id.toUpperCase()}/pack/builds`,
+        payload: {
+          components: [badge({ source: 'acme', file: 'src/vendor/acme/src/B.tsx', name: 'B' })],
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // The build has not started discovering while the upload is held.
+      expect(files.events).toEqual(['upload:held']);
+      release();
+
+      expect((await uploading).statusCode).toBe(200);
+      const built = await building;
+      expect(files.events).toEqual(['upload:held', 'upload:replaced', 'build:list']);
+      expect(built.statusCode).toBe(202);
+      const job = queue.enqueued[0]!.job;
+      if (job.kind !== 'project') throw new Error('expected a project job');
+      expect(Object.keys(job.draft.files)).toEqual(['src/vendor/acme/src/B.tsx']);
+    } finally {
+      files.gate = undefined;
+      await app.close();
+      await removeTestRoot(storage);
+    }
   });
 });
