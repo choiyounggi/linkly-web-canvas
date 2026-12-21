@@ -351,6 +351,7 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     status: 'saved',
     projectId: null,
     notice: null,
+    serverVersion: 0,
     ...initial,
   };
   const listeners = new Set<() => void>();
@@ -364,6 +365,9 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     reload: vi.fn(async () => {}),
     retry: vi.fn(),
     hasUnsavedChanges: () => false,
+    flush: vi.fn(async () => true),
+    listChangeSets: vi.fn(async () => []),
+    closeChangeSet: vi.fn(async () => null),
     dispose: () => {},
   };
   const set = (patch: Partial<PersistenceState>) =>

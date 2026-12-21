@@ -37,6 +37,8 @@ export interface BuildAppOptions {
   projectFiles?: ProjectFiles;
   /** Source upload limits. Defaults to DEFAULT_SOURCE_LIMITS. */
   sourceLimits?: SourceLimits;
+  /** The clock change sets are judged idle by, in ms. Defaults to Date.now. */
+  now?: () => number;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -59,7 +61,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
 
   app.get('/health', async () => ({ status: 'ok' as const }));
-  registerProjectRoutes(app, repository);
+  registerProjectRoutes(app, repository, { now: options.now ?? Date.now });
   registerPackRoutes(app, {
     adapters: options.packAdapters ?? PACK_ADAPTERS,
     storage: options.packStorage ?? new DiskPackStorage(path.join(SERVER_DATA_DIR, 'packs')),

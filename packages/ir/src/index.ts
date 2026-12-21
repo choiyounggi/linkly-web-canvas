@@ -38,6 +38,19 @@ export {
 export { applyOp, applyOps, type ApplyManyResult, type ApplyResult } from './ops';
 export { BUILTIN_PACK_ID, isExactVersion, PACK_ID_MAX } from './packs';
 export {
+  CHANGE_SET_IDLE_MS,
+  clipEventLabel,
+  EVENT_LABEL_MAX,
+  groupChangeSets,
+  isStructuralOp,
+  opImpact,
+  opTypesLabel,
+  STRUCTURAL_OP_TYPES,
+  type ChangeImpact,
+  type ChangeSet,
+  type OpLogEntry,
+} from './changesets';
+export {
   describeTokenUsages,
   isValidTokenName,
   TOKEN_NAME_MAX,

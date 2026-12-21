@@ -1,4 +1,5 @@
 export {
+  ChangeSetRequestError,
   createPersistence,
   DEBOUNCE_MS,
   MAX_BATCH_BYTES,

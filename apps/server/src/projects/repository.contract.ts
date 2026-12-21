@@ -58,7 +58,13 @@ export function describeRepositoryContract(
 
     function append(
       id: string,
-      body: { baseVersion: number; ops: Op[]; inverses: Op[]; batchId?: string },
+      body: {
+        baseVersion: number;
+        ops: Op[];
+        inverses: Op[];
+        batchId?: string;
+        events?: { id: string; count: number; label: string }[];
+      },
     ) {
       return app.inject({
         method: 'POST',
@@ -405,6 +411,189 @@ export function describeRepositoryContract(
         );
       },
     );
+
+    it('stores the edit of each op, keeping one edit split across two batches', async () => {
+      const { id } = await createProject();
+      const ops = tokenOps(4);
+      const before = Date.now();
+      const first = await append(id, {
+        baseVersion: 0,
+        ops: ops.ops.slice(0, 3),
+        inverses: ops.inverses.slice(0, 3),
+        events: [
+          { id: 'e-1', count: 1, label: '토큰 하나' },
+          { id: 'e-2', count: 2, label: '붙여넣기' },
+        ],
+      });
+      expect(first.json()).toEqual({ version: 3 });
+      const second = await append(id, {
+        baseVersion: 3,
+        ops: ops.ops.slice(3),
+        inverses: ops.inverses.slice(3),
+        events: [{ id: 'e-2', count: 1, label: '붙여넣기' }],
+      });
+      expect(second.json()).toEqual({ version: 4 });
+
+      const log = await store.repository.listOpLog(id);
+      expect(log?.map((e) => [e.seq, e.eventId, e.label])).toEqual([
+        [1, 'e-1', '토큰 하나'],
+        [2, 'e-2', '붙여넣기'],
+        [3, 'e-2', '붙여넣기'],
+        [4, 'e-2', '붙여넣기'],
+      ]);
+      expect(log?.map((e) => e.op)).toEqual(ops.ops);
+      // Stamped when stored (Postgres: the database clock, allow a little skew).
+      for (const entry of log ?? []) {
+        expect(entry.at).toBeGreaterThan(before - 60_000);
+        expect(entry.at).toBeLessThan(Date.now() + 60_000);
+      }
+    });
+
+    it('treats a batch without events (an old client) as one edit named by its op types', async () => {
+      const { id } = await createProject();
+      const batchId = randomUUID();
+      const batch = { baseVersion: 0, batchId, ...tokenOps(2) };
+      expect((await append(id, batch)).json()).toEqual({ version: 2 });
+      const log = await store.repository.listOpLog(id);
+      expect(log?.map((e) => [e.eventId, e.label])).toEqual([
+        [batchId, 'setToken, setToken'],
+        [batchId, 'setToken, setToken'],
+      ]);
+      // A retry without events matches; one that now names events does not.
+      expect((await append(id, batch)).json()).toEqual({ version: 2 });
+      const named = await append(id, {
+        ...batch,
+        events: [{ id: batchId, count: 2, label: 'setToken, setToken' }],
+      });
+      expect(named.json()).toEqual({ version: 2 });
+      const renamed = await append(id, {
+        ...batch,
+        events: [{ id: batchId, count: 2, label: '다른 이름' }],
+      });
+      expect(renamed.statusCode).toBe(409);
+      expect(renamed.json()).toEqual({ error: 'BATCH_ID_REUSED' });
+    });
+
+    it('compares events on a retry: same events → same version, other events → BATCH_ID_REUSED', async () => {
+      const { id } = await createProject();
+      const batchId = randomUUID();
+      const events = [
+        { id: 'a', count: 1, label: '하나' },
+        { id: 'b', count: 1, label: '둘' },
+      ];
+      const batch = { baseVersion: 0, batchId, ...tokenOps(2), events };
+      expect((await append(id, batch)).json()).toEqual({ version: 2 });
+      expect((await append(id, batch)).json()).toEqual({ version: 2 });
+      // Same fields in another key order still match.
+      const reordered = events.map(({ label, count, id: eventId }) => ({
+        label,
+        count,
+        id: eventId,
+      }));
+      expect((await append(id, { ...batch, events: reordered })).json()).toEqual({ version: 2 });
+
+      for (const other of [
+        [{ id: 'a', count: 2, label: '하나' }],
+        [
+          { id: 'a', count: 1, label: '하나' },
+          { id: 'c', count: 1, label: '둘' },
+        ],
+        [
+          { id: 'a', count: 1, label: '하나' },
+          { id: 'b', count: 1, label: '셋' },
+        ],
+      ]) {
+        const res = await append(id, { ...batch, events: other });
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toEqual({ error: 'BATCH_ID_REUSED' });
+      }
+      expect((await store.repository.listOpLog(id))?.length).toBe(2);
+    });
+
+    it('rejects events that do not cover the ops exactly, through the repository too', async () => {
+      const { id } = await createProject();
+      const result = await store.repository.appendOps(id, {
+        baseVersion: 0,
+        clientId: 'c',
+        batchId: randomUUID(),
+        ...tokenOps(2),
+        events: [{ id: 'a', count: 1, label: 'x' }],
+      });
+      expect(result).toMatchObject({ ok: false, error: 'INVALID_BATCH' });
+      const twice = await store.repository.appendOps(id, {
+        baseVersion: 0,
+        clientId: 'c',
+        batchId: randomUUID(),
+        ...tokenOps(2),
+        events: [
+          { id: 'a', count: 1, label: 'x' },
+          { id: 'a', count: 1, label: 'y' },
+        ],
+      });
+      expect(twice).toMatchObject({ ok: false, error: 'INVALID_BATCH' });
+      expect(await store.repository.listOpLog(id)).toEqual([]);
+    });
+
+    it('records closes once each and lists them in order; unknown projects give null / false', async () => {
+      const { id } = await createProject();
+      expect(await store.repository.listCloses(id)).toEqual([]);
+      expect(await store.repository.addClose(id, 5)).toBe(true);
+      expect(await store.repository.addClose(id, 2)).toBe(true);
+      expect(await store.repository.addClose(id, 5)).toBe(false);
+      expect(await store.repository.listCloses(id)).toEqual([2, 5]);
+
+      const missing = randomUUID();
+      expect(await store.repository.listOpLog(missing)).toBeNull();
+      expect(await store.repository.listCloses(missing)).toBeNull();
+      expect(await store.repository.addClose(missing, 1)).toBe(false);
+    });
+
+    it('lists change sets and closes the open one once through the routes', async () => {
+      const { id, doc } = await createProject();
+      const root = Object.values(doc.pages)[0]?.root as string;
+      const style = (opacity: number): { op: Op; inverse: Op } => ({
+        op: { t: 'setStyle', id: root, patch: { opacity } },
+        inverse: { t: 'setStyle', id: root, patch: { opacity: null } },
+      });
+      const sendStyle = (base: number, eventId: string) =>
+        append(id, {
+          baseVersion: base,
+          ops: [style(base / 10).op],
+          inverses: [style(0).inverse],
+          events: [{ id: eventId, count: 1, label: '스타일' }],
+        });
+      const listSets = async () =>
+        (await app.inject({ method: 'GET', url: `/projects/${id}/changesets` })).json<{
+          changeSets: { firstSeq: number; kind: string; closed: boolean; name: string }[];
+        }>().changeSets;
+      const closeSet = async () =>
+        (await app.inject({ method: 'POST', url: `/projects/${id}/changesets/close` })).json();
+
+      await sendStyle(0, 's1');
+      await sendStyle(1, 's2');
+      await append(id, {
+        baseVersion: 2,
+        ...tokenOps(1),
+        events: [{ id: 't1', count: 1, label: '토큰' }],
+      });
+      await sendStyle(3, 's3');
+      expect((await listSets()).map((s) => [s.firstSeq, s.kind, s.closed, s.name])).toEqual([
+        [4, 'edit', false, '스타일'],
+        [3, 'structural', true, '토큰'],
+        [1, 'edit', true, '스타일 외 1개'],
+      ]);
+
+      expect(await closeSet()).toEqual({ closedAfter: 4 });
+      expect(await closeSet()).toEqual({ closedAfter: null });
+      expect(await store.repository.listCloses(id)).toEqual([4]);
+      await sendStyle(4, 's4');
+      expect((await listSets()).map((s) => [s.firstSeq, s.closed])).toEqual([
+        [5, false],
+        [4, true],
+        [3, true],
+        [1, true],
+      ]);
+    });
 
     it('lets exactly one of two concurrent batches with the same baseVersion through', async () => {
       const { id } = await createProject();

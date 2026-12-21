@@ -168,6 +168,7 @@ export function EditorShell({
                 ref={leftPanel}
                 paletteSource={paletteSource ?? runtimePaletteSource}
                 paletteActions={paletteActions}
+                persistence={persistence}
               />
               {save === null || save.phase === 'ready' ? (
                 <CanvasArea breakpoint={breakpoint} controller={controller} />

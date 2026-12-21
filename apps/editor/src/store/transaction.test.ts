@@ -67,6 +67,7 @@ describe('transactions', () => {
     expect(state().getParent('label')).toBe('root');
     const cancel = events.at(-1);
     expect(cancel?.source).toBe('cancel');
+    expect(cancel?.label).toBe('취소: drag');
     expect(cancel?.ops).toHaveLength(5);
     expect(cancel?.docVersion).toBe(state().docVersion);
   });
@@ -84,6 +85,11 @@ describe('transactions', () => {
     expect(commits).toHaveLength(1);
     const [commit] = commits;
     expect(events.at(-1)).toBe(commit);
+    expect(commit?.label).toBe('drag');
+    // Each step inside the transaction went out labeled by its op type.
+    expect(events.filter((e) => e.source === 'dispatch').map((e) => e.label)).toEqual(
+      Array.from({ length: 5 }, () => 'move'),
+    );
     expect(commit?.ops).toEqual([0, 1, 2, 3, 4].map(dragStep));
     expect(commit?.inverses).toEqual(state().undoStack[0]?.inverses);
     expect(commit?.docVersion).toBe(versionBefore);

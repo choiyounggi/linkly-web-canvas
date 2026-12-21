@@ -1,4 +1,4 @@
-import { opSchema, type Op } from '@linkly/ir';
+import { EVENT_LABEL_MAX, groupChangeSets, opSchema, type ChangeSet, type Op } from '@linkly/ir';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { ProjectRepository } from './repository';
@@ -23,11 +23,35 @@ const appendOpsBodySchema = z
     batchId: z.uuid(),
     ops: z.array(opSchema).min(1).max(MAX_BATCH_OPS),
     inverses: z.array(opSchema).max(MAX_BATCH_OPS),
+    /** The edits the ops belong to, in op order; absent: the whole batch is one edit. */
+    events: z
+      .array(
+        z.strictObject({
+          id: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+          count: z.number().int().min(1).max(MAX_BATCH_OPS),
+          label: z.string().min(1).max(EVENT_LABEL_MAX),
+        }),
+      )
+      .min(1)
+      .max(MAX_BATCH_OPS)
+      .optional(),
   })
   .refine((body) => body.ops.length === body.inverses.length, {
     message: 'ops and inverses must have the same length',
     path: ['inverses'],
-  });
+  })
+  .refine(
+    (body) =>
+      body.events === undefined ||
+      body.events.reduce((sum, event) => sum + event.count, 0) === body.ops.length,
+    { message: 'event counts must add up to the number of ops', path: ['events'] },
+  )
+  .refine(
+    (body) =>
+      body.events === undefined ||
+      new Set(body.events.map((event) => event.id)).size === body.events.length,
+    { message: 'event ids must differ within a batch', path: ['events'] },
+  );
 
 function badRequest(reply: FastifyReply, error: z.ZodError) {
   return reply.code(400).send({
@@ -42,7 +66,24 @@ function badRequest(reply: FastifyReply, error: z.ZodError) {
 const projectNotFound = (reply: FastifyReply) =>
   reply.code(404).send({ error: 'PROJECT_NOT_FOUND' });
 
-export function registerProjectRoutes(app: FastifyInstance, repository: ProjectRepository): void {
+export interface ProjectRouteOptions {
+  /** The clock change sets are judged idle by, in ms. */
+  now: () => number;
+}
+
+export function registerProjectRoutes(
+  app: FastifyInstance,
+  repository: ProjectRepository,
+  options: ProjectRouteOptions,
+): void {
+  /** The project's change sets, oldest first; null for an unknown project. */
+  const changeSetsOf = async (id: string): Promise<ChangeSet[] | null> => {
+    const log = await repository.listOpLog(id);
+    if (log === null) return null;
+    const closes = (await repository.listCloses(id)) ?? [];
+    return groupChangeSets(log, closes, options.now());
+  };
+
   app.post('/projects', async (request, reply) => {
     const body = createProjectBodySchema.safeParse(request.body);
     if (!body.success) return badRequest(reply, body.error);
@@ -70,6 +111,7 @@ export function registerProjectRoutes(app: FastifyInstance, repository: ProjectR
       batchId: body.data.batchId,
       ops: raw.ops,
       inverses: raw.inverses,
+      ...(body.data.events === undefined ? {} : { events: body.data.events }),
     });
     if (result.ok) return { version: result.version };
     switch (result.error) {
@@ -86,5 +128,26 @@ export function registerProjectRoutes(app: FastifyInstance, repository: ProjectR
       case 'INVALID_OP':
         return reply.code(422).send({ error: 'INVALID_OP', code: result.code });
     }
+  });
+
+  app.get('/projects/:id/changesets', async (request, reply) => {
+    const params = projectIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const changeSets = await changeSetsOf(params.data.id);
+    if (changeSets === null) return projectNotFound(reply);
+    return { changeSets: changeSets.reverse() };
+  });
+
+  // Closes the newest change set if it is still open; otherwise writes nothing.
+  app.post('/projects/:id/changesets/close', async (request, reply) => {
+    const params = projectIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const changeSets = await changeSetsOf(params.data.id);
+    if (changeSets === null) return projectNotFound(reply);
+    const last = changeSets.at(-1);
+    if (last === undefined || last.closed) return { closedAfter: null };
+    // false: a close at this seq was written meanwhile (another request), so this one closed nothing.
+    const added = await repository.addClose(params.data.id, last.lastSeq);
+    return { closedAfter: added ? last.lastSeq : null };
   });
 }

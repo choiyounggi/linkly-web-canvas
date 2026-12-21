@@ -46,7 +46,7 @@ export async function createTestDatabase(
     pool,
     schema,
     truncate: async () => {
-      await pool.query('TRUNCATE projects, documents, ops');
+      await pool.query('TRUNCATE projects, documents, ops, changeset_closes');
     },
     dispose: async () => {
       // Only ever the random schema created above.

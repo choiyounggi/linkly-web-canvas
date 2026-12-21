@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { createEmptyDocument, type CanvasDocument, type Op } from '@linkly/ir';
+import { createEmptyDocument, type CanvasDocument, type Op, type OpLogEntry } from '@linkly/ir';
 import type { Pool, PoolClient } from 'pg';
 import {
   checkBatchShape,
+  opEventRows,
   replay,
   sameBatchContent,
   SNAPSHOT_INTERVAL,
+  toLogEntry,
   tryApply,
   type AppendResult,
   type OpBatch,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
+  type StoredOpRow,
 } from './repository';
 
 interface DocumentRow {
@@ -19,6 +22,28 @@ interface DocumentRow {
   snapshot: CanvasDocument;
   snapshot_version: string;
 }
+
+interface OpRow {
+  seq: string;
+  op: Op;
+  inverse: Op;
+  event_id: string | null;
+  label: string | null;
+  batch_id: string;
+  created_at: Date;
+}
+
+const OP_ROW_COLUMNS = 'seq, op, inverse, event_id, label, batch_id, created_at';
+
+const storedRow = (row: OpRow): StoredOpRow => ({
+  seq: Number(row.seq),
+  op: row.op,
+  inverse: row.inverse,
+  eventId: row.event_id,
+  label: row.label,
+  batchId: row.batch_id,
+  at: row.created_at.getTime(),
+});
 
 /**
  * Stores each project as documents.snapshot plus the ops after it. JSON goes in
@@ -73,17 +98,15 @@ export class PostgresProjectRepository implements ProjectRepository {
       if (row === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
 
       // Read under the row lock above, so no batch can be added while comparing.
-      const previous = await client.query<{ seq: string; op: Op; inverse: Op }>(
-        'SELECT seq, op, inverse FROM ops WHERE project_id = $1 AND batch_id = $2 ORDER BY seq',
+      const previous = await client.query<OpRow>(
+        `SELECT ${OP_ROW_COLUMNS} FROM ops WHERE project_id = $1 AND batch_id = $2 ORDER BY seq`,
         [id, batch.batchId],
       );
       const last = previous.rows.at(-1);
       if (last !== undefined) {
-        const stored = {
-          ops: previous.rows.map((r) => r.op),
-          inverses: previous.rows.map((r) => r.inverse),
-        };
-        if (!sameBatchContent(stored, batch)) return { ok: false, error: 'BATCH_ID_REUSED' };
+        if (!sameBatchContent(previous.rows.map(storedRow), batch)) {
+          return { ok: false, error: 'BATCH_ID_REUSED' };
+        }
         return { ok: true, version: Number(last.seq) };
       }
 
@@ -95,10 +118,12 @@ export class PostgresProjectRepository implements ProjectRepository {
       if (!applied.ok) return { ok: false, error: 'INVALID_OP', code: applied.code };
 
       const next = version + batch.ops.length;
+      const events = opEventRows(batch);
       await client.query(
-        `INSERT INTO ops (project_id, seq, op, inverse, client_id, batch_id)
-         SELECT $1, $2::bigint + t.ord, t.op, t.inverse, $3, $4
-           FROM unnest($5::json[], $6::json[]) WITH ORDINALITY AS t(op, inverse, ord)`,
+        `INSERT INTO ops (project_id, seq, op, inverse, client_id, batch_id, event_id, label)
+         SELECT $1, $2::bigint + t.ord, t.op, t.inverse, $3, $4, t.event_id, t.label
+           FROM unnest($5::json[], $6::json[], $7::text[], $8::text[])
+                WITH ORDINALITY AS t(op, inverse, event_id, label, ord)`,
         [
           id,
           version,
@@ -106,6 +131,8 @@ export class PostgresProjectRepository implements ProjectRepository {
           batch.batchId,
           batch.ops.map((op) => JSON.stringify(op)),
           batch.inverses.map((op) => JSON.stringify(op)),
+          events.map((event) => event.eventId),
+          events.map((event) => event.label),
         ],
       );
       if (next - Number(row.snapshot_version) > SNAPSHOT_INTERVAL) {
@@ -124,6 +151,42 @@ export class PostgresProjectRepository implements ProjectRepository {
       await client.query('UPDATE projects SET updated_at = now() WHERE id = $1', [id]);
       return { ok: true, version: next };
     });
+  }
+
+  async listOpLog(id: string): Promise<OpLogEntry[] | null> {
+    // One statement, so the project check and the rows come from the same snapshot;
+    // a project without ops gives one row of nulls.
+    const found = await this.pool.query<OpRow | { seq: null }>(
+      `SELECT o.seq, o.op, o.inverse, o.event_id, o.label, o.batch_id, o.created_at
+         FROM projects p LEFT JOIN ops o ON o.project_id = p.id
+        WHERE p.id = $1
+        ORDER BY o.seq`,
+      [id],
+    );
+    if (found.rows.length === 0) return null;
+    return found.rows.flatMap((row) => (row.seq === null ? [] : [toLogEntry(storedRow(row))]));
+  }
+
+  async listCloses(id: string): Promise<number[] | null> {
+    const found = await this.pool.query<{ after_seq: string | null }>(
+      `SELECT c.after_seq FROM projects p
+         LEFT JOIN changeset_closes c ON c.project_id = p.id
+        WHERE p.id = $1
+        ORDER BY c.after_seq`,
+      [id],
+    );
+    if (found.rows.length === 0) return null;
+    return found.rows.flatMap((row) => (row.after_seq === null ? [] : [Number(row.after_seq)]));
+  }
+
+  async addClose(id: string, afterSeq: number): Promise<boolean> {
+    const inserted = await this.pool.query(
+      `INSERT INTO changeset_closes (project_id, after_seq)
+       SELECT id, $2 FROM projects WHERE id = $1
+       ON CONFLICT DO NOTHING`,
+      [id, afterSeq],
+    );
+    return inserted.rowCount === 1;
   }
 
   /** Test hook: the version the stored snapshot was taken at. */

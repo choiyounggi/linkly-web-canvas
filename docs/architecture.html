@@ -943,6 +943,12 @@ interface StyleParser {                   <span class="c">// 가져오기: 'css'
     </table>
   </div>
   <p>중간 묶음 하나만 되돌릴 때는 그 묶음의 역연산을 현재 상태에 적용한다. 이후 묶음이 같은 노드를 고쳤다면 되돌리기 전에 충돌 노드를 보여주고 확인을 받는다.</p>
+  <p><b>묶는 규칙(T5.1).</b> 에디터는 op 배치에 편집 경계(<code>events: {id, count, label}</code>)를 함께 보내고, 서버는 op마다 편집 id와 이름을 저장한다. 묶음은 저장하지 않고 요청 때마다 op 기록에서 계산한다(<code>@linkly/ir</code>의 <code>groupChangeSets</code>).</p>
+  <ul>
+    <li>구조 op(<code>addComponent</code>·<code>removeComponent</code>·<code>setComponent</code>·<code>setToken</code>·<code>renameToken</code>·<code>setPack</code>)가 하나라도 든 편집은 혼자 한 묶음이 되고, 앞의 열린 묶음을 닫는다.</li>
+    <li>그 밖의 편집은 열린 묶음에 붙는다. 앞 편집과 5분 이상 떨어졌거나 사용자가 "묶음 닫기"를 눌렀으면(<code>changeset_closes</code>에 남김) 새 묶음을 연다.</li>
+    <li>묶음마다 영향 범위(노드·컴포넌트·토큰·팩)를 op만 보고 모은다. 생성 코드 diff는 묶음 상세 화면과 함께 T5.2에서 만든다.</li>
+  </ul>
 </section>
 
 <section id="stack">

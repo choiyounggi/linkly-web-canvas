@@ -31,6 +31,13 @@ const EXCLUSIVE = [
   [testId('register-building'), testId('register-preview')],
   [testId('register-building'), testId('register-build-failed')],
   [testId('register-build-failed'), testId('register-preview')],
+  // 변경 묶음 (T5.1): the 기록 tab shows the section or the old notice, never both.
+  [testId('changesets-empty'), testId('changeset-row')],
+  [testId('changesets-loading'), testId('changeset-row')],
+  [testId('changesets-loading'), testId('changesets-empty')],
+  [testId('changesets-error'), testId('changeset-row')],
+  [testId('changesets-error'), testId('changesets-empty')],
+  [testId('history-empty'), testId('changesets')],
 ];
 const LIVE = process.env.UI_GATE_LIVE || '[data-live]'; // numbers that change in place
 const url = process.argv[2];
