@@ -315,6 +315,33 @@ export function classifyProp(
 }
 
 /**
+ * `spec` with a visible starting value for a required prop, so a component
+ * placed from the palette renders something and its generated JSX passes
+ * every required prop: text → the prop name, enum → the first option,
+ * boolean → false, number → min (else 0), capped at max. A spec that already
+ * has a default, and slot, event and data specs, are returned unchanged.
+ */
+export function requiredDefault(spec: PropSpec, name: string): PropSpec {
+  if ('default' in spec && spec.default !== undefined) return spec;
+  switch (spec.type) {
+    case 'text':
+      return { ...spec, default: name };
+    case 'enum': {
+      const [first] = spec.options;
+      return first === undefined ? spec : { ...spec, default: first };
+    }
+    case 'boolean':
+      return { ...spec, default: false };
+    case 'number': {
+      const start = spec.min ?? 0;
+      return { ...spec, default: spec.max !== undefined && start > spec.max ? spec.max : start };
+    }
+    default:
+      return spec;
+  }
+}
+
+/**
  * An object literal type or an interface declared in the repo. Not a class
  * instance, and not a type from the TypeScript lib (Date, Map, HTMLElement),
  * which lives under /node_modules in the in-memory project.
