@@ -18,6 +18,11 @@ export interface DiscoverOptions {
   include?: string[];
   /** Palette category of every discovered component. Default `'프로젝트'`. */
   category?: string;
+  /**
+   * Root-relative path of the tsconfig whose `paths` (and the configs it
+   * extends) resolve imports such as `@/types`. Default `tsconfig.json`.
+   */
+  tsconfig?: string;
 }
 
 export interface DiscoverProblem {
@@ -129,11 +134,35 @@ async function readRepoFile(
 }
 
 /**
- * `compilerOptions.paths` of the root tsconfig.json (and of the configs it
- * extends by a relative path inside root), with every target made absolute
- * in the in-memory project. Nothing else in the config is used.
+ * `tsconfig` as a normalized root-relative path; throws a TypeError for an
+ * absolute path, one that leaves root, or an empty one.
  */
-async function readPaths(root: string): Promise<Record<string, string[]> | undefined> {
+export function tsconfigPath(tsconfig: string | undefined): string {
+  if (tsconfig === undefined) return TSCONFIG_FILE;
+  const normalized = typeof tsconfig === 'string' ? path.posix.normalize(tsconfig) : '';
+  if (
+    normalized === '' ||
+    normalized === '.' ||
+    path.posix.isAbsolute(normalized) ||
+    normalized === '..' ||
+    normalized.startsWith('../') ||
+    tsconfig.includes('\\')
+  ) {
+    throw new TypeError(`tsconfig는 root 안의 상대 경로여야 합니다: ${JSON.stringify(tsconfig)}`);
+  }
+  return normalized;
+}
+
+/**
+ * `compilerOptions.paths` of the root-relative `tsconfig` (and of the configs
+ * it extends by a relative path inside root), with every target made absolute
+ * in the in-memory project. Nothing else in the config is used. `root` must
+ * be a real path.
+ */
+export async function readPaths(
+  root: string,
+  tsconfig: string = TSCONFIG_FILE,
+): Promise<Record<string, string[]> | undefined> {
   const chain: { dir: string; options: Record<string, unknown> }[] = [];
   const seen = new Set<string>();
   const load = async (relative: string): Promise<void> => {
@@ -168,7 +197,7 @@ async function readPaths(root: string): Promise<Record<string, string[]> | undef
         typeof options === 'object' && options !== null ? (options as Record<string, unknown>) : {},
     });
   };
-  await load(TSCONFIG_FILE);
+  await load(tsconfig);
 
   let paths: Record<string, unknown> | undefined;
   let pathsDir = '.';
@@ -323,6 +352,7 @@ async function fromTypes(
   root: string,
   include: string[],
   category: string,
+  tsconfig: string,
 ): Promise<DiscoverResult> {
   const problems: DiscoverProblem[] = [];
   const files = await walk(root, problems);
@@ -351,7 +381,7 @@ async function fromTypes(
     });
   }
 
-  const project = createProject(await readPaths(root));
+  const project = createProject(await readPaths(root, tsconfig));
   // Read again with the same checks: a file may have changed since the walk. A file
   // the parser cannot take (e.g. nested ten thousand brackets deep) is a problem, not a crash.
   const load = async (file: RepoFile): Promise<SourceFile | string> => {
@@ -402,7 +432,7 @@ async function fromTypes(
  * Drafts a manifest for every exported component under `root`: from
  * `linkly.components.ts` when the repo has one, else from the props types of
  * the files `include` matches. Rejects when `root` is not an absolute path
- * to a folder or `category` is blank.
+ * to a folder, `category` is blank or `tsconfig` is not a path inside root.
  */
 export async function discover(options: DiscoverOptions): Promise<DiscoverResult> {
   const { root } = options;
@@ -411,6 +441,7 @@ export async function discover(options: DiscoverOptions): Promise<DiscoverResult
   }
   const category = options.category ?? DEFAULT_CATEGORY;
   if (!/\S/.test(category)) throw new TypeError('category가 비어 있습니다');
+  const tsconfig = tsconfigPath(options.tsconfig);
   // The real path, so a file is inside root exactly when its own real path starts with it.
   const realRoot = await realpath(root).catch(() => undefined);
   const info = realRoot === undefined ? undefined : await lstat(realRoot);
@@ -419,5 +450,5 @@ export async function discover(options: DiscoverOptions): Promise<DiscoverResult
 
   const config = await readRepoFile(realRoot, CONFIG_FILE);
   if (config !== undefined) return fromConfig(config);
-  return fromTypes(realRoot, options.include ?? DEFAULT_INCLUDE, category);
+  return fromTypes(realRoot, options.include ?? DEFAULT_INCLUDE, category, tsconfig);
 }

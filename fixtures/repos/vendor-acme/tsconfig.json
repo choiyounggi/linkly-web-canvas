@@ -1,0 +1,11 @@
+{
+  // `@/` is this repo's own src/, not the project's.
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "strict": true,
+    "paths": {
+      "@/*": ["./src/*"]
+    }
+  },
+  "include": ["src"]
+}

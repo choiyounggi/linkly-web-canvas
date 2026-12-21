@@ -4,7 +4,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import pixelmatch from 'pixelmatch';
 
-/** The eight fixtures in fixtures/documents, in the order they run. */
+/** The nine fixtures in fixtures/documents, in the order they run. */
 export const FIXTURES = [
   'login',
   'dashboard',
@@ -14,6 +14,7 @@ export const FIXTURES = [
   'components',
   'variants',
   'mixed',
+  'vendor',
 ] as const;
 
 /**
@@ -21,7 +22,10 @@ export const FIXTURES = [
  * compared with the canvas, each with the reason: the harness's canvas
  * runtime draws ui-kit only, not packs loaded at run time.
  */
-export const COMPARE_SKIPPED: Readonly<Record<string, string>> = { mixed: 'packs' };
+export const COMPARE_SKIPPED: Readonly<Record<string, string>> = {
+  mixed: 'packs',
+  vendor: 'packs',
+};
 
 /** Whether fixture `name` is compared with the canvas (see COMPARE_SKIPPED). */
 export const comparesCanvas = (name: string): boolean => !Object.hasOwn(COMPARE_SKIPPED, name);

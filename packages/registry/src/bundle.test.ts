@@ -80,6 +80,34 @@ describe('packAdapterSchema', () => {
     );
   });
 
+  it('accepts an empty install when the pack carries its own sources (a project pack without dependencies)', () => {
+    const project: PackAdapter = {
+      id: 'project',
+      adapterVersion: '0.1.0',
+      install: {},
+      pack: {
+        id: 'project',
+        version: '1.0.0-r0123456789ab',
+        dependencies: {},
+        components: [
+          {
+            component: null,
+            manifest: manifest({ importPath: '@/vendor/acme/src/components/Button' }),
+          },
+        ],
+        source: {
+          files: { 'src/vendor/acme/src/components/Button.tsx': 'export const Button = 1;\n' },
+          always: ['src/vendor/acme/src/components/Button.tsx'],
+        },
+      },
+    };
+    expect(packAdapterProblem(project)).toBeUndefined();
+    // The other rules still hold for such a pack.
+    expect(packAdapterProblem({ ...project, install: { react: '19.3.1' } })).toContain(
+      'is shared with the canvas',
+    );
+  });
+
   it('refuses a pack that carries a component instead of data', () => {
     const bad = adapter();
     bad.pack = {

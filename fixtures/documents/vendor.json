@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_vendor": {
+      "id": "page_vendor",
+      "name": "Vendor",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 16,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": ["n_badge"]
+    },
+    "n_badge": {
+      "id": "n_badge",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "project", "name": "StatusBadge" },
+      "props": { "status": "warn", "label": "점검 중" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {},
+  "packs": {
+    "project": {
+      "version": "1.0.0",
+      "adapter": "0.1.0",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}

@@ -287,7 +287,8 @@ const ROOT_SOURCE_FILES = new Set(['components.json', 'postcss.config.mjs']);
 // A path under the generated project's src/: no `.` or `..` segment.
 const SOURCE_PATH = /^src\/[A-Za-z0-9_-]+(\/[A-Za-z0-9_.-]+)*\.(tsx|ts|css)$/;
 
-const isSourcePath = (path: string): boolean =>
+/** Whether `path` may be a key of `PackSource.files`. */
+export const isSourcePath = (path: string): boolean =>
   ROOT_SOURCE_FILES.has(path) ||
   (SOURCE_PATH.test(path) && path.split('/').every((part) => part !== '.' && part !== '..'));
 

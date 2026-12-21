@@ -76,7 +76,8 @@ export const packAdapterSchema: z.ZodType<PackAdapter> = z
     if (adapter.pack.id !== adapter.id) {
       ctx.addIssue({ code: 'custom', path: ['pack', 'id'], message: `must be ${adapter.id}` });
     }
-    if (Object.keys(adapter.install).length === 0) {
+    // A pack with its own sources (the project pack) may need no npm package.
+    if (Object.keys(adapter.install).length === 0 && adapter.pack.source === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['install'],

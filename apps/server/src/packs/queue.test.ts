@@ -1,14 +1,26 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { PackRef } from '@linkly/ir';
-import { OUTPUT_LIMIT_BYTES, PackBuildError } from '@linkly/pack-builder';
-import { describe, expect, it } from 'vitest';
+import {
+  DiskPackStorage,
+  OUTPUT_LIMIT_BYTES,
+  PackBuildError,
+  type ContainerRunner,
+} from '@linkly/pack-builder';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildState,
   enqueueAction,
   failureReason,
+  jobOf,
   parseFailure,
+  runPackBuild,
   statusFromJob,
   tailText,
   toPackRef,
+  UnknownAdapterError,
 } from './queue';
 
 const REF = { version: '6.1.6', adapter: '0.1.0', sha256: 'b'.repeat(64) };
@@ -155,6 +167,150 @@ describe('tailText', () => {
   it('defaults to the 200 KB output limit', () => {
     const text = 'x'.repeat(OUTPUT_LIMIT_BYTES + 10);
     expect(tailText(text)).toHaveLength(OUTPUT_LIMIT_BYTES);
+  });
+});
+
+describe('jobOf', () => {
+  it('reads a job queued before T4.4a ({ adapter } only) as an adapter job', () => {
+    expect(jobOf({ adapter: 'mui' })).toEqual({ kind: 'adapter', adapter: 'mui' });
+  });
+
+  it('passes adapter and project jobs through unchanged', () => {
+    const project = { kind: 'project' as const, draft: { components: [], files: {}, ranges: {} } };
+    expect(jobOf(project)).toBe(project);
+    expect(jobOf({ kind: 'adapter', adapter: 'mui' })).toEqual({ kind: 'adapter', adapter: 'mui' });
+  });
+});
+
+describe('statusFromJob — dependencies', () => {
+  it('a succeeded build carries its dependencies, keys sorted', () => {
+    const status = statusFromJob({
+      state: 'completed',
+      returnvalue: { ref: REF, dependencies: { zod: '4.6.7', clsx: '2.1.1' } },
+      log: '',
+    });
+    expect(status).toEqual({
+      state: 'succeeded',
+      ref: REF,
+      dependencies: { clsx: '2.1.1', zod: '4.6.7' },
+      log: '',
+    });
+    expect(Object.keys(status?.dependencies ?? {})).toEqual(['clsx', 'zod']);
+  });
+
+  it('a result stored before T4.4a ({ ref } only) has no dependencies field (boundary)', () => {
+    expect(statusFromJob({ state: 'completed', returnvalue: { ref: REF }, log: '' })).toEqual({
+      state: 'succeeded',
+      ref: REF,
+      log: '',
+    });
+  });
+
+  it('a failed or running job never carries dependencies', () => {
+    expect(
+      statusFromJob({
+        state: 'failed',
+        failedReason: 'RESOLVE_FAILED: npm could not resolve clsx',
+        log: '',
+      }),
+    ).toEqual({
+      state: 'failed',
+      error: { code: 'RESOLVE_FAILED', message: 'npm could not resolve clsx' },
+      log: '',
+    });
+    expect(statusFromJob({ state: 'active', log: '' })?.dependencies).toBeUndefined();
+  });
+});
+
+describe('runPackBuild', () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  const TMP = path.join(
+    repoRoot,
+    '.claude/tmp/pack-builder-test',
+    `queue-${process.pid}-${randomUUID().slice(0, 8)}`,
+  );
+  afterEach(async () => {
+    await rm(TMP, { recursive: true, force: true });
+  });
+
+  /** Writes a lock for `npm install --package-lock-only` runs and dist/ for builds. */
+  const runs: string[][] = [];
+  const runner: ContainerRunner = {
+    async run(options) {
+      runs.push([...options.command]);
+      if (options.command[0] === 'npm') {
+        const lock = { packages: { 'node_modules/clsx': { version: '2.1.1' } } };
+        await writeFile(path.join(options.workdir, 'package-lock.json'), JSON.stringify(lock));
+        return { exitCode: 0, output: 'resolved\n' };
+      }
+      await mkdir(path.join(options.workdir, 'dist'), { recursive: true });
+      await writeFile(
+        path.join(options.workdir, 'dist/pack.js'),
+        'export const linklyExports = {};',
+      );
+      await writeFile(path.join(options.workdir, 'dist/meta.json'), '{"inputs":{}}');
+      return { exitCode: 0, output: 'built\n' };
+    },
+  };
+  const options = () => ({
+    adapters: new Map(),
+    storage: new DiskPackStorage(path.join(TMP, 'packs')),
+    runner,
+    workRoot: path.join(TMP, 'work'),
+    log: () => {},
+  });
+  const draft = {
+    components: [
+      {
+        component: null,
+        manifest: {
+          name: 'Badge',
+          category: 'acme',
+          importPath: '@/vendor/acme/Badge',
+          props: {},
+          style: { target: 'wrapper' as const },
+          defaultSize: { width: 'hug' as const, height: 'hug' as const },
+          canHaveChildren: false,
+        },
+      },
+    ],
+    files: { 'src/vendor/acme/Badge.tsx': 'export const Badge = () => null;\n' },
+    ranges: { clsx: '^2.1.0' },
+  };
+
+  it('a project job: resolves the ranges, builds, returns the hashed version and exact dependencies', async () => {
+    runs.length = 0;
+    const result = await runPackBuild({ kind: 'project', draft }, options());
+    expect(runs.map((command) => command[0])).toEqual(['npm', 'sh']);
+    expect(result.dependencies).toEqual({ clsx: '2.1.1' });
+    expect(result.ref.version).toMatch(/^1\.0\.0-r[0-9a-f]{12}$/);
+    expect(result.ref.adapter).toBe('0.1.0');
+  });
+
+  it('an adapter job returns the adapter pack’s dependencies, sorted', async () => {
+    const adapter = {
+      id: 'demo',
+      adapterVersion: '0.1.0',
+      install: { '@demo/ui': '1.2.3' },
+      pack: {
+        id: 'demo',
+        version: '1.2.3',
+        dependencies: { zod: '4.6.7', '@demo/ui': '1.2.3' },
+        components: draft.components,
+      },
+    };
+    const result = await runPackBuild(
+      { kind: 'adapter', adapter: 'demo' },
+      { ...options(), adapters: new Map([['demo', adapter]]) },
+    );
+    expect(result.dependencies).toEqual({ '@demo/ui': '1.2.3', zod: '4.6.7' });
+    expect(Object.keys(result.dependencies ?? {})).toEqual(['@demo/ui', 'zod']);
+  });
+
+  it('an unknown adapter id → UnknownAdapterError (error)', async () => {
+    await expect(runPackBuild({ kind: 'adapter', adapter: 'nope' }, options())).rejects.toThrow(
+      new UnknownAdapterError('nope'),
+    );
   });
 });
 
