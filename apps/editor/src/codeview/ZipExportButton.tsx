@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { canvasStore } from '../canvas/canvasStore';
+import { useStore } from 'zustand';
+import { canvasStore, packDataLoading } from '../canvas/canvasStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { useEditorStoreApi } from '../store';
 import type { CodegenClient } from './codegenClient';
@@ -8,6 +9,7 @@ import type { CodegenFailure } from './protocol';
 import styles from './ZipExportButton.module.css';
 
 export const ZIP_FILE_NAME = 'linkly-app.zip';
+export const PACKS_LOADING_TITLE = '팩을 불러오는 중입니다';
 
 /**
  * How long a download's Blob URL is kept. Firefox and Safari can still be
@@ -40,6 +42,8 @@ export function ZipExportButton({
 }) {
   const store = useEditorStoreApi();
   const editingAllowed = useEditingAllowed();
+  // A pinned pack without loaded data (an upgrade on its way) would fail the zip as not pinned.
+  const packsLoading = useStore(canvasStore, packDataLoading);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<CodegenFailure | null>(null);
   const releases = useRef(new Map<ReturnType<typeof setTimeout>, () => void>());
@@ -89,7 +93,8 @@ export function ZipExportButton({
       <button
         type="button"
         className={styles.button}
-        disabled={busy || !editingAllowed}
+        disabled={busy || !editingAllowed || packsLoading}
+        title={packsLoading ? PACKS_LOADING_TITLE : undefined}
         onClick={() => void exportZip()}
       >
         {busy ? '내보내는 중…' : 'zip 내보내기'}

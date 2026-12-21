@@ -263,6 +263,74 @@ describe('pack loading through the bridge', () => {
     expect(canvas.getState()).toBe(before);
   });
 
+  describe('a pack pinned at another build (T4.8)', () => {
+    const ALPHA_2: PackRef = { version: '1.1.0', adapter: '1.0.0', sha256: 'd'.repeat(64) };
+    const alpha2Data = { id: 'alpha', version: '1.1.0', components: [], dependencies: {} };
+    const loadBoth = async () => {
+      ready();
+      pin('alpha', ALPHA);
+      pin('beta', BETA);
+      await flush();
+      send({
+        type: 'packsLoaded',
+        loaded: ['alpha', 'beta'],
+        failed: [],
+        palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+      });
+      expect(canvas.getState().loadedPackData).toEqual([alphaData, betaData]);
+    };
+
+    it('drops only that pack from the loaded data at once, and takes the new data once it loads', async () => {
+      FILES['/api/packs/alpha/1.1.0/1.0.0/pack.js'] = 'alpha 2 code';
+      FILES['/api/packs/alpha/1.1.0/1.0.0/pack.json'] = JSON.stringify(alpha2Data);
+      try {
+        await loadBoth();
+        pin('alpha', ALPHA_2);
+        // Before any fetch finishes: the old alpha is gone, beta stays.
+        expect(canvas.getState().loadedPackData).toEqual([betaData]);
+        await flush();
+        expect(canvas.getState().loadedPackData).toEqual([betaData]);
+        send({
+          type: 'packsLoaded',
+          loaded: ['alpha', 'beta'],
+          failed: [],
+          palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+        });
+        expect(canvas.getState().loadedPackData).toEqual([alpha2Data, betaData]);
+      } finally {
+        delete FILES['/api/packs/alpha/1.1.0/1.0.0/pack.js'];
+        delete FILES['/api/packs/alpha/1.1.0/1.0.0/pack.json'];
+      }
+    });
+
+    it('keeps the loaded data when the ref is the same build (another pack pinned, or the same ref again)', async () => {
+      await loadBoth();
+      pin('gamma', ALPHA);
+      expect(canvas.getState().loadedPackData).toEqual([alphaData, betaData]);
+      // An equal ref in a new object: the same build.
+      pin('alpha', { ...ALPHA });
+      expect(canvas.getState().loadedPackData).toEqual([alphaData, betaData]);
+    });
+
+    it('does not take the old data back from a late answer to the loadPacks before the re-pin', async () => {
+      await loadBoth();
+      // The new build's files are missing (404): alpha fails, nothing new loads.
+      pin('alpha', ALPHA_2);
+      send({
+        type: 'packsLoaded',
+        loaded: ['alpha', 'beta'],
+        failed: [],
+        palette: [UI_KIT_ENTRY, ALPHA_ENTRY],
+      });
+      expect(canvas.getState().loadedPackData).toEqual([betaData]);
+      await flush();
+      expect(canvas.getState().packs['alpha']).toEqual({
+        state: 'failed',
+        message: '팩 파일을 가져오지 못했습니다(404)',
+      });
+    });
+  });
+
   it('fetches a pack again on the next sync after HASH_MISMATCH, but not after another failure', async () => {
     const fetchesOf = (id: string) =>
       fetchPack.mock.calls.filter(([url]) => url.includes(`/${id}/`)).length;

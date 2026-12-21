@@ -140,6 +140,54 @@ describe('CodePanel', () => {
     }
   });
 
+  it('says 팩을 불러오는 중입니다 and generates nothing while a pinned pack has no loaded data, then generates', async () => {
+    vi.useFakeTimers();
+    const pack = { id: 'alpha', version: '1.1.0', components: [], dependencies: {} };
+    try {
+      // A re-pinned alpha on its way: loading, its old data already dropped.
+      act(() =>
+        canvasStore.setState({ packs: { alpha: { state: 'loading' } }, loadedPackData: [] }),
+      );
+      const { client, generate } = fakeClient(success(PAGE_FILES));
+      renderPanel(client);
+      await act(() => vi.advanceTimersByTimeAsync(600));
+      expect(screen.getByTestId('codeview-blocked').textContent).toBe('팩을 불러오는 중입니다');
+      expect(screen.queryByTestId('codeview-error')).toBeNull();
+      expect(generate).not.toHaveBeenCalled();
+      act(() =>
+        canvasStore.setState({ packs: { alpha: { state: 'loaded' } }, loadedPackData: [pack] }),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(screen.queryByTestId('codeview-blocked')).toBeNull();
+      expect(generate).toHaveBeenCalledTimes(1);
+      expect(generate.mock.lastCall?.[1]).toEqual([pack]);
+    } finally {
+      act(() => canvasStore.setState({ packs: {}, loadedPackData: [] }));
+      vi.useRealTimers();
+    }
+  });
+
+  it('generates while another pack reloads with its data kept, or a pack failed', async () => {
+    vi.useFakeTimers();
+    const pack = { id: 'beta', version: '2.1.0', components: [], dependencies: {} };
+    try {
+      act(() =>
+        canvasStore.setState({
+          packs: { beta: { state: 'loading' }, gamma: { state: 'failed', message: 'x' } },
+          loadedPackData: [pack],
+        }),
+      );
+      const { client, generate } = fakeClient(success(PAGE_FILES));
+      renderPanel(client);
+      await act(() => vi.advanceTimersByTimeAsync(300));
+      expect(screen.queryByTestId('codeview-blocked')).toBeNull();
+      expect(generate).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => canvasStore.setState({ packs: {}, loadedPackData: [] }));
+      vi.useRealTimers();
+    }
+  });
+
   it('regenerates 300 ms after the document changes, once for several quick edits', async () => {
     vi.useFakeTimers();
     try {
