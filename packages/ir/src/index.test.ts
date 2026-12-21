@@ -83,6 +83,14 @@ describe('@linkly/ir entry', () => {
         'SAMPLE_MAX_KEYS',
         'SAMPLE_MAX_ROWS',
         'SAMPLE_MAX_STRING_LENGTH',
+        'CHANGE_SET_IDLE_MS',
+        'clipEventLabel',
+        'EVENT_LABEL_MAX',
+        'groupChangeSets',
+        'isStructuralOp',
+        'opImpact',
+        'opTypesLabel',
+        'STRUCTURAL_OP_TYPES',
       ].sort(),
     );
   });
