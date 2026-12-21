@@ -779,6 +779,78 @@ describe('edit boundaries (events)', () => {
   });
 });
 
+describe('flush', () => {
+  it('sends queued edits at once, without the 1 s debounce, and resolves true once saved', async () => {
+    const { state, server, persistence } = await setup();
+    state().dispatch(setText('label', 'x'));
+    state().dispatch(setText('label', 'y'));
+    const flushed = persistence.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.opsRequests().map((r) => r.body.ops)).toEqual([
+      [setText('label', 'x'), setText('label', 'y')],
+    ]);
+    expect(await flushed).toBe(true);
+    expect(persistence.hasUnsavedChanges()).toBe(false);
+    // The debounce timer it skipped sends nothing more later.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(server.opsRequests()).toHaveLength(1);
+  });
+
+  it('waits for a batch already on the way and then the edits queued behind it', async () => {
+    const { state, server, persistence } = await setup();
+    let release!: () => void;
+    server.opsReplies.push(
+      () =>
+        new Promise((done) => {
+          release = () => done({ status: 200, body: { version: START_VERSION + 1 } });
+        }),
+    );
+    state().dispatch(setText('label', 'x'));
+    await vi.advanceTimersByTimeAsync(1000);
+    state().dispatch(setText('label', 'y'));
+    let result: boolean | null = null;
+    void persistence.flush().then((saved) => {
+      result = saved;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toBeNull();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.opsRequests().map((r) => r.body.ops)).toEqual([
+      [setText('label', 'x')],
+      [setText('label', 'y')],
+    ]);
+    expect(result).toBe(true);
+  });
+
+  it('resolves true at once with nothing unsaved', async () => {
+    const { server, persistence } = await setup();
+    expect(await persistence.flush()).toBe(true);
+    expect(server.opsRequests()).toHaveLength(0);
+  });
+
+  it.each([
+    ['refused (error)', { status: 422, body: { error: 'INVALID_OP', code: 'NODE_NOT_FOUND' } }],
+    ['a conflict', { status: 409, body: { error: 'VERSION_CONFLICT', currentVersion: 99 } }],
+    ['offline (5xx)', { status: 503, body: {} }],
+  ])('resolves false when the save is %s', async (_label, reply) => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push(reply);
+    state().dispatch(setText('label', 'x'));
+    expect(await persistence.flush()).toBe(false);
+    expect(persistence.hasUnsavedChanges()).toBe(true);
+  });
+
+  it('resolves false when disposed while waiting', async () => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push(() => new Promise(() => {}));
+    state().dispatch(setText('label', 'x'));
+    const flushed = persistence.flush();
+    persistence.dispose();
+    expect(await flushed).toBe(false);
+  });
+});
+
 describe('splitEvents and joinEvents', () => {
   const a: BatchEvent = { id: 'a', count: 2, label: 'A' };
   const b: BatchEvent = { id: 'b', count: 3, label: 'B' };
@@ -844,6 +916,8 @@ describe('change set requests', () => {
       'network',
       { status: 200, body: { changeSets: [{ ...set, kind: 'other' }] } },
       { status: 200, body: { closedAfter: 'x' } },
+      // No closedAfter at all is not "nothing closed" (null): it is a wrong answer.
+      { status: 200, body: {} },
     );
     const reasons: string[] = [];
     for (const call of [
@@ -851,12 +925,13 @@ describe('change set requests', () => {
       persistence.listChangeSets,
       persistence.listChangeSets,
       persistence.closeChangeSet,
+      persistence.closeChangeSet,
     ]) {
       const error = await call().catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ChangeSetRequestError);
       reasons.push((error as ChangeSetRequestError).reason);
     }
-    expect(reasons).toEqual(['500', '네트워크 오류', '잘못된 응답', '잘못된 응답']);
+    expect(reasons).toEqual(['500', '네트워크 오류', '잘못된 응답', '잘못된 응답', '잘못된 응답']);
   });
 
   it('parseChangeSets accepts an empty list and refuses other shapes', () => {

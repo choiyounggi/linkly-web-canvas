@@ -7,6 +7,8 @@ import styles from './ChangeSets.module.css';
 
 /** Quiet time after a save before the list is read again. */
 export const CHANGE_SETS_RELOAD_MS = 1000;
+/** Shown when 묶음 닫기 found edits it could not save; nothing is closed then. */
+export const SAVE_NOT_DONE = '저장이 끝나지 않아 묶음을 닫지 못했습니다';
 
 const IMPACT_LABELS = [
   ['nodes', '노드'],
@@ -42,7 +44,8 @@ export function ChangeSets({
 }) {
   const serverVersion = usePersistenceState(persistence)?.serverVersion ?? 0;
   const [loaded, setLoaded] = useState<Loaded>({ sets: null, error: null });
-  const [closing, setClosing] = useState(false);
+  /** saving: waiting for unsaved edits to reach the server; closing: the close request is out. */
+  const [closing, setClosing] = useState<'saving' | 'closing' | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
   /** Only the newest read may update the list. */
   const latestRead = useRef(0);
@@ -81,18 +84,25 @@ export function ChangeSets({
   }, [visible, serverVersion, load]);
 
   const newest = loaded.sets?.[0];
-  const canClose = newest !== undefined && !newest.closed && !closing;
+  const canClose = newest !== undefined && !newest.closed && closing === null;
 
+  // Edits not yet on the server are saved first, so the set closed is the one the user saw grow.
   const close = async () => {
     if (!canClose) return;
-    setClosing(true);
+    setClosing('saving');
+    if (!(await persistence.flush())) {
+      setCloseError(SAVE_NOT_DONE);
+      setClosing(null);
+      return;
+    }
+    setClosing('closing');
     try {
       await persistence.closeChangeSet();
       setCloseError(null);
     } catch (error) {
-      setCloseError(reasonOf(error));
+      setCloseError(`묶음을 닫지 못했습니다(${reasonOf(error)})`);
     } finally {
-      setClosing(false);
+      setClosing(null);
     }
     await load();
   };
@@ -110,12 +120,12 @@ export function ChangeSets({
           title={canClose ? '진행 중인 묶음을 닫고 다음 편집부터 새 묶음을 시작합니다' : undefined}
           onClick={() => void close()}
         >
-          묶음 닫기
+          {closing === 'saving' ? '저장 중…' : '묶음 닫기'}
         </button>
       </div>
       {closeError !== null && (
         <p role="alert" className={styles.alert} data-testid="changesets-close-error">
-          묶음을 닫지 못했습니다({closeError})
+          {closeError}
         </p>
       )}
       {loaded.error !== null ? (

@@ -110,3 +110,41 @@ test('style ×2, a token, style → three sets (the middle 구조); 묶음 닫�
   await expect(rows(page).nth(1)).not.toContainText('진행 중');
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+test('묶음 닫기 right after an edit saves that edit first: it ends up inside the closed set', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await expect(page.getByTestId('save-status')).toHaveText('저장됨');
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as DevWindow).__linklyCanvasStore?.getState().status ?? null),
+    )
+    .toBe('ready');
+
+  // A Frame and one width: an open set of 2 ops, on the server.
+  await page.keyboard.press('ControlOrMeta+0');
+  await page.getByLabel('컴포넌트 검색').fill('Frame');
+  await page.locator('[data-testid="palette-item"][data-entry-id="frame"]').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => rootChildren(await docOf(page)).length).toBe(1);
+  const frame = rootChildren(await docOf(page))[0]!;
+  await expect.poll(() => selected(page)).toEqual([frame]);
+  await setWidth(page, frame, 200);
+  await expect(page.getByTestId('save-status')).toHaveText('저장됨');
+  await leftTab(page, '기록').click();
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).nth(0)).toContainText('op 2개');
+
+  // One more width, and 묶음 닫기 at once, inside the 1 s before it would be saved.
+  await setWidth(page, frame, 240);
+  await expect(page.getByTestId('save-status')).toHaveText('저장 중…');
+  await closeButton(page).click();
+
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page).nth(0)).toContainText('op 3개');
+  await expect(rows(page).nth(0)).not.toContainText('진행 중');
+  await expect(closeButton(page)).toHaveAttribute('aria-disabled', 'true');
+  await expect(page.getByTestId('save-status')).toHaveText('저장됨');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

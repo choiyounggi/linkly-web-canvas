@@ -1,11 +1,18 @@
-import type { ChangeSet } from '@linkly/ir';
-import { act, render, screen, within } from '@testing-library/react';
+import type { ChangeSet, Op } from '@linkly/ir';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChangeSetRequestError, type Persistence, type PersistenceState } from '../persistence';
+import {
+  ChangeSetRequestError,
+  createPersistence,
+  type FetchLike,
+  type Persistence,
+  type PersistenceState,
+} from '../persistence';
 import { staticPaletteSource } from '../palette/paletteSource';
-import { EditorStoreProvider } from '../store';
-import { ChangeSets, CHANGE_SETS_RELOAD_MS, impactText } from './ChangeSets';
+import { createEditorStore, EditorStoreProvider } from '../store';
+import { smallDocument } from '../store/testDocument';
+import { ChangeSets, CHANGE_SETS_RELOAD_MS, impactText, SAVE_NOT_DONE } from './ChangeSets';
 import { LeftPanel } from './LeftPanel';
 
 const PROJECT = '3f1c2a4e-8b7d-4c1e-9a2b-1234567890ab';
@@ -55,13 +62,15 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     ...initial,
   };
   const listeners = new Set<() => void>();
-  const lists: (ChangeSet[] | Error)[] = [];
+  /** Answers to the next reads, in order; a promise answers when the test settles it. */
+  const lists: (ChangeSet[] | Error | Promise<ChangeSet[]>)[] = [];
   const listChangeSets = vi.fn(async () => {
     const next = lists.shift() ?? [];
     if (next instanceof Error) throw next;
     return next;
   });
   const closeChangeSet = vi.fn(async (): Promise<number | null> => 5);
+  const flush = vi.fn(async () => true);
   const persistence: Persistence = {
     getState: () => state,
     subscribe: (listener) => {
@@ -72,6 +81,7 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     reload: vi.fn(async () => {}),
     retry: vi.fn(),
     hasUnsavedChanges: () => false,
+    flush,
     listChangeSets,
     closeChangeSet,
     dispose: () => {},
@@ -81,7 +91,16 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
       state = { ...state, ...patch };
       for (const listener of listeners) listener();
     });
-  return { persistence, lists, listChangeSets, closeChangeSet, set };
+  return { persistence, lists, listChangeSets, closeChangeSet, flush, set };
+}
+
+/** A promise and the function that settles it. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 const closeButton = () => screen.getByRole('button', { name: '묶음 닫기' });
@@ -202,6 +221,145 @@ describe('ChangeSets', () => {
     view.rerender(<ChangeSets persistence={fake.persistence} visible />);
     await act(async () => {});
     expect(fake.listChangeSets).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the newer read when an older one answers after it', async () => {
+    vi.useFakeTimers();
+    const fake = fakePersistence();
+    const first = deferred<ChangeSet[]>();
+    fake.lists.push(first.promise, SETS);
+    render(<ChangeSets persistence={fake.persistence} visible />);
+    await act(async () => {});
+
+    // A save starts a second read, which answers while the first is still out.
+    fake.set({ serverVersion: 4 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CHANGE_SETS_RELOAD_MS);
+    });
+    expect(fake.listChangeSets).toHaveBeenCalledTimes(2);
+    expect(rows()).toHaveLength(2);
+
+    await act(async () => {
+      first.resolve([changeSet({ id: '1', name: '옛 목록' })]);
+    });
+    expect(rows()).toHaveLength(2);
+    expect(screen.queryByText('옛 목록')).toBeNull();
+  });
+
+  it('shows 저장 중… while unsaved edits go out, and closes only once they are saved', async () => {
+    const user = userEvent.setup();
+    const fake = fakePersistence();
+    const saved = deferred<boolean>();
+    fake.flush.mockReturnValueOnce(saved.promise);
+    fake.lists.push(SETS, SETS);
+    render(<ChangeSets persistence={fake.persistence} visible />);
+    await screen.findByRole('list');
+
+    await user.click(closeButton());
+    const waiting = screen.getByRole('button', { name: '저장 중…' });
+    expect(waiting.getAttribute('aria-disabled')).toBe('true');
+    expect(fake.closeChangeSet).not.toHaveBeenCalled();
+
+    await act(async () => {
+      saved.resolve(true);
+    });
+    expect(fake.closeChangeSet).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: '묶음 닫기' })).toBeTruthy();
+  });
+
+  it('sends no close and says so when the unsaved edits could not be saved', async () => {
+    const user = userEvent.setup();
+    const fake = fakePersistence();
+    fake.flush.mockResolvedValueOnce(false);
+    fake.lists.push(SETS);
+    render(<ChangeSets persistence={fake.persistence} visible />);
+    await screen.findByRole('list');
+
+    await user.click(closeButton());
+
+    expect((await screen.findByRole('alert')).textContent).toBe(SAVE_NOT_DONE);
+    expect(fake.closeChangeSet).not.toHaveBeenCalled();
+    expect(closeButton().getAttribute('aria-disabled')).toBe('false');
+  });
+});
+
+describe('묶음 닫기 with the real persistence', () => {
+  const setText = (text: string): Op => ({ t: 'setText', id: 'label', text });
+
+  /** Persistence on a fake server that records requests; `opsReply` answers ops POSTs. */
+  async function realSetup(opsReply: () => Promise<{ status: number; body: unknown }>) {
+    const requests: string[] = [];
+    let version = 7;
+    const fetch: FetchLike = async (url, init) => {
+      const method = init?.method ?? 'GET';
+      requests.push(`${method} ${url}`);
+      let reply: { status: number; body: unknown };
+      if (url.endsWith('/ops')) {
+        reply = await opsReply();
+        if (reply.status === 200) {
+          version += (JSON.parse(String(init?.body)) as { ops: unknown[] }).ops.length;
+          reply = { status: 200, body: { version } };
+        }
+      } else if (url.endsWith('/changesets/close')) {
+        reply = { status: 200, body: { closedAfter: version } };
+      } else if (url.endsWith('/changesets')) {
+        reply = { status: 200, body: { changeSets: [SETS[0]] } };
+      } else {
+        reply = {
+          status: 200,
+          body: { id: PROJECT, name: 'p', version, document: smallDocument() },
+        };
+      }
+      return {
+        ok: reply.status < 300,
+        status: reply.status,
+        json: async () => reply.body,
+      };
+    };
+    const store = createEditorStore();
+    const persistence = createPersistence({
+      store,
+      fetch,
+      baseUrl: '/api',
+      url: { get: () => `http://localhost/?project=${PROJECT}`, replace: () => {} },
+    });
+    await persistence.start();
+    render(<ChangeSets persistence={persistence} visible />);
+    await screen.findByRole('list');
+    return { store, persistence, requests };
+  }
+
+  it('sends the unsaved edit first: ops POST, then close POST, before the 1 s debounce', async () => {
+    const user = userEvent.setup();
+    const { store, persistence, requests } = await realSetup(async () => ({
+      status: 200,
+      body: null,
+    }));
+    store.getState().dispatch(setText('just now'));
+    await user.click(closeButton());
+    await waitFor(() => expect(requests.some((r) => r.endsWith('/close'))).toBe(true));
+
+    expect(requests.filter((r) => r.startsWith('POST'))).toEqual([
+      `POST /api/projects/${PROJECT}/ops`,
+      `POST /api/projects/${PROJECT}/changesets/close`,
+    ]);
+    expect(persistence.hasUnsavedChanges()).toBe(false);
+    persistence.dispose();
+  });
+
+  it('sends no close when the save fails, and shows why', async () => {
+    const user = userEvent.setup();
+    const { store, persistence, requests } = await realSetup(async () => ({
+      status: 500,
+      body: { error: 'INTERNAL_ERROR' },
+    }));
+    store.getState().dispatch(setText('just now'));
+    await user.click(closeButton());
+
+    expect((await screen.findByRole('alert')).textContent).toBe(SAVE_NOT_DONE);
+    expect(requests.filter((r) => r.endsWith('/close'))).toEqual([]);
+    expect(requests.filter((r) => r.endsWith('/ops'))).toHaveLength(1);
+    persistence.dispose();
   });
 });
 

@@ -365,6 +365,7 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     reload: vi.fn(async () => {}),
     retry: vi.fn(),
     hasUnsavedChanges: () => false,
+    flush: vi.fn(async () => true),
     listChangeSets: vi.fn(async () => []),
     closeChangeSet: vi.fn(async () => null),
     dispose: () => {},

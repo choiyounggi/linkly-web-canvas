@@ -95,6 +95,8 @@ export class ChangeSetRequestError extends Error {
     super(`Change set request failed: ${reason}`);
   }
 }
+/** Save states in which flush() gives up: nothing more goes out until a retry or reload. */
+const FLUSH_FAILED: ReadonlySet<SaveStatus> = new Set(['error', 'conflict', 'offline']);
 const NO_ANSWER = '네트워크 오류';
 const BAD_ANSWER = '잘못된 응답';
 
@@ -110,6 +112,12 @@ export interface Persistence {
   retry: () => void;
   /** True while some edit has not been confirmed by the server. */
   hasUnsavedChanges: () => boolean;
+  /**
+   * Sends every queued edit now (no debounce) and waits for the server: true
+   * once nothing is left unsaved, false when the project is not loaded or a
+   * save fails (error, conflict or offline) or persistence is disposed.
+   */
+  flush: () => Promise<boolean>;
   /** The project's change sets, newest first. Throws ChangeSetRequestError. */
   listChangeSets: () => Promise<ChangeSet[]>;
   /** Closes the newest change set if open: the seq it was closed after, or null. Throws ChangeSetRequestError. */
@@ -271,9 +279,22 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     serverVersion: 0,
   };
   const listeners = new Set<() => void>();
+  /** flush() calls still waiting: each settles when the queue empties or a save fails. */
+  const flushWaiters = new Set<(saved: boolean) => void>();
+  const settleFlushes = (): void => {
+    if (flushWaiters.size === 0) return;
+    let saved: boolean;
+    if (disposed || state.phase !== 'ready' || FLUSH_FAILED.has(state.status)) saved = false;
+    else if (pendingOps.length === 0 && inflight === null) saved = true;
+    else return;
+    for (const settle of [...flushWaiters]) settle(saved);
+    flushWaiters.clear();
+  };
+
   const setState = (patch: Partial<PersistenceState>): void => {
     state = { ...state, ...patch };
     for (const listener of [...listeners]) listener();
+    settleFlushes();
   };
 
   /** The server's version: the seq of the last op it has from us. */
@@ -613,6 +634,17 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       pump();
     },
     hasUnsavedChanges: () => pendingOps.length > 0 || inflight !== null,
+    flush: () =>
+      new Promise<boolean>((resolve) => {
+        flushWaiters.add(resolve);
+        // Queued ops go out without the debounce: now, or as soon as the batch on the way returns.
+        if (!disposed && state.phase === 'ready' && pendingOps.length > 0) {
+          debounceTimer = clearTimer(debounceTimer);
+          due = true;
+          pump();
+        }
+        settleFlushes();
+      }),
     listChangeSets: async () => {
       const result = await changeSetRequest('');
       const changeSets = parseChangeSets(result);
@@ -634,6 +666,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       debounceTimer = clearTimer(debounceTimer);
       retryTimer = clearTimer(retryTimer);
       listeners.clear();
+      settleFlushes();
     },
   };
 }

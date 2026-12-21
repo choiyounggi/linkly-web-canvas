@@ -144,6 +144,16 @@ describe('groupChangeSets', () => {
     expect(groupChangeSets(log, [1], 4000)).toHaveLength(1);
   });
 
+  it('does not cut at a close on the next edit’s first seq: it closes after that edit', () => {
+    const log = logOf([
+      { id: 'a', ops: [style('n')] },
+      { id: 'b', ops: [style('n')] },
+    ]);
+    expect(groupChangeSets(log, [2], 3000)).toEqual([
+      expect.objectContaining({ firstSeq: 1, lastSeq: 2, closed: true }),
+    ]);
+  });
+
   it('counts one edit split across two batches as one edit', () => {
     const log = logOf([
       { id: 'big', label: '붙여넣기', ops: [style('a'), style('b')] },
@@ -232,6 +242,19 @@ describe('opImpact', () => {
         nodes: [node('r2')],
       }).nodes,
     ).toEqual(['r2']);
+  });
+
+  it.each<Op>([
+    { t: 'remove', id: 'n' },
+    { t: 'move', id: 'n', parent: 'p', index: 0 },
+    { t: 'setStyle', id: 'n', patch: { opacity: 1 } },
+    { t: 'setLayout', id: 'n', layout: { mode: 'free' } },
+    { t: 'setText', id: 'n', text: null },
+    { t: 'setProps', id: 'n', patch: { a: 1 } },
+    { t: 'setEvent', id: 'n', event: 'onClick', handler: 'go' },
+    { t: 'setMeta', id: 'n', patch: { name: 'Hero' } },
+  ])('names the node of $t', (op) => {
+    expect(opImpact(op)).toEqual({ nodes: ['n'], components: [], tokens: [], packs: [] });
   });
 
   it('touches nothing it can name for removePage', () => {

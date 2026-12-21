@@ -65,6 +65,7 @@ describe('App with an injected store and persistence', () => {
       reload: async () => {},
       retry: () => {},
       hasUnsavedChanges: () => true,
+      flush: async () => true,
       listChangeSets: async () => [],
       closeChangeSet: async () => null,
       dispose: () => {},
