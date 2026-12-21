@@ -16,7 +16,7 @@ import {
   type Type,
   type TypeNode,
 } from 'ts-morph';
-import { classifyProp, propertyTypeNode, REASONS } from './props';
+import { classifyProp, propertyTypeNode, REASONS, requiredDefault } from './props';
 
 type ComponentFunction = FunctionDeclaration | FunctionExpression | ArrowFunction;
 
@@ -204,6 +204,55 @@ function withDefault(spec: PropSpec, value: string | number | boolean | undefine
   return spec;
 }
 
+/**
+ * The keys of every `X.defaultProps = { ... }` in the file of `found`, where X
+ * is one of the component's names (export, function or const). A spread or a
+ * computed key is skipped: its names are not known without running the code.
+ */
+function defaultPropsKeys(found: FoundComponent): Set<string> {
+  const owners = new Set<string>([found.name]);
+  if (found.exportName !== undefined) owners.add(found.exportName);
+  if (!Node.isArrowFunction(found.fn)) {
+    const own = found.fn.getName();
+    if (own !== undefined) owners.add(own);
+  }
+  const variable = found.fn.getFirstAncestorByKind(SyntaxKind.VariableDeclaration);
+  if (variable !== undefined) owners.add(variable.getName());
+
+  const keys = new Set<string>();
+  for (const statement of found.fn.getSourceFile().getStatements()) {
+    if (!Node.isExpressionStatement(statement)) continue;
+    const expression = statement.getExpression();
+    if (
+      !Node.isBinaryExpression(expression) ||
+      expression.getOperatorToken().getKind() !== SyntaxKind.EqualsToken
+    ) {
+      continue;
+    }
+    const left = expression.getLeft();
+    const right = unwrap(expression.getRight());
+    if (
+      !Node.isPropertyAccessExpression(left) ||
+      left.getName() !== 'defaultProps' ||
+      !owners.has(left.getExpression().getText()) ||
+      !Node.isObjectLiteralExpression(right)
+    ) {
+      continue;
+    }
+    for (const property of right.getProperties()) {
+      if (Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property)) {
+        const nameNode = property.getNameNode();
+        if (!Node.isComputedPropertyName(nameNode)) {
+          keys.add(
+            Node.isStringLiteral(nameNode) ? nameNode.getLiteralValue() : nameNode.getText(),
+          );
+        }
+      }
+    }
+  }
+  return keys;
+}
+
 /** The `A & B` a props type is written as, directly or through local type aliases. */
 function writtenIntersection(
   node: TypeNode | undefined,
@@ -258,11 +307,14 @@ export function buildManifest(
   const typeNode = found.propsTypeNode ?? parameter?.getTypeNode();
   const location: Node | undefined = found.propsTypeNode ?? parameter;
   const defaults = new Map<string, string | number | boolean | undefined>();
+  // Props the component gives a value itself (`size = 'md'`, defaultProps): optional.
+  const initialized = defaultPropsKeys(found);
   const nameNode = parameter?.getNameNode();
   if (nameNode !== undefined && Node.isObjectBindingPattern(nameNode)) {
     for (const element of nameNode.getElements()) {
       const key = element.getPropertyNameNode()?.getText() ?? element.getName();
       defaults.set(key, literalDefault(element));
+      if (element.hasInitializer()) initialized.add(key);
     }
   }
 
@@ -297,7 +349,9 @@ export function buildManifest(
       } else if (name === 'children' && result.spec.type === 'slot') {
         canHaveChildren = true;
       } else {
-        props[name] = withDefault(result.spec, defaults.get(name));
+        const spec = withDefault(result.spec, defaults.get(name));
+        const required = !property.isOptional() && !initialized.has(name);
+        props[name] = required ? requiredDefault(spec, name) : spec;
       }
     }
   }

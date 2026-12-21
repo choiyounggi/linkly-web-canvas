@@ -111,7 +111,11 @@ describe('POST /projects/:id/pack/builds', () => {
       defaultSize: { width: 'hug', height: 'hug' },
     });
     // Discovered with the source's own tsconfig: Status is an enum, and `label` was hidden.
-    expect(manifest.props['status']).toEqual({ type: 'enum', options: ['ok', 'warn', 'error'] });
+    expect(manifest.props['status']).toEqual({
+      type: 'enum',
+      options: ['ok', 'warn', 'error'],
+      default: 'ok',
+    });
     expect(Object.hasOwn(manifest.props, 'label')).toBe(false);
   });
 

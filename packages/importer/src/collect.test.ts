@@ -91,6 +91,7 @@ describe('collectSources — vendor-acme', () => {
     expect(result.components[0]?.manifest.props['status']).toEqual({
       type: 'enum',
       options: ['ok', 'warn', 'error'],
+      default: 'ok',
     });
   });
 

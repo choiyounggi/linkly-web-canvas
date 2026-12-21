@@ -53,7 +53,7 @@ describe('discover — discover-basic (the eight prop shapes)', () => {
             name: 'Avatar',
             category: '프로젝트',
             importPath: '@/components/Avatar',
-            props: { src: { type: 'text' }, alt: { type: 'text', default: '' } },
+            props: { src: { type: 'text', default: 'src' }, alt: { type: 'text', default: '' } },
             style: { target: 'wrapper' },
             defaultSize: { width: 'hug', height: 'hug' },
             canHaveChildren: false,
@@ -68,7 +68,7 @@ describe('discover — discover-basic (the eight prop shapes)', () => {
             importPath: '@/components/ButtonWithEvent',
             exportName: 'ButtonWithEvent',
             props: {
-              label: { type: 'text' },
+              label: { type: 'text', default: 'label' },
               onClick: { type: 'event', signature: '() => void' },
               onSave: { type: 'event', signature: '(row: unknown, index: number) => void' },
             },
@@ -85,7 +85,7 @@ describe('discover — discover-basic (the eight prop shapes)', () => {
             category: '프로젝트',
             importPath: '@/components/CardWithChildren',
             exportName: 'CardWithChildren',
-            props: { title: { type: 'text' }, footer: { type: 'slot' } },
+            props: { title: { type: 'text', default: 'title' }, footer: { type: 'slot' } },
             style: { target: 'wrapper' },
             defaultSize: { width: 'hug', height: 'hug' },
             canHaveChildren: true,
@@ -116,7 +116,7 @@ describe('discover — discover-basic (the eight prop shapes)', () => {
             category: '프로젝트',
             importPath: '@/components/GenericList',
             exportName: 'GenericList',
-            props: { title: { type: 'text' } },
+            props: { title: { type: 'text', default: 'title' } },
             style: { target: 'wrapper' },
             defaultSize: { width: 'hug', height: 'hug' },
             canHaveChildren: false,
@@ -178,7 +178,7 @@ describe('discover — discover-basic (the eight prop shapes)', () => {
             exportName: 'SizeEnum',
             props: {
               size: { type: 'enum', options: ['sm', 'md', 'lg'], default: 'md' },
-              tone: { type: 'enum', options: ['neutral', 'danger'] },
+              tone: { type: 'enum', options: ['neutral', 'danger'], default: 'neutral' },
             },
             style: { target: 'wrapper' },
             defaultSize: { width: 'hug', height: 'hug' },
@@ -385,7 +385,7 @@ describe('discover — discover-edge (hidden props, events, names)', () => {
   it('hides each unsupported prop with its reason; key and ref are skipped silently', async () => {
     const result = await discover({ root: fixture('discover-edge') });
     const found = result.components.find((c) => c.manifest.name === 'HiddenReasons');
-    expect(found?.manifest.props).toEqual({ id: { type: 'text' } });
+    expect(found?.manifest.props).toEqual({ id: { type: 'text', default: 'id' } });
     expect(found?.hidden).toEqual([
       { prop: 'inputRef', reason: 'ref는 지원하지 않습니다' },
       {
@@ -443,14 +443,16 @@ describe('discover — discover-edge (hidden props, events, names)', () => {
       'Wrapped',
       'Badge',
     ]);
-    expect(byName.get('Wrapped')?.manifest.props).toEqual({ label: { type: 'text' } });
+    expect(byName.get('Wrapped')?.manifest.props).toEqual({
+      label: { type: 'text', default: 'label' },
+    });
     expect(byName.get('Renamed')?.manifest).toMatchObject({
       exportName: 'Renamed',
       props: { visible: { type: 'boolean', default: true } },
     });
     expect(byName.get('Panel')?.manifest).toMatchObject({
       importPath: '@/components/Panel',
-      props: { count: { type: 'number' } },
+      props: { count: { type: 'number', default: 0 } },
     });
     expect(byName.get('Untyped')?.hidden).toEqual([
       { prop: 'props', reason: 'props 타입을 해석하지 못했습니다' },
@@ -707,7 +709,11 @@ describe('discover — type edge cases', () => {
       `export function Choice(props: { fifty: ${literals(50)}; many: ${literals(51)} }) {\n  return <div>{props.fifty}</div>;\n}\n`,
     );
     expect(found?.manifest.props).toEqual({
-      fifty: { type: 'enum', options: Array.from({ length: 50 }, (_, i) => `v${i}`) },
+      fifty: {
+        type: 'enum',
+        options: Array.from({ length: 50 }, (_, i) => `v${i}`),
+        default: 'v0',
+      },
     });
     expect(found?.hidden).toEqual([
       { prop: 'many', reason: '문자열 리터럴은 2~50개일 때만 선택지로 바꿉니다' },
@@ -755,6 +761,98 @@ describe('discover — default exports through memo and forwardRef', () => {
       problems: [{ file: 'src/components/Anon.tsx', message: '이름 없는 default export' }],
       source: 'types',
     });
+  });
+});
+
+describe('discover — starting values of required props', () => {
+  it('vendor-acme StatusBadge: status gets the first Status option, label its own name', async () => {
+    const result = await discover({ root: fixture('vendor-acme') });
+    const badge = result.components.find((c) => c.manifest.name === 'StatusBadge');
+    expect(badge?.manifest.props).toEqual({
+      status: { type: 'enum', options: ['ok', 'warn', 'error'], default: 'ok' },
+      label: { type: 'text', default: 'label' },
+    });
+    expect(componentManifestSchema.safeParse(badge?.manifest).success).toBe(true);
+  });
+
+  it('fills every required kind and leaves optional, initialized and defaultProps props alone', async () => {
+    const found = await discoverOne(
+      'Mixed',
+      [
+        "type Tone = 'calm' | 'loud';",
+        'type Row = { id: string };',
+        'export function Mixed({ size = SIZE, tag = "b" }: {',
+        '  title: string; tone: Tone; open: boolean; count: number;',
+        '  note?: string; mood?: Tone; on?: boolean; step?: number;',
+        '  size: number; tag: string; hint: string; shown: boolean;',
+        '  icon: React.ReactNode; onPick: () => void; rows: Row[]; maybe: string | undefined;',
+        '}) {',
+        '  return <div>{size}{tag}</div>;',
+        '}',
+        'const SIZE = 3;',
+        "Mixed.defaultProps = { hint: 'x', 'shown': true };",
+        '',
+      ].join('\n'),
+    );
+    expect(found?.manifest.props).toEqual({
+      title: { type: 'text', default: 'title' },
+      tone: { type: 'enum', options: ['calm', 'loud'], default: 'calm' },
+      open: { type: 'boolean', default: false },
+      count: { type: 'number', default: 0 },
+      note: { type: 'text' },
+      mood: { type: 'enum', options: ['calm', 'loud'] },
+      on: { type: 'boolean' },
+      step: { type: 'number' },
+      size: { type: 'number' },
+      tag: { type: 'text', default: 'b' },
+      hint: { type: 'text' },
+      shown: { type: 'boolean' },
+      icon: { type: 'slot' },
+      onPick: { type: 'event', signature: '() => void' },
+      rows: { type: 'data', shape: 'array', fields: { id: 'string' } },
+      maybe: { type: 'text', default: 'maybe' },
+    });
+    expect(componentManifestSchema.safeParse(found?.manifest).success).toBe(true);
+  });
+
+  it('reads defaultProps set on the inner function of a memo export', async () => {
+    const found = await discoverOne(
+      'Memoed',
+      [
+        "import { memo } from 'react';",
+        'function Inner({ title, sub }: { title: string; sub: string }) {',
+        '  return <h1>{title}{sub}</h1>;',
+        '}',
+        "Inner.defaultProps = { sub: 's' };",
+        'export const Memoed = memo(Inner);',
+        '',
+      ].join('\n'),
+    );
+    expect(found?.manifest.props).toEqual({
+      title: { type: 'text', default: 'title' },
+      sub: { type: 'text' },
+    });
+  });
+
+  it('puts nothing in for a required prop the detection hid (error)', async () => {
+    const found = await discoverOne(
+      'Opaque',
+      'export function Opaque(props: { value: unknown; pair: [string, number]; label: string }) {\n  return <div>{props.label}</div>;\n}\n',
+    );
+    expect(found?.manifest.props).toEqual({ label: { type: 'text', default: 'label' } });
+    expect(found?.hidden).toEqual([
+      { prop: 'value', reason: '타입을 해석하지 못했습니다' },
+      { prop: 'pair', reason: '튜플은 지원하지 않습니다' },
+    ]);
+  });
+
+  it('gives a component with no props an empty props object (boundary)', async () => {
+    const found = await discoverOne(
+      'Divider',
+      'export function Divider() {\n  return <hr />;\n}\n',
+    );
+    expect(found?.manifest.props).toEqual({});
+    expect(found?.hidden).toEqual([]);
   });
 });
 
