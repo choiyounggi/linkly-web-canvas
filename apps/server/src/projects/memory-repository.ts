@@ -1,17 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import { createEmptyDocument, type CanvasDocument, type Op } from '@linkly/ir';
+import { createEmptyDocument, type CanvasDocument, type Op, type OpLogEntry } from '@linkly/ir';
 import {
   checkBatchShape,
+  opEventRows,
   replay,
   sameBatchContent,
   SNAPSHOT_INTERVAL,
+  toLogEntry,
   tryApply,
   type AppendResult,
   type OpBatch,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
+  type StoredOpRow,
 } from './repository';
+
+interface StoredOp {
+  op: string;
+  inverse: string;
+  clientId: string;
+  batchId: string;
+  eventId: string;
+  label: string;
+  /** When it was stored, in ms by the repository's clock. */
+  at: number;
+}
 
 interface StoredProject {
   name: string;
@@ -20,14 +34,36 @@ interface StoredProject {
   snapshot: string;
   snapshotVersion: number;
   /** ops[k] has seq k + 1. */
-  ops: { op: string; inverse: string; clientId: string; batchId: string }[];
+  ops: StoredOp[];
   /** batchId → version after that batch. */
   batches: Map<string, number>;
+  /** Seqs after which the open change set was closed, ascending. */
+  closes: number[];
 }
+
+export interface InMemoryProjectRepositoryOptions {
+  /** Time stamped on each stored op, in ms. Defaults to Date.now. */
+  now?: () => number;
+}
+
+const rowOf = (row: StoredOp, index: number): StoredOpRow => ({
+  seq: index + 1,
+  op: JSON.parse(row.op) as Op,
+  inverse: JSON.parse(row.inverse) as Op,
+  eventId: row.eventId,
+  label: row.label,
+  batchId: row.batchId,
+  at: row.at,
+});
 
 /** Process-local store for tests and for running without DATABASE_URL. Lost on restart. */
 export class InMemoryProjectRepository implements ProjectRepository {
   private readonly projects = new Map<string, StoredProject>();
+  private readonly now: () => number;
+
+  constructor(options: InMemoryProjectRepositoryOptions = {}) {
+    this.now = options.now ?? Date.now;
+  }
 
   async createProject(name: string): Promise<ProjectSummary> {
     const id = randomUUID();
@@ -38,6 +74,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
       snapshotVersion: 0,
       ops: [],
       batches: new Map(),
+      closes: [],
     });
     return { id, name, version: 0 };
   }
@@ -57,12 +94,10 @@ export class InMemoryProjectRepository implements ProjectRepository {
 
     const previous = project.batches.get(batch.batchId);
     if (previous !== undefined) {
-      const rows = project.ops.filter((row) => row.batchId === batch.batchId);
-      const stored = {
-        ops: rows.map((row) => JSON.parse(row.op) as unknown),
-        inverses: rows.map((row) => JSON.parse(row.inverse) as unknown),
-      };
-      if (!sameBatchContent(stored, batch)) return { ok: false, error: 'BATCH_ID_REUSED' };
+      const rows = project.ops.flatMap((row, index) =>
+        row.batchId === batch.batchId ? [rowOf(row, index)] : [],
+      );
+      if (!sameBatchContent(rows, batch)) return { ok: false, error: 'BATCH_ID_REUSED' };
       return { ok: true, version: previous };
     }
     if (batch.baseVersion !== project.version) {
@@ -71,12 +106,17 @@ export class InMemoryProjectRepository implements ProjectRepository {
     const applied = tryApply(current(project), batch.ops);
     if (!applied.ok) return { ok: false, error: 'INVALID_OP', code: applied.code };
 
+    const at = this.now();
+    const events = opEventRows(batch);
     batch.ops.forEach((op, i) => {
       project.ops.push({
         op: JSON.stringify(op),
         inverse: JSON.stringify(batch.inverses[i]),
         clientId: batch.clientId,
         batchId: batch.batchId,
+        eventId: events[i]!.eventId,
+        label: events[i]!.label,
+        at,
       });
     });
     project.version += batch.ops.length;
@@ -86,6 +126,24 @@ export class InMemoryProjectRepository implements ProjectRepository {
       project.snapshotVersion = project.version;
     }
     return { ok: true, version: project.version };
+  }
+
+  async listOpLog(id: string): Promise<OpLogEntry[] | null> {
+    const project = this.projects.get(id);
+    if (project === undefined) return null;
+    return project.ops.map((row, index) => toLogEntry(rowOf(row, index)));
+  }
+
+  async listCloses(id: string): Promise<number[] | null> {
+    const project = this.projects.get(id);
+    return project === undefined ? null : [...project.closes];
+  }
+
+  async addClose(id: string, afterSeq: number): Promise<boolean> {
+    const project = this.projects.get(id);
+    if (project === undefined || project.closes.includes(afterSeq)) return false;
+    project.closes = [...project.closes, afterSeq].sort((a, b) => a - b);
+    return true;
   }
 
   /** Test hook: the version the stored snapshot was taken at. */

@@ -53,6 +53,45 @@ describe.skipIf(TEST_DATABASE_URL === undefined)('Postgres', () => {
       ]);
     });
 
+    it('reads rows from before 002_changesets (null event_id) as one edit per batch', async () => {
+      const repo = new PostgresProjectRepository(db.pool);
+      const { id } = await repo.createProject('Old rows');
+      const batchId = randomUUID();
+      const ops = [
+        { t: 'setToken' as const, name: 'a', value: { type: 'string' as const, value: 'x' } },
+        { t: 'setToken' as const, name: 'b', value: { type: 'string' as const, value: 'y' } },
+      ];
+      const inverses = [
+        { t: 'setToken' as const, name: 'a', value: null },
+        { t: 'setToken' as const, name: 'b', value: null },
+      ];
+      await repo.appendOps(id, { baseVersion: 0, clientId: 'c', batchId, ops, inverses });
+      // What an old server wrote: no event id, no label.
+      await db.pool.query('UPDATE ops SET event_id = NULL, label = NULL WHERE project_id = $1', [
+        id,
+      ]);
+
+      const log = await repo.listOpLog(id);
+      expect(log?.map((e) => [e.seq, e.eventId, e.label])).toEqual([
+        [1, `batch:${batchId}`, null],
+        [2, `batch:${batchId}`, null],
+      ]);
+      // A retry from an old client still matches the stored batch; other events do not.
+      expect(
+        await repo.appendOps(id, { baseVersion: 0, clientId: 'c', batchId, ops, inverses }),
+      ).toEqual({ ok: true, version: 2 });
+      expect(
+        await repo.appendOps(id, {
+          baseVersion: 0,
+          clientId: 'c',
+          batchId,
+          ops,
+          inverses,
+          events: [{ id: 'x', count: 2, label: 'x' }],
+        }),
+      ).toEqual({ ok: false, error: 'BATCH_ID_REUSED' });
+    });
+
     it('throws for a batchId that is not a uuid (the route rejects it first)', async () => {
       const repo = new PostgresProjectRepository(db.pool);
       const { id } = await repo.createProject('Bad batch');

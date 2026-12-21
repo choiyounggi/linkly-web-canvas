@@ -3,6 +3,7 @@ import type { Op } from '@linkly/ir';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { BODY_LIMIT_BYTES, buildApp } from '../app';
+import { InMemoryProjectRepository } from './memory-repository';
 import { MAX_BATCH_OPS } from './routes';
 
 const token = (name: string): Op => ({
@@ -208,12 +209,179 @@ describe('project routes (in-memory)', () => {
         createProject: () => Promise.reject(new Error('db password is hunter2')),
         getProject: () => Promise.reject(new Error('boom')),
         appendOps: () => Promise.reject(new Error('boom')),
+        listOpLog: () => Promise.reject(new Error('boom')),
+        listCloses: () => Promise.reject(new Error('boom')),
+        addClose: () => Promise.reject(new Error('boom')),
         close: () => Promise.resolve(),
       },
     });
     const res = await failing.inject({ method: 'POST', url: '/projects', payload: { name: 'x' } });
+    const sets = await failing.inject({
+      method: 'GET',
+      url: `/projects/${randomUUID()}/changesets`,
+    });
     await failing.close();
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({ error: 'INTERNAL_ERROR' });
+    expect(sets.statusCode).toBe(500);
+    expect(sets.json()).toEqual({ error: 'INTERNAL_ERROR' });
+  });
+});
+
+describe('change set routes (in-memory)', () => {
+  let app: FastifyInstance;
+  let repository: InMemoryProjectRepository;
+  let projectId: string;
+  let clock: number;
+
+  beforeEach(async () => {
+    clock = 1_000_000;
+    const now = () => clock;
+    repository = new InMemoryProjectRepository({ now });
+    app = buildApp({ repository, now });
+    const res = await app.inject({ method: 'POST', url: '/projects', payload: { name: 'Site' } });
+    projectId = res.json<{ id: string }>().id;
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  /** setToken ops named `names` on a project at version 0. */
+  const postOps = (names: string[], events?: unknown) =>
+    app.inject({
+      method: 'POST',
+      url: `/projects/${projectId}/ops`,
+      payload: {
+        baseVersion: 0,
+        clientId: 'c',
+        batchId: randomUUID(),
+        ops: names.map(token),
+        inverses: names.map(untoken),
+        ...(events === undefined ? {} : { events }),
+      },
+    });
+  const list = (id = projectId) => app.inject({ method: 'GET', url: `/projects/${id}/changesets` });
+  const close = (id = projectId) =>
+    app.inject({ method: 'POST', url: `/projects/${id}/changesets/close` });
+
+  it.each([
+    ['counts that add up to fewer ops', [{ id: 'e1', count: 1, label: 'x' }]],
+    ['counts that add up to more ops', [{ id: 'e1', count: 3, label: 'x' }]],
+    [
+      'the same id twice',
+      [
+        { id: 'e1', count: 1, label: 'x' },
+        { id: 'e1', count: 1, label: 'y' },
+      ],
+    ],
+    ['an empty list', []],
+  ])('POST ops with events of %s → 400 naming events', async (_label, events) => {
+    const res = await postOps(['a', 'b'], events);
+    expect(res.statusCode).toBe(400);
+    const body = res.json<{ error: string; issues: { path: string }[] }>();
+    expect(body.error).toBe('INVALID_REQUEST');
+    expect(body.issues.map((i) => i.path)).toContain('events');
+  });
+
+  it.each([
+    ['an id with a space', { id: 'e 1', count: 1, label: 'x' }, 'events.0.id'],
+    ['an id of 65 characters', { id: 'e'.repeat(65), count: 1, label: 'x' }, 'events.0.id'],
+    ['an empty label', { id: 'e1', count: 1, label: '' }, 'events.0.label'],
+    ['a label of 201 characters', { id: 'e1', count: 1, label: 'x'.repeat(201) }, 'events.0.label'],
+    ['a count of 0', { id: 'e1', count: 0, label: 'x' }, 'events.0.count'],
+    ['an unknown key', { id: 'e1', count: 1, label: 'x', extra: 1 }, 'events.0'],
+  ])('POST ops with an event with %s → 400', async (_label, event, path) => {
+    const res = await postOps(['a'], [event]);
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ issues: { path: string }[] }>().issues.map((i) => i.path)).toContain(path);
+  });
+
+  it('accepts an id of 64 characters and a label of 200', async () => {
+    const res = await postOps(['a'], [{ id: 'E_-9'.repeat(16), count: 1, label: 'x'.repeat(200) }]);
+    expect(res.statusCode).toBe(200);
+    expect((await list()).json<{ changeSets: { name: string }[] }>().changeSets[0]?.name).toBe(
+      'x'.repeat(200),
+    );
+  });
+
+  it('GET and close of an unknown project → 404 PROJECT_NOT_FOUND; a bad id → 400', async () => {
+    const missing = randomUUID();
+    for (const res of [await list(missing), await close(missing)]) {
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: 'PROJECT_NOT_FOUND' });
+    }
+    expect((await list('nope')).statusCode).toBe(400);
+    expect((await close('nope')).statusCode).toBe(400);
+  });
+
+  it('a project without ops has no change sets, and closing it writes nothing', async () => {
+    expect((await list()).json()).toEqual({ changeSets: [] });
+    const res = await close();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ closedAfter: null });
+    expect((await list()).json()).toEqual({ changeSets: [] });
+  });
+
+  it('lists the newest set first; nothing to close after structural sets', async () => {
+    await postOps(
+      ['a', 'b'],
+      [
+        { id: 'e1', count: 1, label: '토큰 a' },
+        { id: 'e2', count: 1, label: '토큰 b' },
+      ],
+    );
+    const sets = (await list()).json<{
+      changeSets: { id: string; name: string; kind: string; closed: boolean }[];
+    }>().changeSets;
+    // Both setToken edits are structural: one set each, already closed.
+    expect(sets.map((s) => [s.id, s.name, s.kind, s.closed])).toEqual([
+      ['2', '토큰 b', 'structural', true],
+      ['1', '토큰 a', 'structural', true],
+    ]);
+    expect((await close()).json()).toEqual({ closedAfter: null });
+    expect(await repository.listCloses(projectId)).toEqual([]);
+  });
+
+  it('closes an open edit set once: the second close answers null and adds no row', async () => {
+    const root = (await app.inject({ method: 'GET', url: `/projects/${projectId}` })).json<{
+      document: { pages: Record<string, { root: string }> };
+    }>().document.pages;
+    const rootId = Object.values(root)[0]?.root as string;
+    const style: Op = { t: 'setStyle', id: rootId, patch: { opacity: 0.5 } };
+    const unstyle: Op = { t: 'setStyle', id: rootId, patch: { opacity: null } };
+    const send = (base: number) =>
+      app.inject({
+        method: 'POST',
+        url: `/projects/${projectId}/ops`,
+        payload: {
+          baseVersion: base,
+          clientId: 'c',
+          batchId: randomUUID(),
+          ops: [style],
+          inverses: [unstyle],
+          events: [{ id: `e${base}`, count: 1, label: '스타일' }],
+        },
+      });
+    await send(0);
+    const before = (await list()).json<{ changeSets: { closed: boolean }[] }>().changeSets;
+    expect(before.map((s) => s.closed)).toEqual([false]);
+
+    expect((await close()).json()).toEqual({ closedAfter: 1 });
+    expect(await repository.listCloses(projectId)).toEqual([1]);
+    expect((await close()).json()).toEqual({ closedAfter: null });
+    expect(await repository.listCloses(projectId)).toEqual([1]);
+    expect((await list()).json<{ changeSets: unknown[] }>().changeSets).toEqual([
+      expect.objectContaining({ closed: true, opCount: 1 }),
+    ]);
+
+    clock += 1000;
+    await send(1);
+    const after = (await list()).json<{ changeSets: { firstSeq: number; closed: boolean }[] }>()
+      .changeSets;
+    expect(after.map((s) => [s.firstSeq, s.closed])).toEqual([
+      [2, false],
+      [1, true],
+    ]);
   });
 });
