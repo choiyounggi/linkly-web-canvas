@@ -14,6 +14,16 @@ export function newNonce(
 }
 
 /**
+ * A runtime iframe's one-time nonce and its URL (env VITE_CANVAS_RUNTIME_URL):
+ * every iframe gets its own. The canvas and the 컴포넌트 등록 preview use it.
+ */
+export function newRuntimeFrame(): { nonce: string; src: string } {
+  const nonce = newNonce();
+  const configured = import.meta.env['VITE_CANVAS_RUNTIME_URL'] as string | undefined;
+  return { nonce, src: canvasRuntimeUrl(configured, window.location.origin, nonce) };
+}
+
+/**
  * Where the canvas runtime page lives (env VITE_CANVAS_RUNTIME_URL), with the
  * editor's origin attached (the runtime reads messages from that origin only)
  * and this iframe's one-time `nonce` (the runtime sends it back in every

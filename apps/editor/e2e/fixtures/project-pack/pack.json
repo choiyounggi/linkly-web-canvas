@@ -1,0 +1,20 @@
+{
+  "id": "project",
+  "version": "1.0.0-r0123456789ab",
+  "components": [
+    {
+      "component": null,
+      "manifest": {
+        "name": "StatusBadge",
+        "label": "상태 배지",
+        "category": "acme",
+        "importPath": "@/vendor/acme/src/components/StatusBadge",
+        "props": { "text": { "type": "text", "default": "진행 중" } },
+        "style": { "target": "wrapper" },
+        "defaultSize": { "width": "hug", "height": "hug" },
+        "canHaveChildren": false
+      }
+    }
+  ],
+  "dependencies": { "clsx": "2.1.1" }
+}

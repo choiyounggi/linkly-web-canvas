@@ -1,14 +1,25 @@
 import { useDraggable } from '@dnd-kit/core';
 import { findInstances } from '@linkly/ir';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useStore } from 'zustand';
 import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { getPackAdder } from '../packs/packAdder';
+import { ComponentRegisterDialog } from '../packs/ComponentRegisterDialog';
 import { PackAddPanel } from '../packs/PackAddPanel';
+import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
+import { useProjectId } from '../shell/projectId';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { PackAlerts } from './PackAlerts';
-import { filterPalette, type PaletteEntry, type PaletteSource } from './paletteSource';
+import {
+  filterPalette,
+  packDisplayName,
+  PROJECT_PACK_ID,
+  type PaletteEntry,
+  type PaletteSource,
+} from './paletteSource';
 import styles from './Palette.module.css';
 
 export const PALETTE_QUERY_MAX_LENGTH = 64;
@@ -35,6 +46,7 @@ function PaletteItem({
   actions,
   blockedReason,
   detail,
+  packName,
 }: {
   entry: PaletteEntry;
   actions?: PaletteActions;
@@ -42,6 +54,8 @@ function PaletteItem({
   blockedReason?: string | undefined;
   /** A second line under the name. */
   detail?: string;
+  /** The pack it comes from, shown small under the name and added to its name: "Button (MUI)". */
+  packName?: string | undefined;
 }) {
   const enabled = (actions?.canCreate(entry.id) ?? false) && blockedReason === undefined;
   const data: PaletteDragData = { entryId: entry.id, name: entry.name };
@@ -54,7 +68,8 @@ function PaletteItem({
     <button
       ref={setNodeRef}
       type="button"
-      className={styles.item}
+      className={packName === undefined ? styles.item : `${styles.item} ${styles.packItem}`}
+      aria-label={packName === undefined ? undefined : `${entry.name} (${packName})`}
       data-testid="palette-item"
       data-entry-id={entry.id}
       data-entry-category={entry.category}
@@ -71,12 +86,12 @@ function PaletteItem({
         if (enabled) actions?.insert(entry.id);
       }}
     >
-      {detail === undefined ? (
+      {detail === undefined && packName === undefined ? (
         entry.name
       ) : (
         <>
           <span className={styles.itemName}>{entry.name}</span>
-          <span className={styles.itemDetail}>{detail}</span>
+          <span className={styles.itemDetail}>{detail ?? packName}</span>
         </>
       )}
     </button>
@@ -135,6 +150,53 @@ function LocalGroup({
   );
 }
 
+export const REGISTER_UNAVAILABLE = '프로젝트를 연 뒤 쓸 수 있습니다';
+
+/**
+ * 컴포넌트 등록: opens its dialog over the editor; closing it brings focus
+ * back here. Only with an open project that can be edited.
+ */
+function RegisterButton() {
+  const projectId = useProjectId();
+  const editingAllowed = useEditingAllowed();
+  const available = projectId !== null && editingAllowed;
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  // The project reloading or going away closes the dialog for good, not just while it
+  // lasts (state adjusted while rendering, as React suggests instead of an effect).
+  if (open && !available) setOpen(false);
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={styles.addPackButton}
+        aria-haspopup="dialog"
+        aria-disabled={!available || undefined}
+        title={available ? undefined : REGISTER_UNAVAILABLE}
+        onClick={() => {
+          if (available) setOpen(true);
+        }}
+      >
+        컴포넌트 등록
+      </button>
+      {open &&
+        available &&
+        createPortal(
+          <ComponentRegisterDialog
+            key={projectId}
+            projectId={projectId}
+            onClose={() => {
+              setOpen(false);
+              buttonRef.current?.focus();
+            }}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
 /**
  * The search text lives with the caller so it survives this component
  * unmounting (the left panel drops its contents while collapsed).
@@ -175,20 +237,32 @@ export function Palette({
   const packAdder = useMemo(() => getPackAdder(editor), [editor]);
   const [packsOpen, setPacksOpen] = useState(false);
   const packButtonRef = useRef<HTMLButtonElement>(null);
+  const adapters = useStore(packAdder.store, (state) => state.list.adapters);
+  const listStatus = useStore(packAdder.store, (state) => state.list.status);
+  // An adapter-built pack shows its adapter's label, which only the adapter list has.
+  const needsAdapterLabels = entries.some(
+    (entry) => entry.pack !== undefined && entry.pack !== PROJECT_PACK_ID,
+  );
+  useEffect(() => {
+    if (needsAdapterLabels && listStatus === 'idle') void packAdder.loadAdapters();
+  }, [needsAdapterLabels, listStatus, packAdder]);
 
   return (
     <div className={styles.palette}>
       <PackAlerts />
-      <button
-        ref={packButtonRef}
-        type="button"
-        className={styles.addPackButton}
-        aria-expanded={packsOpen}
-        aria-controls={packsOpen ? packPanelId : undefined}
-        onClick={() => setPacksOpen((open) => !open)}
-      >
-        팩 추가
-      </button>
+      <div className={styles.packButtons}>
+        <button
+          ref={packButtonRef}
+          type="button"
+          className={styles.addPackButton}
+          aria-expanded={packsOpen}
+          aria-controls={packsOpen ? packPanelId : undefined}
+          onClick={() => setPacksOpen((open) => !open)}
+        >
+          팩 추가
+        </button>
+        <RegisterButton />
+      </div>
       {packsOpen && (
         <div id={packPanelId}>
           <PackAddPanel
@@ -244,7 +318,13 @@ export function Palette({
               <ul className={styles.items}>
                 {group.entries.map((entry) => (
                   <li key={entry.id}>
-                    <PaletteItem entry={entry} {...(actions !== undefined && { actions })} />
+                    <PaletteItem
+                      entry={entry}
+                      {...(actions !== undefined && { actions })}
+                      packName={
+                        entry.pack === undefined ? undefined : packDisplayName(entry.pack, adapters)
+                      }
+                    />
                   </li>
                 ))}
               </ul>

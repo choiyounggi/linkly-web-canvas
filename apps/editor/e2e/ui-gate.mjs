@@ -26,6 +26,11 @@ const EXCLUSIVE = [
   [testId('codeview-blocked'), testId('codeview-file')],
   [testId('small-screen-notice'), testId('editor-shell')],
   [testId('editor-shell'), testId('small-screen-notice')],
+  // 컴포넌트 등록 (T4.4b)
+  [testId('register-empty'), testId('register-source')],
+  [testId('register-building'), testId('register-preview')],
+  [testId('register-building'), testId('register-build-failed')],
+  [testId('register-build-failed'), testId('register-preview')],
 ];
 const LIVE = process.env.UI_GATE_LIVE || '[data-live]'; // numbers that change in place
 const url = process.argv[2];

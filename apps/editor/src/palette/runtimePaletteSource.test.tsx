@@ -27,6 +27,19 @@ describe('createRuntimePaletteSource', () => {
     ]);
   });
 
+  it('names the pack of every entry that is not from the built-in UI kit', () => {
+    const source = createRuntimePaletteSource([
+      entry('Button', '기본'),
+      { ...entry('StatusBadge', 'acme'), pack: 'project' },
+      { ...entry('Button', 'MUI'), pack: 'mui' },
+    ]);
+    expect(source.list().slice(3)).toEqual([
+      { id: '@linkly/ui-kit/Button', name: 'Button', category: '기본' },
+      { id: 'project/StatusBadge', name: 'StatusBadge', category: 'acme', pack: 'project' },
+      { id: 'mui/Button', name: 'Button', category: 'MUI', pack: 'mui' },
+    ]);
+  });
+
   it('is the static list before the runtime is ready', () => {
     expect(createRuntimePaletteSource(null)).toBe(staticPaletteSource);
   });

@@ -1,8 +1,9 @@
-import { render as rtlRender, screen } from '@testing-library/react';
+import { render as rtlRender, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ReactElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import { EditorStoreProvider } from '../store';
+import { getPackAdder } from '../packs/packAdder';
+import { createEditorStore, EditorStoreProvider } from '../store';
 import { Palette, PALETTE_QUERY_MAX_LENGTH } from './Palette';
 import { staticPaletteSource, type PaletteSource } from './paletteSource';
 
@@ -137,6 +138,95 @@ describe('Palette', () => {
     disabled.focus();
     await user.keyboard('{Enter}');
     expect(inserted).toEqual(['stack']);
+  });
+
+  describe('pack names', () => {
+    const packSource: PaletteSource = {
+      list: () => [
+        { id: '@linkly/ui-kit/Button', name: 'Button', category: '기본' },
+        { id: 'project/StatusBadge', name: 'StatusBadge', category: 'acme', pack: 'project' },
+        { id: 'mui/Button', name: 'Button', category: 'MUI', pack: 'mui' },
+        { id: 'beta/BetaNote', name: 'BetaNote', category: '베타', pack: 'beta' },
+      ],
+    };
+    /** A store whose pack adder answers the adapter list with `answer` (or fails it). */
+    const storeAnswering = (answer: { status: number; body: unknown }) => {
+      const store = createEditorStore();
+      const requests: string[] = [];
+      getPackAdder(store, {
+        fetch: async (url) => {
+          requests.push(url);
+          return {
+            ok: answer.status === 200,
+            status: answer.status,
+            json: async () => answer.body,
+          };
+        },
+      });
+      rtlRender(
+        <EditorStoreProvider store={store}>
+          <Palette source={packSource} query="" onQueryChange={() => {}} />
+        </EditorStoreProvider>,
+      );
+      return requests;
+    };
+    const item = (entryId: string) =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="palette-item"][data-entry-id="${entryId}"]`,
+      );
+
+    it('shows each pack under its items and in their names; ui-kit items stay as they were', async () => {
+      const requests = storeAnswering({
+        status: 200,
+        body: {
+          adapters: [
+            { id: 'mui', adapterVersion: '0.1.0', version: '7.3.4', components: 2, label: 'MUI' },
+          ],
+        },
+      });
+      expect(await screen.findByRole('button', { name: 'Button (MUI)' })).toHaveProperty(
+        'dataset.entryId',
+        'mui/Button',
+      );
+      expect(screen.getByRole('button', { name: 'StatusBadge (프로젝트)' }).textContent).toBe(
+        'StatusBadge프로젝트',
+      );
+      // No adapter called beta: its id.
+      expect(screen.getByRole('button', { name: 'BetaNote (beta)' })).toBeTruthy();
+      expect(item('@linkly/ui-kit/Button')?.getAttribute('aria-label')).toBeNull();
+      expect(item('@linkly/ui-kit/Button')?.textContent).toBe('Button');
+      expect(requests).toEqual(['/api/packs/adapters']);
+    });
+
+    it('falls back to the pack ids when the adapter list cannot be read', async () => {
+      const requests = storeAnswering({ status: 500, body: {} });
+      await waitFor(() => expect(requests).toEqual(['/api/packs/adapters']));
+      expect(screen.getByRole('button', { name: 'Button (mui)' }).dataset.entryId).toBe(
+        'mui/Button',
+      );
+      expect(screen.getByRole('button', { name: 'StatusBadge (프로젝트)' })).toBeTruthy();
+    });
+  });
+
+  it('asks for no adapter list when only the project pack and ui-kit are in the palette', () => {
+    const store = createEditorStore();
+    const requests: string[] = [];
+    getPackAdder(store, {
+      fetch: async (url) => {
+        requests.push(url);
+        return { ok: false, status: 500, json: async () => ({}) };
+      },
+    });
+    const source: PaletteSource = {
+      list: () => [{ id: 'project/A', name: 'A', category: 'x', pack: 'project' }],
+    };
+    rtlRender(
+      <EditorStoreProvider store={store}>
+        <Palette source={source} query="" onQueryChange={() => {}} />
+      </EditorStoreProvider>,
+    );
+    expect(screen.getByRole('button', { name: 'A (프로젝트)' })).toBeTruthy();
+    expect(requests).toEqual([]);
   });
 
   it('leaves every item enabled and inert without actions', async () => {

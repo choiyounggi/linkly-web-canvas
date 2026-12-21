@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { filterPalette, staticPaletteSource, type PaletteEntry } from './paletteSource';
+import {
+  filterPalette,
+  packDisplayName,
+  staticPaletteSource,
+  type PaletteEntry,
+} from './paletteSource';
 
 const names = (groups: ReturnType<typeof filterPalette>) =>
   groups.flatMap((group) => group.entries.map((entry) => entry.name));
@@ -80,5 +85,26 @@ describe('filterPalette', () => {
   it('returns no groups for an empty entry list', () => {
     const none: PaletteEntry[] = [];
     expect(filterPalette(none, '')).toEqual([]);
+  });
+});
+
+describe('packDisplayName', () => {
+  const adapters = [
+    { id: 'mui', label: 'MUI' },
+    { id: 'blank', label: '  ' },
+  ];
+
+  it('calls the project pack 프로젝트, whatever the adapters say', () => {
+    expect(packDisplayName('project', [{ id: 'project', label: 'Other' }])).toBe('프로젝트');
+  });
+
+  it("uses an adapter's label for its pack", () => {
+    expect(packDisplayName('mui', adapters)).toBe('MUI');
+  });
+
+  it('falls back to the id with no adapters, an unknown id, or a blank label', () => {
+    expect(packDisplayName('mui', [])).toBe('mui');
+    expect(packDisplayName('alpha', adapters)).toBe('alpha');
+    expect(packDisplayName('blank', adapters)).toBe('blank');
   });
 });

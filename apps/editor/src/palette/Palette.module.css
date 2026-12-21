@@ -23,6 +23,12 @@
   overflow-wrap: anywhere;
 }
 
+.packButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .addPackButton {
   align-self: flex-start;
   min-height: 32px;
@@ -135,6 +141,14 @@
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
+  text-align: left;
+}
+
+/* A pack component: its pack's name under its own. */
+.packItem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   text-align: left;
 }
 
