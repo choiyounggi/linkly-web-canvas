@@ -3,16 +3,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
 import {
+  ChangeSetRequestError,
   createPersistence,
+  joinEvents,
   MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
   NEW_PROJECT_NAME,
   NOT_FOUND_NOTICE,
   pairOps,
+  parseChangeSets,
   readProjectId,
   RELOAD_FAILED_NOTICE,
   REQUEST_TIMEOUT_MS,
+  splitEvents,
   withProjectId,
+  type BatchEvent,
   type FetchLike,
 } from './persistence';
 
@@ -32,6 +37,7 @@ interface SentRequest {
     batchId: string;
     ops: Op[];
     inverses: Op[];
+    events?: BatchEvent[];
     name?: string;
   };
 }
@@ -50,7 +56,14 @@ function fakeServer() {
   const getReplies: (Reply | 'network' | 'hang')[] = [];
   const state = { version: START_VERSION, document: smallDocument() as unknown };
 
+  const changeSetReplies: (Reply | 'network')[] = [];
+
   const answer = async (request: SentRequest): Promise<Reply> => {
+    if (request.url.includes('/changesets')) {
+      const next = changeSetReplies.shift() ?? { status: 200, body: { changeSets: [] } };
+      if (next === 'network') throw new TypeError('Failed to fetch');
+      return next;
+    }
     if (request.url.endsWith('/ops')) {
       const next = opsReplies.shift() ?? 'apply';
       if (next === 'network') throw new TypeError('Failed to fetch');
@@ -92,7 +105,7 @@ function fakeServer() {
     };
   };
   const opsRequests = () => requests.filter((r) => r.url.endsWith('/ops'));
-  return { fetch, requests, opsRequests, opsReplies, getReplies, state };
+  return { fetch, requests, opsRequests, opsReplies, getReplies, changeSetReplies, state };
 }
 
 async function setup(href = `http://localhost/?project=${PROJECT}`) {
@@ -100,6 +113,7 @@ async function setup(href = `http://localhost/?project=${PROJECT}`) {
   const server = fakeServer();
   const replaced: string[] = [];
   let batches = 0;
+  let edits = 0;
   const persistence = createPersistence({
     store,
     fetch: server.fetch,
@@ -107,6 +121,7 @@ async function setup(href = `http://localhost/?project=${PROJECT}`) {
     url: { get: () => href, replace: (url) => replaced.push(url) },
     clientId: 'client-1',
     newBatchId: () => `00000000-0000-4000-8000-${String(++batches).padStart(12, '0')}`,
+    newEventId: () => `e${++edits}`,
   });
   await persistence.start();
   const state = () => store.getState();
@@ -540,6 +555,7 @@ describe('start', () => {
       status: 'saved',
       projectId: PROJECT,
       notice: null,
+      serverVersion: 7,
     });
     expect(state().doc).toEqual(smallDocument());
     expect(state().docVersion).toBe(0);
@@ -659,5 +675,195 @@ describe('URL and op helpers', () => {
     expect(pairOps({ ops: [a, b], inverses: [b, a] }).inverses).toEqual([a, b]);
     expect(pairOps({ ops: [], inverses: [] })).toEqual({ ops: [], inverses: [] });
     expect(() => pairOps({ ops: [a], inverses: [] })).toThrow('1 ops but 0 inverses');
+  });
+});
+
+/** Every batch's events cover its ops exactly: counts add up, each at least 1. */
+function expectEventsCover(sent: SentRequest['body'][]) {
+  for (const body of sent) {
+    const events = body.events ?? [];
+    expect(events.every((e) => e.count >= 1)).toBe(true);
+    expect(events.reduce((sum, e) => sum + e.count, 0)).toBe(body.ops.length);
+  }
+}
+
+describe('edit boundaries (events)', () => {
+  it('sends one event per edit, labeled, in the batch that holds its ops', async () => {
+    const { state, server } = await setup();
+    state().dispatch(setText('label', 'one'), { label: '글자' });
+    state().dispatch([dragStep(0), dragStep(1)]);
+    state().beginTransaction('끌기');
+    state().dispatch(dragStep(0));
+    state().dispatch(dragStep(1));
+    state().commitTransaction();
+    await vi.advanceTimersByTimeAsync(1000);
+    state().undo();
+    await vi.advanceTimersByTimeAsync(1000);
+    state().redo();
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests().map((r) => r.body);
+    expect(sent.map((b) => b.events)).toEqual([
+      [
+        { id: 'e1', count: 1, label: '글자' },
+        { id: 'e2', count: 2, label: 'move, move' },
+        { id: 'e3', count: 2, label: '끌기' },
+      ],
+      [{ id: 'e4', count: 2, label: '실행 취소: 끌기' }],
+      [{ id: 'e5', count: 2, label: '다시 실행: 끌기' }],
+    ]);
+    expectEventsCover(sent);
+  });
+
+  it('gives an edit cut by the 500-op limit the same id in both batches', async () => {
+    const { state, server } = await setup();
+    state().dispatch(setText('label', 'first'), { label: '처음' });
+    state().dispatch(
+      Array.from({ length: MAX_BATCH_OPS + 100 }, (_, i) => setText('label', `v${i}`)),
+      { label: '많이' },
+    );
+    state().dispatch(setText('label', 'last'), { label: '끝' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests().map((r) => r.body);
+    expect(sent.map((b) => b.events)).toEqual([
+      [
+        { id: 'e1', count: 1, label: '처음' },
+        { id: 'e2', count: MAX_BATCH_OPS - 1, label: '많이' },
+      ],
+      [
+        { id: 'e2', count: 101, label: '많이' },
+        { id: 'e3', count: 1, label: '끝' },
+      ],
+    ]);
+    expectEventsCover(sent);
+  });
+
+  it('counts event bytes toward the batch byte limit', async () => {
+    const { state, server } = await setup();
+    // 1.3 MiB of text in one op, then 400 edits each with a 200-character (600-byte) label:
+    // the ops alone fit in 1.5 MiB, the events do not.
+    state().dispatch(setText('label', 'x'.repeat(1.3 * 1024 * 1024)), { label: '큰 글자' });
+    for (let i = 0; i < 400; i++) {
+      state().dispatch(setText('a1', `${i}`), { label: '가'.repeat(200) });
+    }
+    await vi.advanceTimersByTimeAsync(1000);
+    const sent = server.opsRequests();
+    expect(sent.length).toBeGreaterThan(1);
+    for (const request of sent) expect(request.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+    expectEventsCover(sent.map((r) => r.body));
+  });
+
+  it('clips a long label to 200 characters and names an empty one by its op types', async () => {
+    const { state, server } = await setup();
+    state().dispatch(setText('label', 'a'), { label: 'x'.repeat(300) });
+    state().dispatch(setText('label', 'b'), { label: '' });
+    await vi.advanceTimersByTimeAsync(1000);
+    const events = server.opsRequests()[0]?.body.events ?? [];
+    expect(events[0]?.label).toBe(`${'x'.repeat(199)}…`);
+    expect(events[1]?.label).toBe('setText');
+  });
+
+  it('retry() after a 422 sends the kept edits again with their ids, joined with later ones', async () => {
+    const { state, server, persistence } = await setup();
+    server.opsReplies.push({ status: 422, body: { error: 'INVALID_OP', code: 'NODE_NOT_FOUND' } });
+    state().dispatch(setText('label', 'x'), { label: '하나' });
+    await vi.advanceTimersByTimeAsync(1000);
+    state().dispatch(setText('label', 'y'), { label: '둘' });
+    persistence.retry();
+    await vi.advanceTimersByTimeAsync(0);
+    const sent = server.opsRequests().map((r) => r.body);
+    expect(sent[1]?.events).toEqual([
+      { id: 'e1', count: 1, label: '하나' },
+      { id: 'e2', count: 1, label: '둘' },
+    ]);
+    expectEventsCover(sent);
+  });
+});
+
+describe('splitEvents and joinEvents', () => {
+  const a: BatchEvent = { id: 'a', count: 2, label: 'A' };
+  const b: BatchEvent = { id: 'b', count: 3, label: 'B' };
+
+  it('splits at an edit boundary and inside an edit, keeping the id on both sides', () => {
+    expect(splitEvents([a, b], 2)).toEqual([[a], [b]]);
+    expect(splitEvents([a, b], 4)).toEqual([[a, { ...b, count: 2 }], [{ ...b, count: 1 }]]);
+    expect(splitEvents([a, b], 5)).toEqual([[a, b], []]);
+  });
+
+  it('takes nothing for size 0 or no events', () => {
+    expect(splitEvents([a], 0)).toEqual([[], [a]]);
+    expect(splitEvents([], 3)).toEqual([[], []]);
+    expect(joinEvents([], [])).toEqual([]);
+  });
+
+  it('joins an edit cut between the two lists back into one', () => {
+    const [front, back] = splitEvents([a, b], 3);
+    expect(joinEvents(front, back)).toEqual([a, b]);
+    expect(joinEvents([a], [b])).toEqual([a, b]);
+  });
+});
+
+describe('change set requests', () => {
+  const set = {
+    id: '1',
+    name: '스타일',
+    kind: 'edit',
+    firstSeq: 1,
+    lastSeq: 2,
+    opCount: 2,
+    startedAt: 1,
+    endedAt: 2,
+    closed: false,
+    impact: { nodes: ['a'], components: [], tokens: [], packs: [] },
+  };
+
+  it('lists and closes through the project URL', async () => {
+    const { server, persistence } = await setup();
+    server.changeSetReplies.push(
+      { status: 200, body: { changeSets: [set] } },
+      { status: 200, body: { closedAfter: 2 } },
+      { status: 200, body: { closedAfter: null } },
+    );
+    expect(await persistence.listChangeSets()).toEqual([set]);
+    expect(await persistence.closeChangeSet()).toBe(2);
+    expect(await persistence.closeChangeSet()).toBeNull();
+    expect(
+      server.requests
+        .filter((r) => r.url.includes('changesets'))
+        .map((r) => `${r.method} ${r.url}`),
+    ).toEqual([
+      `GET /api/projects/${PROJECT}/changesets`,
+      `POST /api/projects/${PROJECT}/changesets/close`,
+      `POST /api/projects/${PROJECT}/changesets/close`,
+    ]);
+  });
+
+  it('fails with the HTTP status, a network error, or a wrong answer', async () => {
+    const { server, persistence } = await setup();
+    server.changeSetReplies.push(
+      { status: 500, body: { error: 'INTERNAL_ERROR' } },
+      'network',
+      { status: 200, body: { changeSets: [{ ...set, kind: 'other' }] } },
+      { status: 200, body: { closedAfter: 'x' } },
+    );
+    const reasons: string[] = [];
+    for (const call of [
+      persistence.listChangeSets,
+      persistence.listChangeSets,
+      persistence.listChangeSets,
+      persistence.closeChangeSet,
+    ]) {
+      const error = await call().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ChangeSetRequestError);
+      reasons.push((error as ChangeSetRequestError).reason);
+    }
+    expect(reasons).toEqual(['500', '네트워크 오류', '잘못된 응답', '잘못된 응답']);
+  });
+
+  it('parseChangeSets accepts an empty list and refuses other shapes', () => {
+    expect(parseChangeSets({ changeSets: [] })).toEqual([]);
+    expect(parseChangeSets(null)).toBeNull();
+    expect(parseChangeSets({ changeSets: {} })).toBeNull();
+    expect(parseChangeSets({ changeSets: [{ ...set, impact: { nodes: [1] } }] })).toBeNull();
+    expect(parseChangeSets({ changeSets: [{ ...set, opCount: '2' }] })).toBeNull();
   });
 });

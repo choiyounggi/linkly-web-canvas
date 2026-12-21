@@ -105,6 +105,13 @@ export interface OpEvent {
   source: OpSource;
   /** docVersion after the ops were applied (for 'commit', the current one). */
   docVersion: number;
+  /**
+   * The edit's name, which the server keeps with its ops: dispatch's label (the
+   * op types by default), the transaction's label for 'commit' and 'cancel'
+   * ('취소: ' first for cancel), and '실행 취소: ' / '다시 실행: ' plus the
+   * history entry's label for undo and redo.
+   */
+  label: string;
 }
 
 export type OpListener = (event: OpEvent) => void;
@@ -245,6 +252,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
     const apply = (
       ops: readonly Op[],
       source: OpSource,
+      label: string,
       extra: (inverses: Op[], changed: boolean) => Partial<EditorState>,
     ): StoreResult => {
       const { doc, docVersion } = get();
@@ -273,7 +281,13 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
         }),
       );
       // Copies, so a listener that mutates its event cannot corrupt the history.
-      notify({ ops: [...ops], inverses: [...result.inverses], source, docVersion: nextVersion });
+      notify({
+        ops: [...ops],
+        inverses: [...result.inverses],
+        source,
+        docVersion: nextVersion,
+        label,
+      });
       return ok;
     };
 
@@ -291,7 +305,8 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
 
       dispatch: (opOrOps, dispatchOptions = {}) => {
         const ops: Op[] = Array.isArray(opOrOps) ? [...opOrOps] : [opOrOps as Op];
-        return apply(ops, 'dispatch', (inverses, changed) => {
+        const label = dispatchOptions.label ?? ops.map((op) => op.t).join(', ');
+        return apply(ops, 'dispatch', label, (inverses, changed) => {
           if (!changed) return {};
           const { transaction, undoStack } = get();
           if (transaction !== null) {
@@ -304,7 +319,6 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
               },
             };
           }
-          const label = dispatchOptions.label ?? ops.map((op) => op.t).join(', ');
           const entry = { label, ops, inverses, surface: get().surface };
           return { undoStack: pushBounded(undoStack, entry), redoStack: [] };
         });
@@ -329,6 +343,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
           inverses: [...transaction.inverses],
           source: 'commit',
           docVersion: get().docVersion,
+          label: transaction.label,
         });
         return ok;
       },
@@ -336,7 +351,9 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       cancelTransaction: () => {
         const { transaction } = get();
         if (transaction === null) return fail('NO_TRANSACTION');
-        return apply(transaction.inverses, 'cancel', () => ({ transaction: null }));
+        return apply(transaction.inverses, 'cancel', `취소: ${transaction.label}`, () => ({
+          transaction: null,
+        }));
       },
 
       undo: () => {
@@ -344,7 +361,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
         if (transaction !== null) return fail('TRANSACTION_ACTIVE');
         const entry = undoStack.at(-1);
         if (entry === undefined) return fail('NOTHING_TO_UNDO');
-        return apply(entry.inverses, 'undo', () => ({
+        return apply(entry.inverses, 'undo', `실행 취소: ${entry.label}`, () => ({
           undoStack: undoStack.slice(0, -1),
           redoStack: [...get().redoStack, entry],
           surface: entry.surface,
@@ -356,7 +373,7 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
         if (transaction !== null) return fail('TRANSACTION_ACTIVE');
         const entry = redoStack.at(-1);
         if (entry === undefined) return fail('NOTHING_TO_REDO');
-        return apply(entry.ops, 'redo', () => ({
+        return apply(entry.ops, 'redo', `다시 실행: ${entry.label}`, () => ({
           undoStack: pushBounded(get().undoStack, entry),
           redoStack: redoStack.slice(0, -1),
           surface: entry.surface,

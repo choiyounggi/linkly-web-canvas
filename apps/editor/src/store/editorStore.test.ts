@@ -62,6 +62,7 @@ describe('dispatch', () => {
         inverses: [setText('label', 'Hello')],
         source: 'dispatch',
         docVersion: 1,
+        label: 'Edit label',
       },
     ]);
   });
@@ -208,6 +209,29 @@ describe('subscribeOps', () => {
     expect(events[1]?.ops).toEqual([setText('label', 'Hello')]);
     expect(events[1]?.inverses).toEqual([setText('label', 'one')]);
     expect(events[2]?.ops).toEqual([setText('label', 'one')]);
+  });
+
+  it('labels dispatch by its label or op types, and undo and redo by the entry undone', () => {
+    const { state, events } = setup();
+    state().dispatch(setText('label', 'one'), { label: '글자 바꾸기' });
+    state().dispatch([setText('label', 'two'), { t: 'move', id: 'b', parent: 'a', index: 0 }]);
+    state().undo();
+    state().undo();
+    state().redo();
+    expect(events.map((e) => [e.source, e.label])).toEqual([
+      ['dispatch', '글자 바꾸기'],
+      ['dispatch', 'setText, move'],
+      ['undo', '실행 취소: setText, move'],
+      ['undo', '실행 취소: 글자 바꾸기'],
+      ['redo', '다시 실행: 글자 바꾸기'],
+    ]);
+  });
+
+  it('reports no event (so no label) for undo with nothing to undo', () => {
+    const { state, events } = setup();
+    expect(state().undo()).toEqual({ ok: false, error: 'NOTHING_TO_UNDO' });
+    expect(state().redo()).toEqual({ ok: false, error: 'NOTHING_TO_REDO' });
+    expect(events).toEqual([]);
   });
 
   it('keeps calling the other listeners when one throws and reports the error', () => {

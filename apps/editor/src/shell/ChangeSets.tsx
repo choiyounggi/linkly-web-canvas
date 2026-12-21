@@ -1,0 +1,165 @@
+// The 변경 묶음 section of the 기록 tab: the project's change sets from the
+// server, newest first, and a button that closes the open one.
+import type { ChangeSet } from '@linkly/ir';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChangeSetRequestError, usePersistenceState, type Persistence } from '../persistence';
+import styles from './ChangeSets.module.css';
+
+/** Quiet time after a save before the list is read again. */
+export const CHANGE_SETS_RELOAD_MS = 1000;
+
+const IMPACT_LABELS = [
+  ['nodes', '노드'],
+  ['components', '컴포넌트'],
+  ['tokens', '토큰'],
+  ['packs', '팩'],
+] as const;
+
+/** "노드 3 · 토큰 1": only the kinds the set touched. */
+export function impactText(impact: ChangeSet['impact']): string {
+  return IMPACT_LABELS.filter(([key]) => impact[key].length > 0)
+    .map(([key, label]) => `${label} ${impact[key].length}`)
+    .join(' · ');
+}
+
+const reasonOf = (error: unknown): string =>
+  error instanceof ChangeSetRequestError ? error.reason : '알 수 없는 오류';
+
+interface Loaded {
+  /** null until the first answer. */
+  sets: ChangeSet[] | null;
+  /** Why the last read failed; null after a good one. */
+  error: string | null;
+}
+
+export function ChangeSets({
+  persistence,
+  visible,
+}: {
+  persistence: Persistence;
+  /** Read when it becomes true, and after each save while it stays true. */
+  visible: boolean;
+}) {
+  const serverVersion = usePersistenceState(persistence)?.serverVersion ?? 0;
+  const [loaded, setLoaded] = useState<Loaded>({ sets: null, error: null });
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  /** Only the newest read may update the list. */
+  const latestRead = useRef(0);
+  const opened = useRef(false);
+  const seenVersion = useRef(serverVersion);
+
+  const load = useCallback(async () => {
+    const read = ++latestRead.current;
+    try {
+      const sets = await persistence.listChangeSets();
+      if (read === latestRead.current) setLoaded({ sets, error: null });
+    } catch (error) {
+      if (read === latestRead.current) {
+        setLoaded((before) => ({ sets: before.sets, error: reasonOf(error) }));
+      }
+    }
+  }, [persistence]);
+
+  useEffect(() => {
+    if (!visible) {
+      opened.current = false;
+      return;
+    }
+    if (!opened.current) {
+      opened.current = true;
+      seenVersion.current = serverVersion;
+      void load();
+      return;
+    }
+    if (serverVersion === seenVersion.current) return;
+    const timer = setTimeout(() => {
+      seenVersion.current = serverVersion;
+      void load();
+    }, CHANGE_SETS_RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [visible, serverVersion, load]);
+
+  const newest = loaded.sets?.[0];
+  const canClose = newest !== undefined && !newest.closed && !closing;
+
+  const close = async () => {
+    if (!canClose) return;
+    setClosing(true);
+    try {
+      await persistence.closeChangeSet();
+      setCloseError(null);
+    } catch (error) {
+      setCloseError(reasonOf(error));
+    } finally {
+      setClosing(false);
+    }
+    await load();
+  };
+
+  return (
+    <section className={styles.section} aria-labelledby="changesets-title" data-testid="changesets">
+      <div className={styles.head}>
+        <h2 id="changesets-title" className={styles.title}>
+          변경 묶음
+        </h2>
+        <button
+          type="button"
+          className={styles.button}
+          aria-disabled={!canClose}
+          title={canClose ? '진행 중인 묶음을 닫고 다음 편집부터 새 묶음을 시작합니다' : undefined}
+          onClick={() => void close()}
+        >
+          묶음 닫기
+        </button>
+      </div>
+      {closeError !== null && (
+        <p role="alert" className={styles.alert} data-testid="changesets-close-error">
+          묶음을 닫지 못했습니다({closeError})
+        </p>
+      )}
+      {loaded.error !== null ? (
+        <div role="alert" className={styles.alert} data-testid="changesets-error">
+          <p className={styles.alertText}>변경 묶음을 불러오지 못했습니다({loaded.error})</p>
+          <button type="button" className={styles.button} onClick={() => void load()}>
+            다시 시도
+          </button>
+        </div>
+      ) : loaded.sets === null ? (
+        <p className={styles.note} data-testid="changesets-loading">
+          불러오는 중…
+        </p>
+      ) : loaded.sets.length === 0 ? (
+        <p className={styles.note} data-testid="changesets-empty">
+          아직 변경 묶음이 없습니다
+        </p>
+      ) : (
+        <ol className={styles.list} aria-label="변경 묶음 목록">
+          {loaded.sets.map((set) => {
+            const impact = impactText(set.impact);
+            return (
+              <li
+                key={set.id}
+                className={styles.row}
+                data-testid="changeset-row"
+                data-kind={set.kind}
+                data-closed={set.closed}
+              >
+                <div className={styles.rowHead}>
+                  <span className={styles.name} title={set.name}>
+                    {set.name}
+                  </span>
+                  {set.kind === 'structural' && <span className={styles.badge}>구조</span>}
+                  {!set.closed && <span className={styles.badgeOpen}>진행 중</span>}
+                </div>
+                <p className={styles.meta}>
+                  op {set.opCount}개{impact === '' ? '' : ` · ${impact}`}
+                </p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}

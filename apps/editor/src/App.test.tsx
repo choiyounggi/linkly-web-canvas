@@ -51,7 +51,13 @@ describe('App', () => {
 describe('App with an injected store and persistence', () => {
   const readyPersistence = (): Persistence => {
     // useSyncExternalStore needs the same object back until something changes.
-    const state = { phase: 'ready', status: 'saving', projectId: null, notice: null } as const;
+    const state = {
+      phase: 'ready',
+      status: 'saving',
+      projectId: null,
+      notice: null,
+      serverVersion: 0,
+    } as const;
     return {
       getState: () => state,
       subscribe: () => () => {},
@@ -59,6 +65,8 @@ describe('App with an injected store and persistence', () => {
       reload: async () => {},
       retry: () => {},
       hasUnsavedChanges: () => true,
+      listChangeSets: async () => [],
+      closeChangeSet: async () => null,
       dispose: () => {},
     };
   };

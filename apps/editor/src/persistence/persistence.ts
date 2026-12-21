@@ -1,7 +1,14 @@
 // Connects the editor store to the server: loads the project when the editor
 // opens, then sends every saved edit as an op batch, 1 s after the last edit.
 // One request at a time, so the server sees batches in the order they were made.
-import { parseDocument, type CanvasDocument, type Op } from '@linkly/ir';
+import {
+  clipEventLabel,
+  opTypesLabel,
+  parseDocument,
+  type CanvasDocument,
+  type ChangeSet,
+  type Op,
+} from '@linkly/ir';
 import type { EditorStore, OpEvent } from '../store';
 
 /** Quiet time after the last edit before the queued ops are sent. */
@@ -36,6 +43,8 @@ export interface PersistenceState {
   projectId: string | null;
   /** One line for the user, e.g. why a new project was made. */
   notice: string | null;
+  /** The server's version as last loaded or saved; changes with every accepted batch. */
+  serverVersion: number;
 }
 
 export interface FetchResponse {
@@ -66,7 +75,28 @@ export interface CreatePersistenceOptions {
   /** One per tab; defaults to crypto.randomUUID(). */
   clientId?: string;
   newBatchId?: () => string;
+  /** Id of each edit sent to the server; defaults to crypto.randomUUID(). */
+  newEventId?: () => string;
 }
+
+/** One edit in a batch: the next `count` ops. An edit cut across batches keeps its id. */
+export interface BatchEvent {
+  id: string;
+  count: number;
+  label: string;
+}
+
+/**
+ * Reading or closing change sets failed. `reason` is shown to the user: the
+ * HTTP status, '네트워크 오류' for no answer, '잘못된 응답' for an answer of the wrong shape.
+ */
+export class ChangeSetRequestError extends Error {
+  constructor(readonly reason: string) {
+    super(`Change set request failed: ${reason}`);
+  }
+}
+const NO_ANSWER = '네트워크 오류';
+const BAD_ANSWER = '잘못된 응답';
 
 export interface Persistence {
   getState: () => PersistenceState;
@@ -80,6 +110,10 @@ export interface Persistence {
   retry: () => void;
   /** True while some edit has not been confirmed by the server. */
   hasUnsavedChanges: () => boolean;
+  /** The project's change sets, newest first. Throws ChangeSetRequestError. */
+  listChangeSets: () => Promise<ChangeSet[]>;
+  /** Closes the newest change set if open: the seq it was closed after, or null. Throws ChangeSetRequestError. */
+  closeChangeSet: () => Promise<number | null>;
   dispose: () => void;
 }
 
@@ -88,6 +122,69 @@ interface Batch {
   baseVersion: number;
   ops: Op[];
   inverses: Op[];
+  events: BatchEvent[];
+}
+
+/**
+ * The first `size` ops' worth of `events`, and the rest. An edit cut at `size`
+ * goes to both sides with the same id, its count split.
+ */
+export function splitEvents(
+  events: readonly BatchEvent[],
+  size: number,
+): [BatchEvent[], BatchEvent[]] {
+  const taken: BatchEvent[] = [];
+  let left = size;
+  let index = 0;
+  while (left > 0 && index < events.length) {
+    const event = events[index]!;
+    if (event.count > left) {
+      taken.push({ ...event, count: left });
+      return [taken, [{ ...event, count: event.count - left }, ...events.slice(index + 1)]];
+    }
+    taken.push(event);
+    left -= event.count;
+    index += 1;
+  }
+  return [taken, events.slice(index)];
+}
+
+/** `front` then `back`, joining an edit that was cut between them back into one. */
+export function joinEvents(
+  front: readonly BatchEvent[],
+  back: readonly BatchEvent[],
+): BatchEvent[] {
+  const last = front.at(-1);
+  const first = back[0];
+  if (last === undefined || first === undefined || last.id !== first.id) return [...front, ...back];
+  return [...front.slice(0, -1), { ...last, count: last.count + first.count }, ...back.slice(1)];
+}
+
+const isNumber = (value: unknown): value is number => typeof value === 'number';
+const isStringList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+/** The change sets of a GET /changesets answer, or null when it is not that shape. */
+export function parseChangeSets(body: unknown): ChangeSet[] | null {
+  if (!isRecord(body) || !Array.isArray(body['changeSets'])) return null;
+  const out: ChangeSet[] = [];
+  for (const item of body['changeSets'] as unknown[]) {
+    if (!isRecord(item)) return null;
+    const impact = item['impact'];
+    const ok =
+      typeof item['id'] === 'string' &&
+      typeof item['name'] === 'string' &&
+      (item['kind'] === 'structural' || item['kind'] === 'edit') &&
+      ['firstSeq', 'lastSeq', 'opCount', 'startedAt', 'endedAt'].every((key) =>
+        isNumber(item[key]),
+      ) &&
+      typeof item['closed'] === 'boolean' &&
+      isRecord(impact) &&
+      ['nodes', 'components', 'tokens', 'packs'].every((key) => isStringList(impact[key]));
+    if (!ok) return null;
+    out.push(item as unknown as ChangeSet);
+  }
+  return out;
 }
 
 interface LoadedProject {
@@ -164,12 +261,14 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
   const url = options.url ?? defaultUrl;
   const clientId = options.clientId ?? crypto.randomUUID();
   const newBatchId = options.newBatchId ?? (() => crypto.randomUUID());
+  const newEventId = options.newEventId ?? (() => crypto.randomUUID());
 
   let state: PersistenceState = {
     phase: 'loading',
     status: 'saved',
     projectId: null,
     notice: null,
+    serverVersion: 0,
   };
   const listeners = new Set<() => void>();
   const setState = (patch: Partial<PersistenceState>): void => {
@@ -182,6 +281,8 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
   /** Ops not yet in a batch, inverses already in op order. */
   let pendingOps: Op[] = [];
   let pendingInverses: Op[] = [];
+  /** The edits pendingOps belong to; their counts add up to pendingOps.length. */
+  let pendingEvents: BatchEvent[] = [];
   /** The batch being sent or retried; kept until the server accepts it. */
   let inflight: Batch | null = null;
   let sending = false;
@@ -203,6 +304,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
   const resetQueue = (): void => {
     pendingOps = [];
     pendingInverses = [];
+    pendingEvents = [];
     inflight = null;
     sending = false;
     due = false;
@@ -287,7 +389,13 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     resetQueue();
     version = project.version;
     store.getState().loadDocument(project.document);
-    setState({ phase: 'ready', status: 'saved', projectId: project.id, notice });
+    setState({
+      phase: 'ready',
+      status: 'saved',
+      projectId: project.id,
+      notice,
+      serverVersion: project.version,
+    });
   };
 
   const load = async (): Promise<void> => {
@@ -344,6 +452,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
           batchId: batch.batchId,
           ops: batch.ops,
           inverses: batch.inverses,
+          events: batch.events,
         },
       });
     } catch {
@@ -359,7 +468,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       version = body['version'];
       inflight = null;
       retryAttempt = 0;
-      setState({ status: pendingOps.length === 0 ? 'saved' : 'saving' });
+      setState({ status: pendingOps.length === 0 ? 'saved' : 'saving', serverVersion: version });
       pump();
       return;
     }
@@ -376,9 +485,18 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
   const batchSize = (): number => {
     let bytes = ENVELOPE_BYTES;
     let count = 0;
+    /** The next event to count, and the op index where it starts. */
+    let eventIndex = 0;
+    let eventStart = 0;
     while (count < pendingOps.length && count < MAX_BATCH_OPS) {
       // Each array element also costs a comma.
       bytes += jsonBytes(pendingOps[count]) + jsonBytes(pendingInverses[count]) + 2;
+      const event = pendingEvents[eventIndex];
+      if (event !== undefined && count === eventStart) {
+        bytes += jsonBytes(event) + 1;
+        eventIndex += 1;
+        eventStart += event.count;
+      }
       if (count > 0 && bytes > MAX_BATCH_BYTES) break;
       count += 1;
     }
@@ -392,14 +510,17 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     if (inflight === null) {
       if (!due || pendingOps.length === 0) return;
       const size = batchSize();
+      const [events, restEvents] = splitEvents(pendingEvents, size);
       inflight = {
         batchId: newBatchId(),
         baseVersion: version,
         ops: pendingOps.slice(0, size),
         inverses: pendingInverses.slice(0, size),
+        events,
       };
       pendingOps = pendingOps.slice(size);
       pendingInverses = pendingInverses.slice(size);
+      pendingEvents = restEvents;
     }
     void send(inflight);
   }
@@ -413,6 +534,9 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     const paired = pairOps(event);
     pendingOps = [...pendingOps, ...paired.ops];
     pendingInverses = [...pendingInverses, ...paired.inverses];
+    // The server takes 1 to EVENT_LABEL_MAX characters.
+    const label = clipEventLabel(event.label) || opTypesLabel(paired.ops);
+    pendingEvents = [...pendingEvents, { id: newEventId(), count: paired.ops.length, label }];
     if (state.status === 'saved') setState({ status: 'saving' });
     due = false;
     debounceTimer = clearTimer(debounceTimer);
@@ -424,6 +548,22 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
   };
 
   const unsubscribe = store.getState().subscribeOps(onOps);
+
+  /** The body of a change set request for the loaded project; ChangeSetRequestError otherwise. */
+  const changeSetRequest = async (
+    path: string,
+    init?: { method: string; body: unknown },
+  ): Promise<unknown> => {
+    if (state.projectId === null) throw new ChangeSetRequestError('프로젝트 없음');
+    let result: { status: number; ok: boolean; body: unknown };
+    try {
+      result = await requestJson(`/projects/${state.projectId}/changesets${path}`, init);
+    } catch {
+      throw new ChangeSetRequestError(NO_ANSWER);
+    }
+    if (!result.ok) throw new ChangeSetRequestError(String(result.status));
+    return result.body;
+  };
 
   return {
     getState: () => state,
@@ -464,6 +604,7 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       if (inflight !== null) {
         pendingOps = [...inflight.ops, ...pendingOps];
         pendingInverses = [...inflight.inverses, ...pendingInverses];
+        pendingEvents = joinEvents(inflight.events, pendingEvents);
         inflight = null;
       }
       retryAttempt = 0;
@@ -472,6 +613,19 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       pump();
     },
     hasUnsavedChanges: () => pendingOps.length > 0 || inflight !== null,
+    listChangeSets: async () => {
+      const result = await changeSetRequest('');
+      const changeSets = parseChangeSets(result);
+      if (changeSets === null) throw new ChangeSetRequestError(BAD_ANSWER);
+      return changeSets;
+    },
+    closeChangeSet: async () => {
+      const result = await changeSetRequest('/close', { method: 'POST', body: {} });
+      const closedAfter = isRecord(result) ? result['closedAfter'] : undefined;
+      if (closedAfter === null) return null;
+      if (!isVersion(closedAfter)) throw new ChangeSetRequestError(BAD_ANSWER);
+      return closedAfter;
+    },
     dispose: () => {
       if (disposed) return;
       disposed = true;

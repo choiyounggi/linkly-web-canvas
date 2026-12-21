@@ -8,9 +8,11 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { LayersPanel } from '../layers/LayersPanel';
+import { usePersistenceState, type Persistence } from '../persistence';
 import { Palette, type PaletteActions } from '../palette/Palette';
 import type { PaletteSource } from '../palette/paletteSource';
 import { TokenPanel } from '../tokens/TokenPanel';
+import { ChangeSets } from './ChangeSets';
 import { EmptyState } from './EmptyState';
 import { rovingIndex, togglePanelShortcutLabel } from './keyboard';
 import { readLeftPanelCollapsed, writeLeftPanelCollapsed } from './leftPanelStorage';
@@ -37,12 +39,16 @@ export interface LeftPanelHandle {
 export function LeftPanel({
   paletteSource,
   paletteActions,
+  persistence,
   ref,
 }: {
   paletteSource: PaletteSource;
   paletteActions?: PaletteActions;
+  /** The server project; without one (a local document) the 기록 tab has no change sets. */
+  persistence?: Persistence | undefined;
   ref?: Ref<LeftPanelHandle>;
 }) {
+  const hasProject = (usePersistenceState(persistence)?.projectId ?? null) !== null;
   const [collapsed, setCollapsed] = useState(readLeftPanelCollapsed);
   // Both live here, not in the tab contents, so collapsing (which unmounts them) keeps them.
   const [activeTab, setActiveTab] = useState<TabId>('tools');
@@ -176,6 +182,8 @@ export function LeftPanel({
               <LayersPanel />
             ) : tab.id === 'tokens' ? (
               <TokenPanel visible={tab.id === activeTab} />
+            ) : persistence !== undefined && hasProject ? (
+              <ChangeSets persistence={persistence} visible={tab.id === activeTab} />
             ) : (
               <EmptyState
                 testId="history-empty"
