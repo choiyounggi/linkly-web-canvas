@@ -368,6 +368,7 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     flush: vi.fn(async () => true),
     listChangeSets: vi.fn(async () => []),
     closeChangeSet: vi.fn(async () => null),
+    listOps: vi.fn(async () => ({ headSeq: 0, entries: [] })),
     dispose: () => {},
   };
   const set = (patch: Partial<PersistenceState>) =>

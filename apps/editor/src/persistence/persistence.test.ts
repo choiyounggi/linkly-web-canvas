@@ -59,7 +59,7 @@ function fakeServer() {
   const changeSetReplies: (Reply | 'network')[] = [];
 
   const answer = async (request: SentRequest): Promise<Reply> => {
-    if (request.url.includes('/changesets')) {
+    if (request.url.includes('/changesets') || request.url.includes('/oplog')) {
       const next = changeSetReplies.shift() ?? { status: 200, body: { changeSets: [] } };
       if (next === 'network') throw new TypeError('Failed to fetch');
       return next;
@@ -932,6 +932,36 @@ describe('change set requests', () => {
       reasons.push((error as ChangeSetRequestError).reason);
     }
     expect(reasons).toEqual(['500', '네트워크 오류', '잘못된 응답', '잘못된 응답', '잘못된 응답']);
+  });
+
+  it('reads the op log from a seq, and says why when it cannot', async () => {
+    const { server, persistence } = await setup();
+    const row = { seq: 3, op: setText('label', 'b'), inverse: setText('label', 'a') };
+    server.changeSetReplies.push(
+      { status: 200, body: { headSeq: 3, entries: [row] } },
+      { status: 200, body: { headSeq: 3, entries: [] } },
+      { status: 413, body: { error: 'OPLOG_TOO_LONG', count: 5001 } },
+      { status: 500, body: { error: 'INTERNAL_ERROR' } },
+      'network',
+      { status: 200, body: { headSeq: 3, entries: [{ ...row, inverse: null }] } },
+      { status: 200, body: { entries: [] } },
+    );
+    expect(await persistence.listOps(3)).toEqual({ headSeq: 3, entries: [row] });
+    expect(server.requests.at(-1)?.url).toBe(`/api/projects/${PROJECT}/oplog?from=3`);
+    expect(await persistence.listOps(4)).toEqual({ headSeq: 3, entries: [] });
+    const reasons: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const error = await persistence.listOps(1).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ChangeSetRequestError);
+      reasons.push((error as ChangeSetRequestError).reason);
+    }
+    expect(reasons).toEqual([
+      '이 묶음 뒤의 기록이 너무 깁니다: op 5001개',
+      '500',
+      '네트워크 오류',
+      '잘못된 응답',
+      '잘못된 응답',
+    ]);
   });
 
   it('parseChangeSets accepts an empty list and refuses other shapes', () => {

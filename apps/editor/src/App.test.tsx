@@ -68,6 +68,7 @@ describe('App with an injected store and persistence', () => {
       flush: async () => true,
       listChangeSets: async () => [],
       closeChangeSet: async () => null,
+      listOps: async () => ({ headSeq: 0, entries: [] }),
       dispose: () => {},
     };
   };

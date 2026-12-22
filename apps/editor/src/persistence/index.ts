@@ -15,6 +15,8 @@ export {
   type FetchLike,
   type FetchResponse,
   type LoadPhase,
+  type OpLog,
+  type OpLogRow,
   type Persistence,
   type PersistenceState,
   type SaveStatus as SaveStatusValue,
