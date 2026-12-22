@@ -2,7 +2,7 @@ import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { discover, type DiscoveredComponent, type DiscoverProblem } from '@linkly/importer';
 import { TAILWIND_VERSION } from '@linkly/pack-shadcn';
-import { tailwindMajorWarning } from '@linkly/registry';
+import { hasTailwindMajor, tailwindMajorWarning } from '@linkly/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ProjectRepository } from '../projects/repository';
 import {
@@ -84,7 +84,11 @@ async function countFiles(dir: string): Promise<number> {
   return entries.filter((entry) => entry.isFile()).length;
 }
 
-/** The Tailwind major warning for a package.json that asks for `tailwindcss`, else none. */
+/**
+ * The Tailwind major warning for a package.json that asks for `tailwindcss`,
+ * else none. `devDependencies` counts only when `dependencies` has no range
+ * that names a major (`latest`).
+ */
 function tailwindWarnings(packageJson: object): string[] {
   const { dependencies, devDependencies } = packageJson as Record<string, unknown>;
   for (const field of [dependencies, devDependencies]) {
@@ -92,8 +96,8 @@ function tailwindWarnings(packageJson: object): string[] {
       continue;
     }
     const range = (field as Record<string, unknown>)['tailwindcss'];
-    const warning =
-      typeof range === 'string' ? tailwindMajorWarning(range, TAILWIND_VERSION) : undefined;
+    if (typeof range !== 'string' || !hasTailwindMajor(range)) continue;
+    const warning = tailwindMajorWarning(range, TAILWIND_VERSION);
     return warning === undefined ? [] : [warning];
   }
   return [];

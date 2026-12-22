@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { tailwindMajorWarning } from './tailwind';
+import { hasTailwindMajor, tailwindMajorWarning } from './tailwind';
 
 const PACK = '4.3.5';
+
+describe('hasTailwindMajor', () => {
+  it('is true for a range that names its majors, whichever they are', () => {
+    expect(['^3.4.0', '4.3.5', '^3.0.0 || ^4.0.0'].map(hasTailwindMajor)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it('is false for a tag, an open range (error) and an empty text (boundary)', () => {
+    expect(['latest', '>=3', '^3 || x', ''].map(hasTailwindMajor)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+});
 
 describe('tailwindMajorWarning', () => {
   it('warns when the source is on another major', () => {

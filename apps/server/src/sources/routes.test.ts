@@ -319,7 +319,25 @@ describe('source routes', () => {
       },
     );
 
+    it('reads devDependencies when the range in dependencies names no major', async () => {
+      const json = JSON.stringify({
+        dependencies: { tailwindcss: 'latest' },
+        devDependencies: { tailwindcss: '^3.4.0' },
+      });
+      const res = await upload(await zipOf({ 'package.json': json }));
+      expect(res.json<SourceResult>().warnings).toEqual([
+        '이 소스는 Tailwind 3을 씁니다. shadcn 팩은 Tailwind 4로 따로 컴파일합니다',
+      ]);
+    });
+
     it.each([
+      [
+        'the same major in dependencies, whatever devDependencies says',
+        {
+          dependencies: { tailwindcss: '^4.1.0' },
+          devDependencies: { tailwindcss: '^3.4.0' },
+        },
+      ],
       ['the same major', { devDependencies: { tailwindcss: '^4.1.0' } }],
       ['no Tailwind', { dependencies: { clsx: '^2.1.0' } }],
       ['a range that names no major', { dependencies: { tailwindcss: 'latest' } }],

@@ -47,6 +47,7 @@ describe('@linkly/registry entry', () => {
         'upgradeImpact',
         // T4.9: design tokens as a pack's CSS variables, and the Tailwind major check
         'packCssVars',
+        'hasTailwindMajor',
         'tailwindMajorWarning',
       ].sort(),
     );

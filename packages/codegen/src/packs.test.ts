@@ -378,7 +378,7 @@ describe('generateProject: pack sources', () => {
       names.map((name) => pack(name.toLowerCase(), name, {}, 'kit')),
     );
 
-  it('finds src/<p>.tsx, then src/<p>.ts, then src/<p>/index.tsx', async () => {
+  it('finds src/<p>.tsx, src/<p>.ts, src/<p>/index.tsx, then src/<p>/index.ts', async () => {
     const source = {
       files: {
         'src/kit/A.tsx': SRC,
@@ -386,6 +386,7 @@ describe('generateProject: pack sources', () => {
         'src/kit/B.ts': SRC,
         'src/kit/B/index.tsx': SRC,
         'src/kit/C/index.tsx': SRC,
+        'src/kit/C/index.ts': SRC,
       },
     };
     const project = await generateProject(docOf('A', 'B', 'C'), {
@@ -394,6 +395,18 @@ describe('generateProject: pack sources', () => {
     const copied = paths(project).filter((path) => path.startsWith('src/kit/'));
     expect(copied).toEqual(['src/kit/A.tsx', 'src/kit/B.ts', 'src/kit/C/index.tsx']);
     expect(bodyOf(project, 'src/kit/B.ts')).toBe(SRC);
+  });
+
+  it('copies src/lib/index.ts for a file that imports @/lib', async () => {
+    const index = 'export const cn = () => null;\n';
+    const source = {
+      files: {
+        'src/kit/A.tsx': "import { cn } from '@/lib';\nexport const A = cn;\n",
+        'src/lib/index.ts': index,
+      },
+    };
+    const project = await generateProject(docOf('A'), { registry: registryOf(kit(source)) });
+    expect(bodyOf(project, 'src/lib/index.ts')).toBe(index);
   });
 
   it('copies always files whenever the pack is used, a JSON file as a developer file', async () => {
@@ -488,7 +501,7 @@ describe('generateProject: pack sources', () => {
     expect(paths(project).filter((path) => path.includes('lib-lib'))).toEqual([]);
   });
 
-  it('names all three candidates when none is there', async () => {
+  it('names all four candidates when none is there', async () => {
     const error = await errorOf(
       generateProject(docOf('C'), {
         registry: registryOf(kit({ files: { 'src/kit/A.tsx': SRC } })),
@@ -496,6 +509,8 @@ describe('generateProject: pack sources', () => {
     );
     expect(error.code).toBe('PACK_SOURCE_MISSING');
     expect(error.nodeId).toBe('c');
-    expect(error.message).toContain('src/kit/C.tsx, src/kit/C.ts, src/kit/C/index.tsx');
+    expect(error.message).toContain(
+      'src/kit/C.tsx, src/kit/C.ts, src/kit/C/index.tsx, src/kit/C/index.ts',
+    );
   });
 });

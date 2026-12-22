@@ -12,6 +12,9 @@ function majorsOf(range: string): number[] | undefined {
   return majors;
 }
 
+/** Whether `range` names its majors, so tailwindMajorWarning can compare it (`latest` and `>=3` do not). */
+export const hasTailwindMajor = (range: string): boolean => majorsOf(range) !== undefined;
+
 /**
  * What to tell the user when a source's `tailwindcss` range is on another
  * major than the shadcn pack's Tailwind (`packVersion`, exact), or undefined

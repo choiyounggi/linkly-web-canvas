@@ -9,7 +9,11 @@ import type { ComponentPack, ThemeValueType } from './types';
  */
 const SELECTOR = ':root:root';
 
-/** The token's value as CSS, or undefined where `buildTheme` would skip or refuse it. */
+/**
+ * The token's value as CSS, or undefined where `buildTheme` would skip or
+ * refuse it, and for a number without a unit: libraries put these variables in
+ * `calc(var(--radius) - 2px)`, which `8` makes invalid.
+ */
 function usableValue(
   name: string,
   value: TokenValue | undefined,
@@ -17,6 +21,7 @@ function usableValue(
 ): string | undefined {
   if (value === undefined || value.type !== type) return undefined;
   if (value.type === 'color' && !isThemeColor(value.value)) return undefined;
+  if (value.type === 'number' && value.unit !== 'px') return undefined;
   try {
     return tokenValueToCss(name, value);
   } catch (error) {
@@ -30,8 +35,9 @@ function usableValue(
  * The rule that sets `pack.cssVars` from the design tokens, or `''` when no
  * variable gets a value. Values are the tokens' own (`#3366ff`, `8px`), never
  * `var(--color-primary)`: a library maps `--color-primary` back to `--primary`,
- * which would make a cycle. A variable whose token is missing, of another type
- * or not an `isThemeColor` color is left out, so the library's default stays.
+ * which would make a cycle. A variable whose token is missing, of another
+ * type, not an `isThemeColor` color or a number not in px is left out, so the
+ * library's default stays.
  */
 export function packCssVars(
   pack: Pick<ComponentPack, 'cssVars'>,

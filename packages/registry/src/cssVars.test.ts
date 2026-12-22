@@ -50,8 +50,21 @@ describe('packCssVars', () => {
     expect(css).toBe(':root:root {\n  --primary: #3366ff;\n  --radius: 8px;\n}\n');
   });
 
-  it('does not read a token from Object.prototype', () => {
+  it.each([8, 0])('leaves out only a number without the unit px (%d)', (value) => {
+    const css = packCssVars(PACK, {
+      ...TOKENS,
+      'radius.md': { type: 'number', value, unit: 'none' },
+    });
+    expect(css).toBe(':root:root {\n  --primary: #3366ff;\n  --font: Inter, sans-serif;\n}\n');
+  });
+
+  it('does not read a token from the prototype, even one that fits', () => {
     const pack = { cssVars: { '--x': { token: 'constructor', type: 'string' as const } } };
     expect(packCssVars(pack, {})).toBe('');
+    const inherited = Object.create({
+      'color.primary': { type: 'color', value: '#ff0000' },
+    }) as Record<string, TokenValue>;
+    expect(inherited['color.primary']).toBeDefined();
+    expect(packCssVars(PACK, inherited)).toBe('');
   });
 });

@@ -228,13 +228,16 @@ function dependenciesOf(packs: readonly ComponentPack[]): Record<string, string>
   return out;
 }
 
-/** The pack file `@/<p>` names: `src/<p>.tsx`, `src/<p>.ts`, then `src/<p>/index.tsx`. */
+/**
+ * The pack file `@/<p>` names: `src/<p>.tsx`, `src/<p>.ts`, `src/<p>/index.tsx`,
+ * then `src/<p>/index.ts`, in the importer's order.
+ */
 function findSource(
   pack: ComponentPack,
   importPath: string,
 ): { path: string | undefined; candidates: string[] } {
   const base = `src/${importPath.slice(SOURCE_IMPORT.length)}`;
-  const candidates = [`${base}.tsx`, `${base}.ts`, `${base}/index.tsx`];
+  const candidates = [`${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`];
   // An import may name the file itself (`@/styles/x.css`).
   if (/\.[a-z]+$/i.test(base)) candidates.unshift(base);
   const files = pack.source?.files ?? {};

@@ -151,8 +151,9 @@ export interface ThemeSpec {
  * Source files the generated project copies. Keys are paths from the
  * generated project's root (`src/design/components/Button.tsx`,
  * `src/lib/utils.ts`, `components.json`), values the file contents. A used
- * component whose importPath is `@/<p>` gets `src/<p>.tsx`, `src/<p>.ts` or
- * `src/<p>/index.tsx` (the first one present); `always` and `globalCss` are
+ * component whose importPath is `@/<p>` gets `src/<p>.tsx`, `src/<p>.ts`,
+ * `src/<p>/index.tsx` or `src/<p>/index.ts` (the first one present), and so
+ * does each `@/<p>` a copied file imports; `always` and `globalCss` are
  * copied whenever the pack is used. npm library packs have no source and use
  * `dependencies` only.
  */
@@ -182,8 +183,8 @@ export interface ComponentPack<C = unknown> {
   /**
    * CSS variables of the library that design tokens fill (shadcn `--primary`
    * ← `color.primary`), as `packCssVars` writes them. Keys match
-   * `^--[a-z][a-z0-9-]*$`. A variable whose token is missing or unusable keeps
-   * the library's own default.
+   * `^--[a-z][a-z0-9-]*$`. A variable whose token is missing or unusable (a
+   * number without the unit px, too) keeps the library's own default.
    */
   cssVars?: Record<string, { token: string; type: ThemeValueType }>;
   /** Component sources copied into the generated project. */
