@@ -1,7 +1,7 @@
 // 묶음 되돌리기: the confirmation every revert goes through. It names what
-// later change sets also touched. Modal like 컴포넌트로 만들기 (useModal);
-// 취소 gets focus first.
-import type { CanvasDocument } from '@linkly/ir';
+// later change sets also touched and the nodes that would go with it. Modal
+// like 컴포넌트로 만들기 (useModal); 취소 gets focus first.
+import type { CanvasDocument, NodeId } from '@linkly/ir';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from '../components/ExtractComponentDialog.module.css';
@@ -12,12 +12,15 @@ import { ImpactList } from './ImpactList';
 
 export function RevertDialog({
   loaded,
+  alsoRemoved,
   doc,
   apply,
   onClose,
 }: {
   loaded: LoadedChangeSet;
-  /** The current document, to name what the conflicts share. */
+  /** Nodes the revert would remove although the set never touched them (tryRevert). */
+  alsoRemoved: readonly NodeId[];
+  /** The current document, to name the nodes and what the conflicts share. */
   doc: CanvasDocument;
   /** Makes the change; the dialog stays open, busy, until it settles. */
   apply: () => Promise<RevertResult>;
@@ -53,7 +56,8 @@ export function RevertDialog({
   };
 
   const { set, conflicts, before, after } = loaded;
-  const clash = conflicts.length > 0;
+  const risky = conflicts.length > 0 || alsoRemoved.length > 0;
+  const removedImpact = { nodes: [...alsoRemoved], components: [], tokens: [], packs: [] };
   return createPortal(
     <div className={styles.backdrop} data-testid="revert-dialog-backdrop" {...backdropProps}>
       <div
@@ -69,14 +73,14 @@ export function RevertDialog({
           </h2>
           <div id={textId}>
             <p className={styles.message}>이 묶음의 변경 {set.opCount}개를 되돌립니다</p>
-            {clash && (
+            {conflicts.length > 0 && (
               <p className={styles.message}>
                 이후 묶음 {conflicts.length}개가 같은 대상을 고쳤습니다. 되돌리면 그 변경이 사라질
                 수 있습니다
               </p>
             )}
           </div>
-          {clash && (
+          {conflicts.length > 0 && (
             <ul className={styles.overrides} aria-label="충돌하는 묶음">
               {conflicts.map((conflict) => (
                 <li
@@ -89,6 +93,16 @@ export function RevertDialog({
                 </li>
               ))}
             </ul>
+          )}
+          {alsoRemoved.length > 0 && (
+            <div data-testid="revert-also-removed">
+              <h3 className={detailStyles.conflictName}>
+                함께 지워지는 노드 {alsoRemoved.length}개
+              </h3>
+              <div className={styles.overrides}>
+                <ImpactList targets={impactTargets(removedImpact, doc)} />
+              </div>
+            </div>
           )}
           <div className={styles.actions}>
             <button
@@ -106,7 +120,7 @@ export function RevertDialog({
               aria-disabled={busy}
               onClick={() => void confirm()}
             >
-              {busy ? '되돌리는 중…' : clash ? '그래도 되돌리기' : '되돌리기'}
+              {busy ? '되돌리는 중…' : risky ? '그래도 되돌리기' : '되돌리기'}
             </button>
           </div>
         </div>

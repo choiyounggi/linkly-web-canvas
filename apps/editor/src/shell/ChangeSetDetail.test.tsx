@@ -8,6 +8,7 @@ import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
 import type { CodegenClient } from '../codeview/codegenClient';
 import type { CodeFile } from '../codeview/protocol';
 import { EditorStoreProvider } from '../store';
+import { frame, text } from '../store/testDocument';
 import { ChangeSets } from './ChangeSets';
 import { DETAIL_RELOAD_MS } from './ChangeSetDetail';
 import { CHANGED_ELSEWHERE, NOTHING_REVERTED } from './changeSetHistory';
@@ -261,8 +262,40 @@ describe('이 묶음 되돌리기', () => {
     expect(dispatch).toHaveBeenCalledTimes(1);
   });
 
-  it('shows an alert and leaves the document as it was when an inverse no longer applies', async () => {
-    const { open, user, store } = await setup([
+  it('lists the nodes that would go with it, and applies only on 그래도 되돌리기', async () => {
+    const { open, user, dispatch, store } = await setup([
+      ['프레임', { t: 'insert', parent: 'root', index: 0, nodes: [frame('f')] }],
+      ['자식', { t: 'insert', parent: 'f', index: 0, nodes: [text('kid', '새 글자')] }],
+    ]);
+    await open('프레임');
+    await ready();
+    await user.click(revertButton());
+    const removed = await screen.findByTestId('revert-also-removed');
+    expect(removed.textContent).toBe('함께 지워지는 노드 1개노드 새 글자');
+    expect(screen.queryByTestId('revert-conflict')).toBeNull();
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(store.getState().doc.nodes['kid']).toBeDefined();
+
+    await user.click(screen.getByRole('button', { name: '그래도 되돌리기' }));
+    await waitFor(() => expect(names()[0]).toBe('되돌리기: 프레임'));
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(store.getState().doc.nodes['kid']).toBeUndefined();
+  });
+
+  it('has no such list when only the set’s own nodes go', async () => {
+    const { open, user } = await setup([
+      ['프레임', { t: 'insert', parent: 'root', index: 0, nodes: [frame('f')] }],
+    ]);
+    await open('프레임');
+    await ready();
+    await user.click(revertButton());
+    expect(await screen.findByRole('button', { name: '되돌리기' })).toBeTruthy();
+    expect(screen.queryByTestId('revert-also-removed')).toBeNull();
+  });
+
+  it('shows an alert in place of the dialog when an inverse no longer applies', async () => {
+    const { open, user, store, dispatch } = await setup([
       ['하나', style('b', { width: 1 })],
       ['지움', { t: 'remove', id: 'b' }],
     ]);
@@ -270,12 +303,39 @@ describe('이 묶음 되돌리기', () => {
     await open('하나');
     await ready();
     await user.click(revertButton());
-    await user.click(await screen.findByRole('button', { name: '그래도 되돌리기' }));
     expect((await screen.findByRole('alert')).textContent).toBe(
       '되돌릴 수 없습니다: 고칠 노드가 지워지고 없습니다',
     );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
     expect(store.getState().doc).toBe(doc);
     expect(document.activeElement).toBe(revertButton());
+  });
+
+  it('closes the dialog and shows an alert when the revert fails after the confirmation', async () => {
+    const { open, user, server, dispatch } = await setup([['하나', style('b', { width: 1 })]]);
+    await open('하나');
+    await ready();
+    await user.click(revertButton());
+    const confirm = await screen.findByRole('button', { name: '되돌리기' });
+    server.failNext.set('POST /changesets/close', 500);
+    await user.click(confirm);
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      '되돌릴 수 없습니다: 진행 중인 묶음을 닫지 못했습니다(500)',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(revertButton());
+  });
+
+  it('goes off when reading the set again fails after a good read', async () => {
+    const { open, server, edit } = await setup([['하나', style('b', { width: 1 })]]);
+    await open('하나');
+    await ready();
+    server.failNext.set('GET /oplog', 500);
+    await act(() => edit('더', style('a', { width: 1 })));
+    await screen.findByTestId('changeset-detail-error', {}, { timeout: DETAIL_RELOAD_MS + 1000 });
+    expect(revertButton().getAttribute('aria-disabled')).toBe('true');
   });
 
   it('says so when there was nothing left to undo', async () => {

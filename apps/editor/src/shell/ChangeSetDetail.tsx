@@ -1,6 +1,6 @@
 // One change set in the 기록 tab, in place of the list: what it touched, what
 // it did to the generated code, and 이 묶음 되돌리기.
-import type { ChangeSet } from '@linkly/ir';
+import type { ChangeSet, NodeId } from '@linkly/ir';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CodegenClient } from '../codeview/codegenClient';
 import { ProjectDiff } from '../codeview/ProjectDiff';
@@ -13,6 +13,7 @@ import {
   impactTargets,
   loadChangeSet,
   revertChangeSet,
+  tryRevert,
   type LoadedChangeSet,
   type RevertResult,
 } from './changeSetHistory';
@@ -55,7 +56,10 @@ export function ChangeSetDetail({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   /** What the open dialog asks about, read after 이 묶음 되돌리기 was pressed. */
-  const [asking, setAsking] = useState<LoadedChangeSet | null>(null);
+  const [asking, setAsking] = useState<{
+    loaded: LoadedChangeSet;
+    alsoRemoved: readonly NodeId[];
+  } | null>(null);
   const [revertError, setRevertError] = useState<string | null>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   /** Only the newest read may update the screen. */
@@ -105,8 +109,13 @@ export function ChangeSetDetail({
     setRevertError(null);
     const found = await loadChangeSet(persistence, editor, firstSeq);
     setChecking(false);
-    if (found.ok) setAsking(found.loaded);
-    else setRevertError(found.reason);
+    if (!found.ok) {
+      setRevertError(found.reason);
+      return;
+    }
+    const tried = tryRevert(editor.getState().doc, found.loaded);
+    if (tried.ok) setAsking({ loaded: found.loaded, alsoRemoved: tried.alsoRemoved });
+    else setRevertError(tried.reason);
   };
 
   const closeDialog = (result: RevertResult | null) => {
@@ -175,10 +184,11 @@ export function ChangeSetDetail({
       </button>
       {asking !== null && (
         <RevertDialog
-          loaded={asking}
+          loaded={asking.loaded}
+          alsoRemoved={asking.alsoRemoved}
           doc={doc}
           apply={() =>
-            revertChangeSet(persistence, editor, asking).catch((error: unknown) => ({
+            revertChangeSet(persistence, editor, asking.loaded).catch((error: unknown) => ({
               ok: false,
               reason: failureReason(error),
             }))

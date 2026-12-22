@@ -7,6 +7,7 @@ import {
   type CanvasDocument,
   type ChangeImpact,
   type ChangeSet,
+  type NodeId,
   type Op,
   type OpErrorCode,
 } from '@linkly/ir';
@@ -168,7 +169,7 @@ export interface LoadedChangeSet {
 }
 
 /** Reads to try while the user's own edits keep being saved in between. */
-const LOAD_TRIES = 3;
+export const LOAD_TRIES = 3;
 
 /**
  * Saves what is unsaved, then reads the set whose first op is `firstSeq` and
@@ -220,6 +221,28 @@ export async function loadChangeSet(
   }
 }
 
+/**
+ * Tries the revert on `doc` without changing it: the nodes that would go with
+ * it although the set never touched them (a child a later set put into a frame
+ * this set added), or why it cannot be applied.
+ */
+export function tryRevert(
+  doc: CanvasDocument,
+  { set, revert }: Pick<LoadedChangeSet, 'set' | 'revert'>,
+): { ok: true; alsoRemoved: NodeId[] } | Failure {
+  try {
+    const { nodes } = applyOps(doc, revert).doc;
+    const own = new Set(set.impact.nodes);
+    const alsoRemoved = Object.keys(doc.nodes).filter(
+      (id) => !Object.hasOwn(nodes, id) && !own.has(id),
+    );
+    return { ok: true, alsoRemoved };
+  } catch (error) {
+    if (error instanceof OpError) return fail(failureReason(error));
+    throw error;
+  }
+}
+
 export const revertLabel = (set: Pick<ChangeSet, 'name'>): string => `되돌리기: ${set.name}`;
 
 /** `note`: the revert is done, but something about it is worth telling. */
@@ -236,15 +259,25 @@ export async function revertChangeSet(
   loaded: LoadedChangeSet,
 ): Promise<RevertResult> {
   if (!(await persistence.flush())) return fail(HISTORY_NOT_SAVED);
-  if (persistence.getState().serverVersion !== loaded.version) return fail(CHANGED_MEANWHILE);
+  /** Why the document is no longer the one the user confirmed, or null. */
+  const blocked = (): Failure | null => {
+    // Inside a transaction the dispatch would become part of that edit.
+    if (editor.getState().transaction !== null) return fail(EDIT_IN_PROGRESS);
+    const moved =
+      persistence.hasUnsavedChanges() || persistence.getState().serverVersion !== loaded.version;
+    return moved ? fail(CHANGED_MEANWHILE) : null;
+  };
+  const before = blocked();
+  if (before !== null) return before;
   try {
     // Closes nothing when the newest set is already closed.
     await persistence.closeChangeSet();
   } catch (error) {
     return fail(`진행 중인 묶음을 닫지 못했습니다(${failureReason(error)})`);
   }
-  // Inside a transaction the dispatch would become part of that edit.
-  if (editor.getState().transaction !== null) return fail(EDIT_IN_PROGRESS);
+  // Again: an edit may have come in while the close was on its way.
+  const meanwhile = blocked();
+  if (meanwhile !== null) return meanwhile;
   const { doc, dispatch } = editor.getState();
   const result = dispatch(loaded.revert, { label: revertLabel(loaded.set) });
   if (!result.ok) return fail(failureReason(result.error));

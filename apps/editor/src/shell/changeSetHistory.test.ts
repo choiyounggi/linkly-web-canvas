@@ -8,7 +8,7 @@ import {
 } from '@linkly/ir';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_BATCH_OPS, type OpLogRow } from '../persistence';
-import { smallDocument, text } from '../store/testDocument';
+import { frame, smallDocument, text } from '../store/testDocument';
 import {
   CHANGED_ELSEWHERE,
   CHANGED_MEANWHILE,
@@ -17,12 +17,14 @@ import {
   findConflicts,
   HISTORY_NOT_SAVED,
   impactTargets,
+  LOAD_TRIES,
   loadChangeSet,
   NOTHING_REVERTED,
   REVERT_NOT_CLOSED,
   REVERT_NOT_SAVED,
   revertChangeSet,
   revertOps,
+  tryRevert,
   type LoadedChangeSet,
 } from './changeSetHistory';
 import { historyProject } from './testHistoryServer';
@@ -269,6 +271,54 @@ describe('loadChangeSet', () => {
     });
     expect(await mustLoad(project, 1)).toMatchObject({ version: 2, set: { lastSeq: 2 } });
   });
+
+  it(`gives up after ${LOAD_TRIES} reads when the versions never meet`, async () => {
+    const project = await historyProject();
+    await project.edit('너비', width('a', 100));
+    // Always one more own edit on its way, and the log always one ahead.
+    vi.spyOn(project.persistence, 'hasUnsavedChanges').mockReturnValue(true);
+    const listOps = vi
+      .spyOn(project.persistence, 'listOps')
+      .mockResolvedValue({ headSeq: 2, entries: [] });
+    expect(await loadChangeSet(project.persistence, project.store, 1)).toEqual({
+      ok: false,
+      reason: CHANGED_ELSEWHERE,
+    });
+    expect(listOps).toHaveBeenCalledTimes(LOAD_TRIES);
+  });
+});
+
+describe('tryRevert', () => {
+  const addFrame: Op = { t: 'insert', parent: 'root', index: 0, nodes: [frame('f')] };
+  /** What undoing the first op after all of `ops` would do, and the document it was tried on. */
+  const tried = (ops: Op[], nodes: string[]) => {
+    const { rows, head } = logOf(smallDocument(), ops);
+    const set = setOf(1, 1, { nodes });
+    const copy = structuredClone(head);
+    const result = tryRevert(head, { set, revert: revertOps(rows, set) });
+    expect(head).toEqual(copy);
+    return result;
+  };
+
+  it('names the nodes later sets put or moved into a frame the set added', () => {
+    const into: Op = { t: 'insert', parent: 'f', index: 0, nodes: [text('kid', 'Kid')] };
+    const move: Op = { t: 'move', id: 'a', parent: 'f', index: 0 };
+    const result = tried([addFrame, into, move], ['f']);
+    expect(result).toEqual({ ok: true, alsoRemoved: expect.any(Array) });
+    expect(result.ok && [...result.alsoRemoved].sort()).toEqual(['a', 'a1', 'kid']);
+  });
+
+  it('names nothing when only the set’s own nodes go, or none do', () => {
+    expect(tried([addFrame], ['f'])).toEqual({ ok: true, alsoRemoved: [] });
+    expect(tried([width('a', 1)], ['a'])).toEqual({ ok: true, alsoRemoved: [] });
+  });
+
+  it('answers why when the revert does not apply', () => {
+    expect(tried([width('b', 1), { t: 'remove', id: 'b' }], ['b'])).toEqual({
+      ok: false,
+      reason: '고칠 노드가 지워지고 없습니다',
+    });
+  });
 });
 
 describe('revertChangeSet', () => {
@@ -356,6 +406,63 @@ describe('revertChangeSet', () => {
     await project.edit('넷', width('a', 1));
     expect(await revert()).toEqual({ ok: false, reason: CHANGED_MEANWHILE });
     expect(project.store.getState().doc.nodes['b']!.style).toEqual({ opacity: 0.5 });
+  });
+
+  /** Three sets, the second loaded, with the closes and dispatches counted from here on. */
+  async function confirmed() {
+    const project = await threeSets([opacity('b', 0.5)], [width('label', 30)]);
+    const loaded = await mustLoad(project, 2);
+    const dispatch = vi.fn(project.store.getState().dispatch);
+    project.store.setState({ dispatch });
+    const close = vi.spyOn(project.persistence, 'closeChangeSet');
+    const revert = () => revertChangeSet(project.persistence, project.store, loaded);
+    return { ...project, dispatch, close, revert };
+  }
+
+  it('closes and dispatches nothing when the unsaved edits cannot be saved', async () => {
+    const { persistence, dispatch, close, revert } = await confirmed();
+    vi.spyOn(persistence, 'flush').mockResolvedValue(false);
+    expect(await revert()).toEqual({ ok: false, reason: HISTORY_NOT_SAVED });
+    expect(close).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('leaves the open set open when an edit is in progress', async () => {
+    const { store, server, dispatch, close, revert } = await confirmed();
+    const closes = [...server.closes];
+    store.getState().beginTransaction('끌기');
+    expect(await revert()).toEqual({ ok: false, reason: EDIT_IN_PROGRESS });
+    expect(close).not.toHaveBeenCalled();
+    expect(server.closes).toEqual(closes);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['not saved yet', false],
+    ['already saved', true],
+  ])('dispatches nothing when an edit comes in during the close (%s)', async (_label, saved) => {
+    const { persistence, store, dispatch, close, revert } = await confirmed();
+    // Around the counted dispatch, which must stay at 0.
+    const edit = store.getInitialState().dispatch;
+    close.mockImplementationOnce(async () => {
+      edit(width('a', 7), { label: '끼어든 편집' });
+      if (saved) await persistence.flush();
+      return null;
+    });
+    expect(await revert()).toEqual({ ok: false, reason: CHANGED_MEANWHILE });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(store.getState().doc.nodes['a']!.style).toEqual({ width: 7 });
+    expect(store.getState().doc.nodes['b']!.style).toEqual({ opacity: 0.5 });
+  });
+
+  it('dispatches nothing when a drag starts during the close', async () => {
+    const { store, dispatch, close, revert } = await confirmed();
+    close.mockImplementationOnce(async () => {
+      store.getState().beginTransaction('끌기');
+      return null;
+    });
+    expect(await revert()).toEqual({ ok: false, reason: EDIT_IN_PROGRESS });
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it('says so when the revert is done but not saved, not closed, or changed nothing', async () => {
