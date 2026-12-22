@@ -67,11 +67,14 @@
 .rowMain {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--space-2);
 }
 
+/* At least ~7 characters wide: a long button (업그레이드 (1.0.0 → 1.1.0)) wraps under it instead. */
 .rowLabel {
+  flex: 1 1 7em;
   min-width: 0;
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;

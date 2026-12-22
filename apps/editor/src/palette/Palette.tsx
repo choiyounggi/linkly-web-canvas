@@ -7,7 +7,7 @@ import { localEntryId } from '../canvas/createNode';
 import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentManage';
 import { getPackAdder } from '../packs/packAdder';
 import { ComponentRegisterDialog } from '../packs/ComponentRegisterDialog';
-import { PackAddPanel } from '../packs/PackAddPanel';
+import { PackAddPanel, PackUpgradeHost } from '../packs/PackAddPanel';
 import { useEditingAllowed } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useProjectId } from '../shell/projectId';
@@ -250,6 +250,7 @@ export function Palette({
   return (
     <div className={styles.palette}>
       <PackAlerts />
+      <PackUpgradeHost packAdder={packAdder} />
       <div className={styles.packButtons}>
         <button
           ref={packButtonRef}

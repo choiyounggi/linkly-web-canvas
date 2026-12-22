@@ -74,6 +74,22 @@ describe('ZipExportButton', () => {
     }
   });
 
+  it('is disabled with 팩을 불러오는 중입니다 while a pinned pack has no loaded data', () => {
+    const held = heldZip();
+    act(() => canvasStore.setState({ packs: { alpha: { state: 'loading' } }, loadedPackData: [] }));
+    try {
+      renderButton(held.client);
+      expect(button().disabled).toBe(true);
+      expect(button().title).toBe('팩을 불러오는 중입니다');
+      fireEvent.click(button());
+      expect(held.zip).not.toHaveBeenCalled();
+    } finally {
+      act(() => canvasStore.setState({ packs: {}, loadedPackData: [] }));
+    }
+    expect(button().disabled).toBe(false);
+    expect(button().title).toBe('');
+  });
+
   it('shows the failure next to the button and clears it on the next try', async () => {
     const user = userEvent.setup();
     const held = heldZip();

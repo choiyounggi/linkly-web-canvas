@@ -3,7 +3,13 @@
 // sentences that say why a pack did not load.
 import type { PackFailureCode, PackFiles } from '@linkly/canvas-runtime/protocol';
 import type { PackRef } from '@linkly/ir';
-import { PACK_FILES, packFilePath, type PackFile } from '@linkly/registry';
+import {
+  componentPackSchema,
+  PACK_FILES,
+  packFilePath,
+  type ComponentPack,
+  type PackFile,
+} from '@linkly/registry';
 
 /** Prefix of the server's pack paths (`packFilePath`), as every other API request. */
 export const PACK_API_BASE = '/api';
@@ -15,6 +21,9 @@ export const PACK_FAILURE_REASON: Readonly<Record<PackFailureCode, string>> = {
   INVALID_PACK: '팩 설명이 올바르지 않습니다',
   MISSING_EXPORT: '필요한 내보내기가 없습니다',
 };
+
+/** A pack still loading when the canvas stopped (refused load, navigated frame): it never will. */
+export const STOPPED_PACK_REASON = '캔버스가 멈춰 팩을 불러오지 못했습니다';
 
 /** A pack file request failed: its HTTP status, or null when no answer came (network). */
 export const fetchFailureReason = (status: number | null): string =>
@@ -41,6 +50,40 @@ class FetchFailure extends Error {
   constructor(readonly status: number | null) {
     super(`pack file request failed (${status ?? 'network'})`);
   }
+}
+
+export type FetchedPackData =
+  { ok: true; data: ComponentPack<null> } | { ok: false; reason: string };
+
+/**
+ * pack.json alone of pack `id` at `ref`, checked like the runtime checks it
+ * (and its id must be `id`): what an upgrade compares with the pinned version.
+ */
+export async function fetchPackData(
+  id: string,
+  ref: PackRef,
+  fetch: PackFetch,
+  base = PACK_API_BASE,
+): Promise<FetchedPackData> {
+  let text: string;
+  try {
+    const response = await fetch(packFileUrl(id, ref, PACK_FILES.data, base));
+    if (!response.ok) return { ok: false, reason: fetchFailureReason(response.status) };
+    text = await response.text();
+  } catch {
+    return { ok: false, reason: fetchFailureReason(null) };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text) as unknown;
+  } catch {
+    return { ok: false, reason: PACK_FAILURE_REASON.INVALID_PACK };
+  }
+  const parsed = componentPackSchema.safeParse(data);
+  if (!parsed.success || parsed.data.id !== id) {
+    return { ok: false, reason: PACK_FAILURE_REASON.INVALID_PACK };
+  }
+  return { ok: true, data: parsed.data as ComponentPack<null> };
 }
 
 /**

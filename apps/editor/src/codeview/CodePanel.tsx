@@ -1,7 +1,7 @@
 import type { CanvasDocument } from '@linkly/ir';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
-import { canvasStore } from '../canvas/canvasStore';
+import { canvasStore, packDataLoading } from '../canvas/canvasStore';
 import { nodeLabel } from '../model/nodeModel';
 import { selectionStore } from '../selection/selectionStore';
 import { PAGE_SURFACE, surfaceIn, surfaceRootId, useEditorStore } from '../store';
@@ -17,6 +17,7 @@ export type CodePanelBlock = 'loading' | 'failed' | null;
 const BLOCK_TEXT = {
   loading: '프로젝트를 불러오는 중입니다',
   failed: '문서를 불러오지 못했습니다.',
+  packs: '팩을 불러오는 중입니다',
 } as const;
 
 function ErrorBox({ error }: { error: CodegenFailure }) {
@@ -98,10 +99,13 @@ export function CodePanel({
   const surface = useEditorStore((state) => surfaceIn(state.doc, state.surface));
   // The packs the canvas loaded: their components can be generated too.
   const packs = useStore(canvasStore, (state) => state.loadedPackData);
+  // Until a pinned pack's data arrives (an upgrade too), its nodes would fail as not pinned.
+  const packsLoading = useStore(canvasStore, packDataLoading);
+  const shownBlock = blocked ?? (packsLoading ? 'packs' : null);
   const { result, error, pending } = useCodeGeneration(
     client,
     doc,
-    active && blocked === null,
+    active && shownBlock === null,
     packs,
   );
   const [selected, setSelected] = useState<string | null>(null);
@@ -123,10 +127,10 @@ export function CodePanel({
     currentItem.current?.scrollIntoView?.({ block: 'nearest' });
   }, [result, file?.path]);
 
-  if (blocked !== null) {
+  if (shownBlock !== null) {
     return (
       <p className={styles.blocked} data-testid="codeview-blocked">
-        {BLOCK_TEXT[blocked]}
+        {BLOCK_TEXT[shownBlock]}
       </p>
     );
   }

@@ -18,7 +18,13 @@ import {
   type PackLoadState,
   type RuntimeFailure,
 } from './canvasStore';
-import { fetchPackFiles, PACK_FAILURE_REASON, type FetchedPack, type PackFetch } from './packFiles';
+import {
+  fetchPackFiles,
+  PACK_FAILURE_REASON,
+  STOPPED_PACK_REASON,
+  type FetchedPack,
+  type PackFetch,
+} from './packFiles';
 
 export const READY_TIMEOUT_MS = 5000;
 export const HIT_TEST_TIMEOUT_MS = 500;
@@ -68,6 +74,13 @@ export interface RuntimeBridge {
  */
 const RUNTIME_ORIGIN = 'null';
 
+/** The same pinned build: version, adapter and hashes. */
+const sameBuild = (a: PackRef, b: PackRef): boolean =>
+  a.version === b.version &&
+  a.adapter === b.adapter &&
+  a.sha256 === b.sha256 &&
+  a.cssSha256 === b.cssSha256;
+
 export function createRuntimeBridge({
   iframe,
   nonce,
@@ -103,8 +116,8 @@ export function createRuntimeBridge({
   let packSync = 0;
   /** The runtime may hold packs (a non-empty loadPacks went out since the last empty one). */
   let runtimeHasPacks = false;
-  /** Pack id → pack.json, of the packs the last loadPacks sent. */
-  let sentPackData = new Map<string, unknown>();
+  /** Pack id → the pinned build and its pack.json, of the packs the last loadPacks sent. */
+  let sentPackData = new Map<string, { ref: PackRef; data: unknown }>();
   /** Fetches by pinned build, so re-pinning another pack does not fetch this one again. */
   const fetchedPacks = new Map<string, Promise<FetchedPack>>();
 
@@ -182,6 +195,7 @@ export function createRuntimeBridge({
   const syncPacks = (): void => {
     const packs = store.getState().doc.packs;
     if (packsSynced && packs === syncedPacks) return;
+    const previous = packsSynced ? syncedPacks : undefined;
     packsSynced = true;
     syncedPacks = packs;
     const sync = ++packSync;
@@ -196,9 +210,21 @@ export function createRuntimeBridge({
       }
       return;
     }
-    canvasStore.setState({
+    // A pack pinned at another build (an upgrade) leaves the loaded data until the
+    // new build loads: the old pack.json must not pass for the new version.
+    const repinned = new Set(
+      entries.flatMap(([id, ref]) => {
+        const old =
+          previous !== undefined && Object.hasOwn(previous, id) ? previous[id] : undefined;
+        return old !== undefined && !sameBuild(old, ref) ? [id] : [];
+      }),
+    );
+    canvasStore.setState((state) => ({
       packs: Object.fromEntries(entries.map(([id]) => [id, { state: 'loading' as const }])),
-    });
+      ...(repinned.size > 0 && {
+        loadedPackData: state.loadedPackData.filter((data) => !repinned.has(data.id)),
+      }),
+    }));
     void Promise.all(entries.map(([id, ref]) => fetchPinned(id, ref))).then((results) => {
       if (sync !== packSync || stopped) return;
       const files: PackFiles[] = [];
@@ -212,7 +238,7 @@ export function createRuntimeBridge({
           states[id] = { state: 'failed', message: result.reason };
         }
       });
-      sentPackData = new Map(files.map(({ id, data }) => [id, data]));
+      sentPackData = new Map(files.map(({ id, ref, data }) => [id, { ref, data }]));
       runtimeHasPacks = files.length > 0;
       post({ type: 'loadPacks', packs: files });
       canvasStore.setState({ packs: states });
@@ -233,7 +259,18 @@ export function createRuntimeBridge({
     ready = false;
     win.clearTimeout(readyTimer);
     resolvePendingHits();
-    canvasStore.setState({ status: 'failed', failure });
+    // Nothing answers a stopped frame: a pack still loading would stay loading
+    // and keep the code panel and the zip waiting for good.
+    canvasStore.setState((state) => ({
+      status: 'failed',
+      failure,
+      packs: Object.fromEntries(
+        Object.entries(state.packs).map(([id, pack]) => [
+          id,
+          pack.state === 'loading' ? { state: 'failed', message: STOPPED_PACK_REASON } : pack,
+        ]),
+      ),
+    }));
   };
 
   // The runtime page loads once. Another load means the frame went to a new
@@ -281,9 +318,19 @@ export function createRuntimeBridge({
               packs[id] = { state: 'failed', message: PACK_FAILURE_REASON[code] };
             }
           }
-          const loadedPackData = Object.entries(packs)
-            .filter(([id, pack]) => pack.state === 'loaded' && sentPackData.has(id))
-            .map(([id]) => sentPackData.get(id) as ComponentPack<null>);
+          // Only data of the build the document pins now: an answer to an older
+          // loadPacks may come after a re-pin.
+          const pinned = store.getState().doc.packs ?? {};
+          const loadedPackData = Object.entries(packs).flatMap(([id, pack]) => {
+            const sent = sentPackData.get(id);
+            const ref = Object.hasOwn(pinned, id) ? pinned[id] : undefined;
+            return pack.state === 'loaded' &&
+              sent !== undefined &&
+              ref !== undefined &&
+              sameBuild(sent.ref, ref)
+              ? [sent.data as ComponentPack<null>]
+              : [];
+          });
           return { packs, palette: msg.palette, loadedPackData };
         });
         return;

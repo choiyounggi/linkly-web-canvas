@@ -514,6 +514,111 @@ describe('createRegisterController', () => {
     });
   });
 
+  describe('register over another pinned version (T4.8)', () => {
+    const OLD: PackRef = { ...TEST_REF, version: '1.0.0-r000000000000' };
+    /** The built version: StatusBadge without `text`. */
+    const newPackJson = () =>
+      JSON.stringify({
+        id: 'project',
+        version: TEST_REF.version,
+        dependencies: {},
+        components: [
+          {
+            component: null,
+            manifest: {
+              name: 'StatusBadge',
+              category: '상태',
+              importPath: '@/vendor/acme/src/components/StatusBadge',
+              props: { onClick: { type: 'event', signature: '() => void' } },
+              style: { target: 'className' },
+              defaultSize: { width: 120, height: 'hug' },
+              canHaveChildren: false,
+            },
+          },
+        ],
+      });
+    let packJson: { ok: boolean; status: number; body: string };
+
+    const startPinned = async () => {
+      const doc = pinnedDocument(OLD);
+      doc.nodes['badge'] = { ...doc.nodes['badge']!, props: { text: '안녕' } };
+      editor = createEditorStore({ doc });
+      ops = [];
+      editor.getState().subscribeOps((event) => {
+        if (event.source === 'dispatch') ops.push(event.ops);
+      });
+      canvas.setState({ loadedPackData: [{ ...pinnedPackData(), version: OLD.version }] });
+      packJson = { ok: true, status: 200, body: newPackJson() };
+      const server = fakeServer({});
+      controller = createRegisterController({
+        editor,
+        projectId: 'p1',
+        fetch: server.fetch,
+        canvasStore: canvas,
+        packFetch: async () => ({
+          ok: packJson.ok,
+          status: packJson.status,
+          text: async () => packJson.body,
+        }),
+      });
+      controller.start();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    it('opens the 팩 업그레이드 dialog instead of pinning; 업그레이드 pins with the cleanup as one 컴포넌트 등록 step', async () => {
+      await startPinned();
+      const registered = controller!.register();
+      await settle();
+      await expect(registered).resolves.toBe('upgrade');
+      expect(ops).toEqual([]);
+      expect(state().upgrade?.plan).toMatchObject({
+        id: 'project',
+        label: '프로젝트',
+        from: OLD.version,
+        to: TEST_REF.version,
+      });
+      expect(state().upgrade?.plan.diff.removedProps).toEqual([
+        { component: 'StatusBadge', prop: 'text', type: 'text' },
+      ]);
+
+      await expect(controller!.confirmUpgrade()).resolves.toBe('pinned');
+      expect(ops).toEqual([
+        [
+          { t: 'setPack', id: 'project', ref: TEST_REF },
+          { t: 'setProps', id: 'badge', patch: { text: null } },
+        ],
+      ]);
+      expect(editor.getState().undoStack.map((entry) => entry.label)).toEqual([REGISTER_LABEL]);
+      expect(state().upgrade).toBeNull();
+      expect(editor.getState().undo().ok).toBe(true);
+      expect(editor.getState().doc.packs).toEqual({ project: OLD });
+      expect(editor.getState().doc.nodes['badge']?.props).toEqual({ text: '안녕' });
+    });
+
+    it('says why when the new pack.json does not come, opening no dialog', async () => {
+      await startPinned();
+      packJson = { ok: false, status: 500, body: '' };
+      const registered = controller!.register();
+      await settle();
+      await expect(registered).resolves.toBe('failed');
+      expect(state().upgrade).toBeNull();
+      expect(state().notice).toBe(pinFailedText('팩 파일을 가져오지 못했습니다(500)'));
+      expect(ops).toEqual([]);
+    });
+
+    it('취소 closes the stacked dialog and pins nothing; confirm with no dialog open does nothing', async () => {
+      await startPinned();
+      const registered = controller!.register();
+      await settle();
+      await registered;
+      controller!.cancelUpgrade();
+      expect(state().upgrade).toBeNull();
+      await expect(controller!.confirmUpgrade()).resolves.toBe('failed');
+      expect(ops).toEqual([]);
+      expect(editor.getState().doc.packs).toEqual({ project: OLD });
+    });
+  });
+
   describe('a source uploaded again', () => {
     const zip = new Blob(['PK'], { type: 'application/zip' });
     const other: PackRef = { ...TEST_REF, version: '1.0.0-rffffffffffff' };

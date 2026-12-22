@@ -38,6 +38,9 @@ const EXCLUSIVE = [
   [testId('changesets-error'), testId('changeset-row')],
   [testId('changesets-error'), testId('changesets-empty')],
   [testId('history-empty'), testId('changesets')],
+  // 팩 업그레이드 (T4.8): the empty notice or the rows, never both; blocked only with a row.
+  [testId('pack-upgrade-empty'), testId('pack-upgrade-row')],
+  [testId('pack-upgrade-empty'), testId('pack-upgrade-blocked')],
 ];
 const LIVE = process.env.UI_GATE_LIVE || '[data-live]'; // numbers that change in place
 const url = process.argv[2];

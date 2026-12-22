@@ -1,5 +1,8 @@
 import { createEmptyDocument, type Op, type PackRef } from '@linkly/ir';
+import type { ComponentManifest, ComponentPack, PropSpec } from '@linkly/registry';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCanvasStore, type CanvasStore } from '../canvas/canvasStore';
+import type { PackFetch } from '../canvas/packFiles';
 import { createEditorStore, type EditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
 import {
@@ -420,6 +423,160 @@ describe('createPackAdder', () => {
       await list.loadAdapters();
       expect(list.store.getState().list).toEqual({ status: 'failed', adapters: [], message });
     });
+  });
+});
+
+describe('upgrading a pinned pack (T4.8)', () => {
+  const OLD: PackRef = { version: '7.3.10', adapter: '0.1.0', sha256: 'c'.repeat(64) };
+  const manifest = (name: string, props: Record<string, PropSpec>): ComponentManifest => ({
+    name,
+    category: '기본',
+    importPath: '@mui/material',
+    props,
+    style: { target: 'sx' },
+    defaultSize: { width: 'hug', height: 'hug' },
+    canHaveChildren: false,
+  });
+  const packOf = (version: string, manifests: ComponentManifest[]): ComponentPack<null> => ({
+    id: 'mui',
+    version,
+    components: manifests.map((m) => ({ component: null, manifest: m })),
+    dependencies: {},
+  });
+  const BEFORE = packOf('7.3.10', [
+    manifest('Button', { label: { type: 'text' } }),
+    manifest('Chip', {}),
+  ]);
+  const AFTER = packOf('7.3.11', [manifest('Button', {}), manifest('Chip', {})]);
+  const ROW = {
+    id: 'mui',
+    adapterVersion: '0.1.0',
+    version: '7.3.11',
+    components: 2,
+    label: 'MUI',
+  };
+
+  let editor: EditorStore;
+  let canvas: CanvasStore;
+  let adder: PackAdder;
+  let packJson: { ok: boolean; status: number; body: string };
+  let post: ReturnType<typeof vi.fn<() => Promise<PackFetchResponse>>>;
+  let packFetch: ReturnType<typeof vi.fn<PackFetch>>;
+
+  beforeEach(async () => {
+    const doc = smallDocument();
+    doc.packs = { mui: OLD };
+    doc.nodes.button = {
+      id: 'button',
+      kind: 'instance',
+      component: { source: 'pack', pack: 'mui', name: 'Button' },
+      props: { label: '확인' },
+      layout: { mode: 'none' },
+      style: {},
+      children: [],
+    };
+    doc.nodes.root = { ...doc.nodes.root!, children: [...doc.nodes.root!.children, 'button'] };
+    editor = createEditorStore({ doc });
+    canvas = createCanvasStore();
+    canvas.setState({ loadedPackData: [BEFORE] });
+    packJson = { ok: true, status: 200, body: JSON.stringify(AFTER) };
+    post = vi.fn(async () => answer(200, { state: 'succeeded', ref: REF, log: '' }));
+    const fetch: PackAddFetch = async (url, init) => {
+      if (url === '/api/packs/adapters') return answer(200, { adapters: [ROW] });
+      if (init?.method === 'POST') return post();
+      return answer(404, {});
+    };
+    packFetch = vi.fn<PackFetch>(async () => ({
+      ok: packJson.ok,
+      status: packJson.status,
+      text: async () => packJson.body,
+    }));
+    adder = createPackAdder({ editor, fetch, canvasStore: canvas, packFetch });
+    await adder.loadAdapters();
+  });
+
+  afterEach(() => adder.dispose());
+
+  it('builds the listed version, fetches its pack.json and opens the dialog with the plan', async () => {
+    expect(packRowStatus('mui', editor.getState().doc.packs, {}, ROW)).toBe('upgrade');
+    await adder.upgrade('mui');
+    expect(post).toHaveBeenCalledTimes(1);
+    const open = adder.store.getState().upgrade;
+    expect(open).toMatchObject({ busy: false, failure: null });
+    expect(open?.plan).toMatchObject({
+      id: 'mui',
+      label: 'MUI',
+      from: '7.3.10',
+      to: '7.3.11',
+      ref: REF,
+    });
+    expect(open?.plan.diff.removedProps).toEqual([
+      { component: 'Button', prop: 'label', type: 'text' },
+    ]);
+    // Nothing pinned until 업그레이드.
+    expect(editor.getState().doc.packs).toEqual({ mui: OLD });
+  });
+
+  it('업그레이드 pins with the cleanup in one undo step labelled 팩 업그레이드, and closes the dialog', async () => {
+    await adder.upgrade('mui');
+    await adder.confirmUpgrade();
+    const state = editor.getState();
+    expect(adder.store.getState().upgrade).toBeNull();
+    expect(state.doc.packs).toEqual({ mui: REF });
+    expect(state.doc.nodes.button?.props).toEqual({});
+    expect(state.undoStack.map((entry) => entry.label)).toEqual([
+      '팩 업그레이드: mui 7.3.10 → 7.3.11',
+    ]);
+  });
+
+  it('a pack.json that does not come is shown under the row, and no dialog opens', async () => {
+    packJson = { ok: false, status: 404, body: '' };
+    await adder.upgrade('mui');
+    expect(adder.store.getState().upgrade).toBeNull();
+    expect(adder.store.getState().errors).toEqual({ mui: '팩 파일을 가져오지 못했습니다(404)' });
+    expect(adder.store.getState().building).toEqual({});
+  });
+
+  it('does nothing while the pinned version has no loaded data, or for a row that is not an upgrade', async () => {
+    canvas.setState({ loadedPackData: [] });
+    await adder.upgrade('mui');
+    canvas.setState({ loadedPackData: [BEFORE] });
+    await adder.upgrade('nope');
+    expect(post).not.toHaveBeenCalled();
+    expect(adder.store.getState().upgrade).toBeNull();
+  });
+
+  it('builds and fetches nothing for a pack already pinned at the listed version (추가됨)', async () => {
+    expect(editor.getState().dispatch({ t: 'setPack', id: 'mui', ref: REF }).ok).toBe(true);
+    canvas.setState({ loadedPackData: [AFTER] });
+    expect(packRowStatus('mui', editor.getState().doc.packs, {}, ROW)).toBe('added');
+    await adder.upgrade('mui');
+    expect(post).not.toHaveBeenCalled();
+    expect(packFetch).not.toHaveBeenCalled();
+    expect(adder.store.getState().upgrade).toBeNull();
+  });
+
+  it('업그레이드 refused while a node uses a removed component keeps the dialog with the reason; 취소 closes it', async () => {
+    packJson = {
+      ok: true,
+      status: 200,
+      body: JSON.stringify(packOf('7.3.11', [manifest('Chip', {})])),
+    };
+    await adder.upgrade('mui');
+    await adder.confirmUpgrade();
+    expect(adder.store.getState().upgrade?.failure).toBe(
+      '새 버전에 없는 컴포넌트를 쓰는 노드가 1개 있습니다. 먼저 지우거나 바꾸세요',
+    );
+    expect(editor.getState().doc.packs).toEqual({ mui: OLD });
+    adder.cancelUpgrade();
+    expect(adder.store.getState().upgrade).toBeNull();
+  });
+
+  it('another document loaded closes the dialog', async () => {
+    await adder.upgrade('mui');
+    expect(adder.store.getState().upgrade).not.toBeNull();
+    editor.getState().loadDocument(createEmptyDocument());
+    expect(adder.store.getState().upgrade).toBeNull();
   });
 });
 

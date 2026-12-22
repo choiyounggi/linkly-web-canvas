@@ -63,6 +63,17 @@ export const initialCanvasState = (): CanvasState => ({
   loadedPackData: [],
 });
 
+/**
+ * True while a pack the canvas is bringing in has no loaded pack.json yet (the
+ * first load, or a re-pin to another build): the code generator would not
+ * know its components. A failed pack, or one the canvas has not started on
+ * (runtime not ready), is not loading.
+ */
+export const packDataLoading = (state: Pick<CanvasState, 'packs' | 'loadedPackData'>): boolean =>
+  Object.entries(state.packs).some(
+    ([id, pack]) => pack.state !== 'failed' && !state.loadedPackData.some((data) => data.id === id),
+  );
+
 export function createCanvasStore(): CanvasStore {
   return createStore<CanvasState>()(initialCanvasState);
 }

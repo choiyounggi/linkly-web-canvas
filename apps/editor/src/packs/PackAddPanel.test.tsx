@@ -91,16 +91,58 @@ describe('PackAddPanel in the palette', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
-  it('shows 추가됨 (disabled) for a pack the document already pins', async () => {
+  it('shows 추가됨 (disabled) for a pack the document pins at the listed version and adapter', async () => {
+    const user = userEvent.setup();
+    const store = createEditorStore();
+    expect(store.getState().dispatch({ t: 'setPack', id: 'mui', ref: REF }).ok).toBe(true);
+    renderPalette(() => new Promise(() => {}), { store });
+    const row = await openPanel(user);
+    const button = within(row).getByRole('button', { name: '추가됨' });
+    expect(blocked(button)).toBe(true);
+  });
+
+  it('shows 업그레이드 (old → new) for a pin at another version, waiting while its data is not loaded', async () => {
     const user = userEvent.setup();
     const store = createEditorStore();
     expect(
       store.getState().dispatch({ t: 'setPack', id: 'mui', ref: { ...REF, version: '6.1.0' } }).ok,
     ).toBe(true);
+    const post = vi.fn(() => new Promise<PackFetchResponse>(() => {}));
+    renderPalette(post, { store });
+    const row = await openPanel(user);
+    const button = within(row).getByRole('button', { name: /^업그레이드 \(6\.1\.0 → 7\.3\.11\)/ });
+    expect(blocked(button)).toBe(true);
+    expect(within(row).getByTestId('pack-upgrade-waiting').textContent).toBe(
+      '고정된 팩을 불러오는 중입니다',
+    );
+    await user.click(button);
+    expect(post).not.toHaveBeenCalled();
+
+    // Once the canvas has the pinned version's pack.json, the button works.
+    const data = { id: 'mui', version: '6.1.0', components: [], dependencies: {} };
+    act(() => adder!.canvasStore.setState({ loadedPackData: [data] }));
+    try {
+      expect(blocked(button)).toBe(false);
+      expect(within(row).queryByTestId('pack-upgrade-waiting')).toBeNull();
+      await user.click(button);
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(within(row).getByRole('button', { name: /^빌드 중…/ })).toBeTruthy();
+    } finally {
+      act(() => adder!.canvasStore.setState({ loadedPackData: [] }));
+    }
+  });
+
+  it('shows 업그레이드 for a pin at the same version built by another adapter', async () => {
+    const user = userEvent.setup();
+    const store = createEditorStore();
+    expect(
+      store.getState().dispatch({ t: 'setPack', id: 'mui', ref: { ...REF, adapter: '0.0.9' } }).ok,
+    ).toBe(true);
     renderPalette(() => new Promise(() => {}), { store });
     const row = await openPanel(user);
-    const button = within(row).getByRole('button', { name: '추가됨' });
-    expect(blocked(button)).toBe(true);
+    expect(
+      within(row).getByRole('button', { name: /^업그레이드 \(7\.3\.11 → 7\.3\.11\)/ }),
+    ).toBeTruthy();
   });
 
   it('빌드 중… while building, then 추가됨 after the pin; undo brings 추가 back', async () => {

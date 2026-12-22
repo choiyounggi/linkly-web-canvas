@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { useModal } from '../components/useModal';
 import { useEditorStore, useEditorStoreApi } from '../store';
+import type { PackFetch } from '../canvas/packFiles';
 import type { PackAddFetch, PackAdderTimers } from './buildRequests';
 import {
   dependencyLines,
@@ -19,6 +20,7 @@ import {
   type RowInput,
 } from './componentRegister';
 import styles from './ComponentRegisterDialog.module.css';
+import { PackUpgradeDialog } from './PackUpgradeDialog';
 import {
   createRegisterController,
   type RegisterController,
@@ -55,12 +57,15 @@ export function ComponentRegisterDialog({
   projectId,
   onClose,
   fetch = defaultFetch,
+  packFetch,
   timers,
 }: {
   projectId: string;
   /** Called once the dialog closes (Esc, 닫기, or after 등록); the caller moves focus back. */
   onClose: () => void;
   fetch?: PackAddFetch;
+  /** Fetches a new version's pack.json when 등록 upgrades a pinned project pack. */
+  packFetch?: PackFetch;
   timers?: PackAdderTimers;
 }) {
   const editor = useEditorStoreApi();
@@ -71,6 +76,7 @@ export function ComponentRegisterDialog({
       editor,
       projectId,
       fetch,
+      ...(packFetch !== undefined && { packFetch }),
       ...(timers !== undefined && { timers }),
     }),
   );
@@ -124,6 +130,7 @@ function DialogBody({
   const pinnedBlock = useStore(controller.store, (state) => state.pinnedBlock);
   const build = useStore(controller.store, (state) => state.build);
   const notice = useStore(controller.store, (state) => state.notice);
+  const upgrade = useStore(controller.store, (state) => state.upgrade);
   const doc = useEditorStore((state) => state.doc);
   const usages = projectUsageCounts(doc);
   const block = submitBlock(rows, pinned, usages);
@@ -216,6 +223,21 @@ function DialogBody({
           </button>
         </div>
       </div>
+      {upgrade !== null && (
+        // Inline: inside this dialog, so its focus trap counts the stacked one as its own.
+        <PackUpgradeDialog
+          inline
+          plan={upgrade.plan}
+          busy={upgrade.busy}
+          failure={upgrade.failure}
+          onConfirm={() => {
+            void controller.confirmUpgrade().then((outcome) => {
+              if (outcome === 'pinned') onDone();
+            });
+          }}
+          onCancel={() => controller.cancelUpgrade()}
+        />
+      )}
     </div>
   );
 }
