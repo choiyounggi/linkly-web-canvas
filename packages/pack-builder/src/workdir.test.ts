@@ -111,6 +111,17 @@ describe('package.json, .npmrc and build.mjs', () => {
     expect(script).toContain('const HAS_SOURCE = false;');
   });
 
+  it('compiles the Tailwind entry after esbuild only when the adapter has one', () => {
+    const plain = buildScriptSource(testAdapter());
+    expect(plain).not.toContain('tailwind');
+    // The entry is written as JSON: a quote in it stays inside the string.
+    const script = buildScriptSource(testAdapter({ tailwind: { entry: "src/it's.css" } }));
+    expect(script.startsWith(plain)).toBe(true);
+    const step = script.slice(plain.length);
+    expect(step).toContain(`'--input', "src/it's.css"`);
+    expect(step.indexOf('execFileSync(')).toBeLessThan(step.indexOf('"dist/pack.css"'));
+  });
+
   it('matches every shared module and nothing that only starts like one', () => {
     const filter = new RegExp(sharedFilterSource());
     for (const specifier of SHARED_MODULES) expect(filter.test(specifier)).toBe(true);

@@ -12,6 +12,8 @@ export {
   themeSpecSchema,
 } from './schema';
 export { buildTheme } from './theme';
+export { packCssVars } from './cssVars';
+export { tailwindMajorWarning } from './tailwind';
 export {
   exportKey,
   PACK_EXPORTS,

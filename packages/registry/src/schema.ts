@@ -24,6 +24,8 @@ const FORBIDDEN_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
 const COMPONENT_NAME = /^[A-Z][A-Za-z0-9]*$/;
 // JSX attribute names such as `data-testid` and `aria-label`.
 const PROVIDER_PROP_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+/** A library's CSS variable that a design token may fill (`--primary`). */
+const CSS_VAR_NAME = /^--[a-z][a-z0-9-]*$/;
 
 const text = z.string().min(1);
 const notBlank = z.string().regex(/\S/, 'must not be blank');
@@ -251,6 +253,12 @@ const themePathSchema = z.string().refine((path) => {
   );
 }, `must be 1 to ${THEME_PATH_MAX} JS identifiers joined by dots, none an Object.prototype member`);
 
+/** The design token that fills a theme field or CSS variable, and the kind it takes. */
+const tokenTargetSchema = z.strictObject({
+  token: z.string().refine(isValidTokenName, 'must be a design token name'),
+  type: z.enum(['color', 'number', 'string']) satisfies z.ZodType<ThemeValueType>,
+});
+
 export const themeSpecSchema: z.ZodType<ThemeSpec> = z
   .strictObject({
     factory: z
@@ -259,13 +267,7 @@ export const themeSpecSchema: z.ZodType<ThemeSpec> = z
         exportName: bindingNameSchema,
       })
       .exactOptional(),
-    map: keyedRecord(
-      themePathSchema,
-      z.strictObject({
-        token: z.string().refine(isValidTokenName, 'must be a design token name'),
-        type: z.enum(['color', 'number', 'string']) satisfies z.ZodType<ThemeValueType>,
-      }),
-    ),
+    map: keyedRecord(themePathSchema, tokenTargetSchema),
   })
   .superRefine((spec, ctx) => {
     // `a.b` and `a.b.c` cannot both be set: one is a value, the other needs an object there.
@@ -364,6 +366,10 @@ export const componentPackSchema: z.ZodType<ComponentPack> = z
     providers: z.array(providerSchema).exactOptional(),
     dependencies: keyedRecord(text, text),
     theme: themeSpecSchema.exactOptional(),
+    cssVars: keyedRecord(
+      z.string().regex(CSS_VAR_NAME, `must match ${CSS_VAR_NAME.source}`),
+      tokenTargetSchema,
+    ).exactOptional(),
     source: packSourceSchema.exactOptional(),
   })
   .superRefine((pack, ctx) => {

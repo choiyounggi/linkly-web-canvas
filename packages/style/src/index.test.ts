@@ -27,6 +27,8 @@ describe('@linkly/style entry', () => {
       'compileDocumentCss',
       'compileNodeCss',
       'cssVarName',
+      // T4.9: packages/registry writes one token's value into a pack's CSS variables
+      'tokenValueToCss',
       'tokensToCss',
     ]);
   });

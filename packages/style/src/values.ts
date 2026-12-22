@@ -71,7 +71,8 @@ export function valueToCss(
   return ref;
 }
 
-function tokenValueToCss(name: string, token: TokenValue): string {
+/** One token's value as CSS text: a number with its px, anything else as it is. Throws INVALID_VALUE. */
+export function tokenValueToCss(name: string, token: TokenValue): string {
   const where = `token ${name}`;
   if (token.type === 'number') {
     return `${finite(token.value, where)}${token.unit === 'px' ? 'px' : ''}`;

@@ -179,6 +179,13 @@ export interface ComponentPack<C = unknown> {
   dependencies: Record<string, string>;
   /** Turns design tokens into the library's theme object (see `buildTheme`). */
   theme?: ThemeSpec;
+  /**
+   * CSS variables of the library that design tokens fill (shadcn `--primary`
+   * ← `color.primary`), as `packCssVars` writes them. Keys match
+   * `^--[a-z][a-z0-9-]*$`. A variable whose token is missing or unusable keeps
+   * the library's own default.
+   */
+  cssVars?: Record<string, { token: string; type: ThemeValueType }>;
   /** Component sources copied into the generated project. */
   source?: PackSource;
 }

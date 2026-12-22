@@ -57,6 +57,11 @@ export interface PackAdapter {
   adapterVersion: string;
   /** npm package → exact version. */
   install: Record<string, string>;
+  /**
+   * Compiles `entry`, a `.css` key of `pack.source.files`, with Tailwind into
+   * `pack.css`. `install` must name `tailwindcss` and `@tailwindcss/cli` at one version.
+   */
+  tailwind?: { entry: string };
   pack: ComponentPack<null>;
 }
 
@@ -70,6 +75,7 @@ export const packAdapterSchema: z.ZodType<PackAdapter> = z
     id: z.string().regex(/^\S+$/, 'must be non-empty without spaces'),
     adapterVersion: exactVersion,
     install: z.record(z.string().regex(NPM_NAME, 'must be an npm package name'), exactVersion),
+    tailwind: z.strictObject({ entry: z.string() }).exactOptional(),
     pack: componentPackSchema as z.ZodType<ComponentPack<null>>,
   })
   .superRefine((adapter, ctx) => {
@@ -90,6 +96,24 @@ export const packAdapterSchema: z.ZodType<PackAdapter> = z
           code: 'custom',
           path: ['install', name],
           message: 'is shared with the canvas and must not be installed',
+        });
+      }
+    }
+    if (adapter.tailwind !== undefined) {
+      const { entry } = adapter.tailwind;
+      if (!entry.endsWith('.css') || !Object.hasOwn(adapter.pack.source?.files ?? {}, entry)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tailwind', 'entry'],
+          message: `${JSON.stringify(entry)} is not a .css file in pack.source.files`,
+        });
+      }
+      const version = adapter.install['tailwindcss'];
+      if (version === undefined || adapter.install['@tailwindcss/cli'] !== version) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['install'],
+          message: 'must name tailwindcss and @tailwindcss/cli at the same version',
         });
       }
     }

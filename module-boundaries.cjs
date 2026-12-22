@@ -7,7 +7,7 @@
 const PACKAGE_ALLOWED = {
   ir: [],
   style: ['ir'],
-  registry: ['ir'],
+  registry: ['ir', 'style'],
   renderer: ['ir', 'style', 'registry'],
   'canvas-runtime': ['renderer', 'ir', 'style', 'registry', 'ui-kit'],
   codegen: ['ir', 'style', 'registry'],
