@@ -117,6 +117,80 @@ describe('packAdapterSchema', () => {
     expect(packAdapterProblem(bad)).toContain('must be null (pack data only)');
   });
 
+  describe('tailwind and cssVars', () => {
+    const ENTRY = 'src/styles/ui.css';
+    const styled = (
+      overrides: Partial<PackAdapter> = {},
+      cssVars: PackAdapter['pack']['cssVars'] = {
+        '--primary': { token: 'color.primary', type: 'color' },
+      },
+    ): PackAdapter => {
+      const base = adapter({
+        install: { tailwindcss: '4.3.5', '@tailwindcss/cli': '4.3.5' },
+        tailwind: { entry: ENTRY },
+        ...overrides,
+      });
+      return {
+        ...base,
+        pack: {
+          ...base.pack,
+          cssVars: cssVars as NonNullable<typeof cssVars>,
+          source: { files: { [ENTRY]: ':root {}\n', 'src/lib/utils.ts': 'export {};\n' } },
+        },
+      };
+    };
+
+    it('accepts an entry in the pack sources, one Tailwind version and valid variables', () => {
+      expect(packAdapterProblem(styled())).toBeUndefined();
+      expect(packAdapterProblem(styled({}, {}))).toBeUndefined();
+    });
+
+    it.each(['src/styles/other.css', 'src/lib/utils.ts', ''])(
+      'refuses the entry %j: not a .css source',
+      (entry) => {
+        expect(packAdapterProblem(styled({ tailwind: { entry } }))).toContain('tailwind.entry: ');
+      },
+    );
+
+    it('refuses an entry when the pack has no sources at all', () => {
+      const bad = styled();
+      delete bad.pack.source;
+      expect(packAdapterProblem(bad)).toContain('is not a .css file in pack.source.files');
+    });
+
+    it.each([
+      ['different versions', { tailwindcss: '4.3.5', '@tailwindcss/cli': '4.3.4' }],
+      ['no CLI', { tailwindcss: '4.3.5' }],
+      ['no tailwindcss', { '@tailwindcss/cli': '4.3.5' }],
+      ['neither', { clsx: '2.1.1' }],
+    ])('refuses an install with %s', (_case, install) => {
+      expect(packAdapterProblem(styled({ install: install as Record<string, string> }))).toContain(
+        'install: must name tailwindcss and @tailwindcss/cli at the same version',
+      );
+    });
+
+    it.each(['primary', '--Primary', '--1', '--', '--a b', '--a;}'])(
+      'refuses the variable name %j',
+      (name) => {
+        const problem = packAdapterProblem(
+          styled({}, { [name]: { token: 'color.primary', type: 'color' } }),
+        );
+        expect(problem).toContain(`pack.cssVars.${name}`);
+      },
+    );
+
+    it('refuses a bad token name and an unknown type', () => {
+      expect(
+        packAdapterProblem(styled({}, { '--primary': { token: 'Color Primary', type: 'color' } })),
+      ).toContain('must be a design token name');
+      expect(
+        packAdapterProblem(
+          styled({}, { '--primary': { token: 'color.primary', type: 'size' as 'color' } }),
+        ),
+      ).toContain('pack.cssVars.--primary.type');
+    });
+  });
+
   it('refuses something that is not an adapter at all', () => {
     expect(packAdapterProblem(null)).toBeDefined();
     expect(packAdapterProblem({})).toContain('id');

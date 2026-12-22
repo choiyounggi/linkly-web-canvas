@@ -7,13 +7,14 @@
 const PACKAGE_ALLOWED = {
   ir: [],
   style: ['ir'],
-  registry: ['ir'],
+  registry: ['ir', 'style'],
   renderer: ['ir', 'style', 'registry'],
   'canvas-runtime': ['renderer', 'ir', 'style', 'registry', 'ui-kit'],
   codegen: ['ir', 'style', 'registry'],
   importer: ['ir', 'registry'],
   'pack-builder': ['registry'],
   'pack-mui': ['registry'],
+  'pack-shadcn': ['registry'],
   'ui-kit': ['registry'],
 };
 const PACKAGES = Object.keys(PACKAGE_ALLOWED);

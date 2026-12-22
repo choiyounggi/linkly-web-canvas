@@ -47,7 +47,7 @@ function withBlackPixels(image: Image, count: number): Image {
 }
 
 describe('selectFixtures', () => {
-  it('runs all nine with no names, and only the named ones otherwise', () => {
+  it('runs all ten with no names, and only the named ones otherwise', () => {
     expect(selectFixtures([])).toEqual([
       'login',
       'dashboard',
@@ -58,6 +58,7 @@ describe('selectFixtures', () => {
       'variants',
       'mixed',
       'vendor',
+      'shadcn',
     ]);
     expect(selectFixtures(['--', 'login'])).toEqual(['login']);
     expect(selectFixtures(['table', 'login', 'table'])).toEqual(['table', 'login']);
@@ -240,11 +241,13 @@ describe('stepFields, mayContinue, fixturePassed (step exit codes → log fields
 });
 
 describe('COMPARE_SKIPPED (fixtures built but not compared with the canvas)', () => {
-  it('skips the compare for mixed and vendor only, with the reason in its line', () => {
-    expect(Object.keys(COMPARE_SKIPPED)).toEqual(['mixed', 'vendor']);
-    expect(FIXTURES.filter((name) => !comparesCanvas(name))).toEqual(['mixed', 'vendor']);
-    expect(compareSkippedLine('mixed')).toBe('mixed: compare skipped (packs)');
-    expect(compareSkippedLine('vendor')).toBe('vendor: compare skipped (packs)');
+  it('skips the compare for mixed, vendor and shadcn only, with the reason in its line', () => {
+    const skipped = ['mixed', 'vendor', 'shadcn'];
+    expect(Object.keys(COMPARE_SKIPPED)).toEqual(skipped);
+    expect(FIXTURES.filter((name) => !comparesCanvas(name))).toEqual(skipped);
+    for (const name of skipped) {
+      expect(compareSkippedLine(name)).toBe(`${name}: compare skipped (packs)`);
+    }
   });
 
   it('refuses a skip line for a fixture that is compared (error)', () => {

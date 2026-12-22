@@ -400,7 +400,10 @@ describe('text edit messages', () => {
     ).toBe(false);
   });
 
-  it('picks the text prop, else label, else none for in-place editing', () => {
+  it('picks the text prop, else label, else a text children, else none for in-place editing', () => {
+    expect(textEditProp({ children: { type: 'text' } })).toBe('children');
+    expect(textEditProp({ children: { type: 'text' }, label: { type: 'text' } })).toBe('label');
+    expect(textEditProp({ children: { type: 'slot' } })).toBeNull();
     expect(textEditProp({ text: { type: 'text' }, label: { type: 'text' } })).toBe('text');
     expect(textEditProp({ label: { type: 'text' }, text: { type: 'boolean' } })).toBe('label');
     expect(textEditProp({ label: { type: 'enum', options: [] } })).toBeNull();

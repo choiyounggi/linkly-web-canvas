@@ -365,6 +365,13 @@ function SourceGroup({
             {entry.error}
           </p>
         )}
+        {result !== null && result.warnings.length > 0 && (
+          <div role="status" className={styles.warning} data-testid="register-source-warnings">
+            {result.warnings.map((warning) => (
+              <p key={warning}>{warning}</p>
+            ))}
+          </div>
+        )}
         {result !== null && result.components.length === 0 && (
           <div className={styles.empty} data-testid="register-source-empty">
             <p className={styles.emptyTitle}>{NO_COMPONENTS_TITLE}</p>

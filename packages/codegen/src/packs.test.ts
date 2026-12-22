@@ -238,6 +238,57 @@ describe('generateProject: App.tsx themeProp', () => {
   });
 });
 
+describe('generateProject: src/design/pack-vars.css', () => {
+  const PATH = 'src/design/pack-vars.css';
+  const cssPack = (id: string, cssVars: ComponentPack['cssVars']): ComponentPack =>
+    libPack(id, {
+      ...(cssVars !== undefined && { cssVars }),
+      source: {
+        files: { [`src/styles/${id}.css`]: '.x {}\n' },
+        globalCss: [`src/styles/${id}.css`],
+      },
+    });
+  const primary = { '--primary': { token: 'color.primary', type: 'color' } } as const;
+
+  it('has each used pack’s token values in pack order, imported after every global CSS', async () => {
+    const registry = registryOf(
+      cssPack('zed', { '--radius': { token: 'radius.md', type: 'number' } }),
+      cssPack('acme', primary),
+      cssPack('unused', { '--unused': { token: 'radius.md', type: 'number' } }),
+    );
+    const project = await generateProject(docUsing(['acme', 'zed']), { registry });
+    expect(fileOf(project, PATH).kind).toBe('generated');
+    expect(bodyOf(project, PATH)).toBe(
+      ':root:root {\n  --radius: 8px;\n}\n:root:root {\n  --primary: #3366ff;\n}\n',
+    );
+    const app = bodyOf(project, 'src/App.tsx');
+    expect(app.split('\n').filter((line) => line.includes('.css'))).toEqual([
+      "import './design/base.css';",
+      "import './design/tokens.css';",
+      "import './styles/zed.css';",
+      "import './styles/acme.css';",
+      "import './design/pack-vars.css';",
+    ]);
+  });
+
+  it('is neither written nor imported without tokens or without cssVars (boundary)', async () => {
+    const registry = registryOf(cssPack('acme', primary), cssPack('plain', undefined));
+    for (const doc of [docUsing(['acme'], { tokens: {} }), docUsing(['plain'])]) {
+      const project = await generateProject(doc, { registry });
+      expect(paths(project)).not.toContain(PATH);
+      expect(bodyOf(project, 'src/App.tsx')).not.toContain('pack-vars');
+    }
+  });
+
+  it('leaves out a token of the wrong type instead of failing (error)', async () => {
+    const doc = docUsing(['acme'], {
+      tokens: { 'color.primary': { type: 'number', value: 1, unit: 'none' } },
+    });
+    const project = await generateProject(doc, { registry: registryOf(cssPack('acme', primary)) });
+    expect(paths(project)).not.toContain(PATH);
+  });
+});
+
 describe('generateProject: linkly.packs.json', () => {
   const REF_A: PackRef = { version: '5.0.0', adapter: '0.1.0', sha256: 'a'.repeat(64) };
   const REF_B: PackRef = {
@@ -327,7 +378,7 @@ describe('generateProject: pack sources', () => {
       names.map((name) => pack(name.toLowerCase(), name, {}, 'kit')),
     );
 
-  it('finds src/<p>.tsx, then src/<p>.ts, then src/<p>/index.tsx', async () => {
+  it('finds src/<p>.tsx, src/<p>.ts, src/<p>/index.tsx, then src/<p>/index.ts', async () => {
     const source = {
       files: {
         'src/kit/A.tsx': SRC,
@@ -335,6 +386,7 @@ describe('generateProject: pack sources', () => {
         'src/kit/B.ts': SRC,
         'src/kit/B/index.tsx': SRC,
         'src/kit/C/index.tsx': SRC,
+        'src/kit/C/index.ts': SRC,
       },
     };
     const project = await generateProject(docOf('A', 'B', 'C'), {
@@ -343,6 +395,18 @@ describe('generateProject: pack sources', () => {
     const copied = paths(project).filter((path) => path.startsWith('src/kit/'));
     expect(copied).toEqual(['src/kit/A.tsx', 'src/kit/B.ts', 'src/kit/C/index.tsx']);
     expect(bodyOf(project, 'src/kit/B.ts')).toBe(SRC);
+  });
+
+  it('copies src/lib/index.ts for a file that imports @/lib', async () => {
+    const index = 'export const cn = () => null;\n';
+    const source = {
+      files: {
+        'src/kit/A.tsx': "import { cn } from '@/lib';\nexport const A = cn;\n",
+        'src/lib/index.ts': index,
+      },
+    };
+    const project = await generateProject(docOf('A'), { registry: registryOf(kit(source)) });
+    expect(bodyOf(project, 'src/lib/index.ts')).toBe(index);
   });
 
   it('copies always files whenever the pack is used, a JSON file as a developer file', async () => {
@@ -379,6 +443,57 @@ describe('generateProject: pack sources', () => {
     expect(paths(project)).toContain('src/styles/kit.css');
   });
 
+  it('copies the pack files a copied file imports from @/, and theirs, each once', async () => {
+    const source = {
+      files: {
+        'src/kit/A.tsx': [
+          "import { B } from '@/kit/B';",
+          'import "@/kit/a.css";',
+          "import type { T } from '@/lib/types';",
+          "import React from 'react';",
+          "// import { C } from '@/kit/C';",
+          'export const A = B;',
+          '',
+        ].join('\n'),
+        // B and utils import each other: the walk ends all the same.
+        'src/kit/B.tsx': "export { u as B } from '@/lib/utils';\n",
+        'src/lib/utils.ts': "import '@/kit/B';\nexport const u = 1;\n",
+        'src/lib/types/index.tsx': 'export type T = 1;\n',
+        'src/kit/a.css': '.a {}\n',
+        'src/kit/C.tsx': SRC,
+      },
+      always: ['src/lib/utils.ts'],
+    };
+    const project = await generateProject(docOf('A'), { registry: registryOf(kit(source)) });
+    expect(paths(project).filter((path) => /^src\/(kit|lib)\//.test(path))).toEqual([
+      'src/kit/A.tsx',
+      'src/kit/B.tsx',
+      'src/kit/a.css',
+      'src/lib/types/index.tsx',
+      'src/lib/utils.ts',
+    ]);
+  });
+
+  it('copies a file that imports nothing alone (boundary)', async () => {
+    const source = { files: { 'src/kit/A.tsx': SRC, 'src/kit/B.tsx': SRC } };
+    const project = await generateProject(docOf('A'), { registry: registryOf(kit(source)) });
+    expect(paths(project).filter((path) => path.startsWith('src/kit/'))).toEqual(['src/kit/A.tsx']);
+  });
+
+  it('refuses an @/ import the pack has no file for, naming both files (error)', async () => {
+    const source = {
+      files: {
+        'src/kit/A.tsx': "import { B } from '@/kit/B';\nexport const A = B;\n",
+        'src/kit/B.tsx': "import { cn } from '@/lib/utils';\nexport const B = cn;\n",
+      },
+    };
+    const error = await errorOf(generateProject(docOf('A'), { registry: registryOf(kit(source)) }));
+    expect(error.code).toBe('PACK_SOURCE_MISSING');
+    expect(error.nodeId).toBe('a');
+    expect(error.message).toContain('src/kit/B.tsx of pack kit imports @/lib/utils');
+    expect(error.message).toContain('src/lib/utils.ts');
+  });
+
   it('looks for no source for an npm importPath', async () => {
     const project = await generateProject(docUsing(['lib']), {
       registry: registryOf(libPack('lib')),
@@ -386,7 +501,7 @@ describe('generateProject: pack sources', () => {
     expect(paths(project).filter((path) => path.includes('lib-lib'))).toEqual([]);
   });
 
-  it('names all three candidates when none is there', async () => {
+  it('names all four candidates when none is there', async () => {
     const error = await errorOf(
       generateProject(docOf('C'), {
         registry: registryOf(kit({ files: { 'src/kit/A.tsx': SRC } })),
@@ -394,6 +509,8 @@ describe('generateProject: pack sources', () => {
     );
     expect(error.code).toBe('PACK_SOURCE_MISSING');
     expect(error.nodeId).toBe('c');
-    expect(error.message).toContain('src/kit/C.tsx, src/kit/C.ts, src/kit/C/index.tsx');
+    expect(error.message).toContain(
+      'src/kit/C.tsx, src/kit/C.ts, src/kit/C/index.tsx, src/kit/C/index.ts',
+    );
   });
 });

@@ -96,11 +96,12 @@ export const paletteEntrySchema = z.strictObject({
 export type PaletteEntry = z.infer<typeof paletteEntrySchema>;
 
 /**
- * The prop in-place text editing changes on a pack component: `text` when it
- * is a text prop, else `label` when that is; null when the component has neither.
+ * The prop in-place text editing changes on a pack component: the first of
+ * `text`, `label` and `children` (shadcn's Button) that is a text prop; null
+ * when none is.
  */
 export function textEditProp(props: Readonly<Record<string, PalettePropSpec>>): string | null {
-  for (const name of ['text', 'label']) {
+  for (const name of ['text', 'label', 'children']) {
     if (Object.hasOwn(props, name) && props[name]?.type === 'text') return name;
   }
   return null;

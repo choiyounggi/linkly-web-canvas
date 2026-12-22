@@ -453,7 +453,7 @@ describe('generateProject: design files and packs', () => {
     expect(error.code).toBe('PACK_SOURCE_MISSING');
     expect(error.nodeId).toBe('b');
     expect(error.message).toContain(
-      'none of the source files src/design/components/Button.tsx, src/design/components/Button.ts, src/design/components/Button/index.tsx',
+      'none of the source files src/design/components/Button.tsx, src/design/components/Button.ts, src/design/components/Button/index.tsx, src/design/components/Button/index.ts',
     );
   });
 

@@ -42,6 +42,8 @@ export interface SourceResult {
   components: DiscoveredComponent[];
   problems: { file: string; message: string }[];
   dependencies: Record<string, string>;
+  /** What the user should know but need not fix, e.g. another Tailwind major. */
+  warnings: string[];
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
@@ -75,7 +77,7 @@ function parseManifest(value: unknown): DetectedManifest | null {
 /** `SourceResult` from a discover or upload answer; null when it is not that shape. */
 export function parseSourceResult(body: unknown): SourceResult | null {
   if (!isRecord(body) || !isString(body['name']) || typeof body['files'] !== 'number') return null;
-  const { components, problems, dependencies } = body;
+  const { components, problems, dependencies, warnings } = body;
   if (!Array.isArray(components) || !Array.isArray(problems)) return null;
   const parsed: DiscoveredComponent[] = [];
   for (const component of components as unknown[]) {
@@ -109,6 +111,8 @@ export function parseSourceResult(body: unknown): SourceResult | null {
           ),
         )
       : {},
+    // Only notes to show: a server without them must not make the source unusable.
+    warnings: Array.isArray(warnings) ? (warnings as unknown[]).filter(isString) : [],
   };
 }
 

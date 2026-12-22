@@ -17,6 +17,8 @@ export default defineConfig(
     'fixtures/out/',
     // Built packs and build work folders of the server (git-ignored).
     'apps/server/.data/',
+    // The shadcn CLI's files, kept byte for byte (SNAPSHOT.json has their hashes).
+    'packages/pack-shadcn/snapshot/',
   ]),
   js.configs.recommended,
   tseslint.configs.recommended,

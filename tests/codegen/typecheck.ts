@@ -15,6 +15,15 @@ const ROOT_MODULES = `${REPO}node_modules`;
 const VITE_CLIENT = `${ROOT_MODULES}/vite/client.d.ts`;
 const PROJECT = '/virtual-project';
 
+const SHADCN_MODULES = `${REPO}packages/pack-shadcn/node_modules`;
+/** The types of what shadcn/ui's sources import, from pack-shadcn's devDependencies. */
+export const SHADCN_PATHS: ts.MapLike<string[]> = {
+  'class-variance-authority': [`${SHADCN_MODULES}/class-variance-authority/dist/index.d.ts`],
+  cn: [`${SHADCN_MODULES}/cn/dist/index.d.ts`],
+  'lucide-react': [`${SHADCN_MODULES}/lucide-react/dist/lucide-react.d.ts`],
+  'radix-ui': [`${SHADCN_MODULES}/radix-ui/dist/index.d.ts`],
+};
+
 export const formatDiagnostics = (diagnostics: readonly ts.Diagnostic[]): string =>
   ts.formatDiagnostics(diagnostics, {
     getCanonicalFileName: (name) => name,

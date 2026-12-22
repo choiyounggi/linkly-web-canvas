@@ -1,0 +1,82 @@
+/*
+ * shadcn/ui styles, compiled by Tailwind for the canvas and for the exported
+ * project. Everything sits in cascade layers, so a node's own style and the
+ * design tokens (--color-primary), which are in no layer, always win. There is
+ * no global preflight: adding shadcn/ui must not change other elements.
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+@import 'tw-animate-css';
+@source '../components/ui';
+
+@layer base {
+  /* Tailwind's preflight for shadcn/ui elements only: each has a data-slot. */
+  :where([data-slot]),
+  :where([data-slot])::before,
+  :where([data-slot])::after,
+  :where([data-slot])::file-selector-button {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  :where(button, input)[data-slot] {
+    border-radius: 0;
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    opacity: 1;
+  }
+  :where(button)[data-slot] {
+    appearance: button;
+  }
+  :where(input)[data-slot]::placeholder {
+    opacity: 1;
+  }
+  :where(h2)[data-slot] {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  :where(table)[data-slot] {
+    border-collapse: collapse;
+    text-indent: 0;
+  }
+  :where([data-slot] svg.lucide) {
+    display: block;
+    vertical-align: middle;
+  }
+
+  /*
+   * A node sized to its content gets `height: fit-content`, which overrides
+   * h-8 and size-4. These keep the same size in that case.
+   */
+  :where([data-slot='button']) {
+    padding-block: 5px;
+  }
+  :where([data-slot='button'][data-size='xs']) {
+    padding-block: 3px;
+  }
+  :where([data-slot='button'][data-size='lg']) {
+    padding-block: 7px;
+  }
+  :where([data-slot='checkbox']) {
+    min-width: 16px;
+    min-height: 16px;
+  }
+  :where([data-slot='switch']) {
+    min-width: 32px;
+    min-height: 18.4px;
+  }
+}
+
+/*
+ * In no layer on purpose: other unlayered rules without specificity, such as
+ * the Linkly UI kit's `:where(button) { font: inherit }`, would beat text-sm in
+ * the utilities layer. This rule beats them and hands the font back to the layers.
+ */
+:where([data-slot]):is(button, input) {
+  font: revert-layer;
+}

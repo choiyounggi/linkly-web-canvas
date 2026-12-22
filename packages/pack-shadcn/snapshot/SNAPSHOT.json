@@ -1,0 +1,22 @@
+{
+  "cli": "shadcn@4.24.1",
+  "style": "radix-nova",
+  "baseColor": "neutral",
+  "fetched": "2026-12-22",
+  "files": {
+    "components/ui/button.tsx": "08e5f87833c5db8436e89337ebde0f776bcdbf649d3de69fb89be6441ca2e366",
+    "components/ui/input.tsx": "75418e030b2a54dd017ac0f4588db4bbdbabca7525e88bbc9d84cb3e18bcb905",
+    "components/ui/select.tsx": "d0ea3b62332be501636ac37920eb457afa5201e57a9f090eb1fc8effe14d7fc3",
+    "components/ui/checkbox.tsx": "822b3036f883e950fe76cf78ac2710cbbca4512e7012c03c346845b7710bd232",
+    "components/ui/switch.tsx": "33647da0cc420551224ecf63921f9cad51fd681d69657af12eb26700a07231cb",
+    "components/ui/card.tsx": "8ad3a18d36bda0598dc0e9aa96ea22854944d5443ee4946f1d173815e115375f",
+    "components/ui/table.tsx": "749b0501e97591f8d7c9ef81366d636e4b47857a15a28e6cf3b87841232e74bf",
+    "components/ui/dialog.tsx": "77a618a32ecbd9320bd17920441726c0b9f5c10a94abb820326644b5b2b66113",
+    "components/ui/tabs.tsx": "4441d00edc402539d2183845bac2f56ca60d3794113febbef1d58cc60e3aed66",
+    "components/ui/badge.tsx": "59953420d01d23d172b4e32583426db153ff09226e2d460d53526b9f25282801",
+    "lib/utils.ts": "14300d758170c270c75b057f38fedb3793a5920ea872f0477e29fb131185e8a7",
+    "components.json": "d0ada54e59710099b766eae59a1a35d31b717a6ec43d73a8814de1815ddc1749",
+    "index.css": "9bde270cb8d0493a24091df8ae292e3a2b3484f91d738fa70a037866fe206d48",
+    "shadcn-tailwind.css": "4c371f7a1ff5d219ae2f7ff28bd256b4346fd546fe46fbae22092e57db2f0fae"
+  }
+}

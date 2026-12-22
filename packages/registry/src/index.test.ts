@@ -45,6 +45,10 @@ describe('@linkly/registry entry', () => {
         'diffPackManifests',
         'isEmptyPackDiff',
         'upgradeImpact',
+        // T4.9: design tokens as a pack's CSS variables, and the Tailwind major check
+        'packCssVars',
+        'hasTailwindMajor',
+        'tailwindMajorWarning',
       ].sort(),
     );
   });

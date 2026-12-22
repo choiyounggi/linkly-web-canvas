@@ -25,7 +25,7 @@ export const BASE_CSS = [
 ].join('\n');
 
 export { StyleError, type StyleErrorCode } from './errors';
-export { cssVarName, tokensToCss } from './values';
+export { cssVarName, tokensToCss, tokenValueToCss } from './values';
 export {
   BREAKPOINTS,
   compileDocumentCss,

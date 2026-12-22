@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   exportKey,
   PACK_EXPORTS,
+  PACK_FILES,
   SHARED_GLOBAL,
   SHARED_MODULES,
   type PackAdapter,
@@ -77,7 +78,8 @@ export function sharedFilterSource(): string {
 
 /**
  * `build.mjs`: the esbuild run. Shared modules become reads of the shared
- * global; `@/` resolves into `./src/` when the pack has source files.
+ * global; `@/` resolves into `./src/` when the pack has source files. An
+ * adapter with `tailwind` gets a Tailwind compile after it.
  */
 export function buildScriptSource(adapter: PackAdapter): string {
   const hasSource = adapter.pack.source !== undefined;
@@ -140,8 +142,24 @@ const result = await esbuild.build({
   plugins: HAS_SOURCE ? [sharedModules, sourceAlias] : [sharedModules],
 });
 await writeFile('dist/meta.json', JSON.stringify(result.metafile));
-`;
+${adapter.tailwind === undefined ? '' : tailwindStepSource(adapter.tailwind.entry)}`;
 }
+
+/**
+ * The end of `build.mjs` for an adapter with `tailwind`: compiles `entry` and
+ * adds the result to `dist/pack.css`, after any CSS esbuild wrote there. A
+ * failed compile throws, so the build fails with Tailwind's output in its log.
+ */
+const tailwindStepSource = (entry: string): string => `
+const { execFileSync } = await import('node:child_process');
+const { appendFile, readFile } = await import('node:fs/promises');
+execFileSync(
+  'node_modules/.bin/tailwindcss',
+  ['--input', ${JSON.stringify(entry)}, '--output', 'dist/tailwind.css', '--minify'],
+  { stdio: 'inherit' },
+);
+await appendFile(${JSON.stringify(`dist/${PACK_FILES.css}`)}, await readFile('dist/tailwind.css'));
+`;
 
 /**
  * Writes `package.json`, `entry.js`, `build.mjs`, `.npmrc` and the pack's

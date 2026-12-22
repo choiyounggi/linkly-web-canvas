@@ -1,7 +1,8 @@
 // The `mixed` fixture (T4.7) generated with the registry `pnpm verify:fixtures`
-// uses: ui-kit, MUI and the project pack discovered in fixtures/repos/m4-mixed.
-// The page imports each from where it lives, the project component's source
-// is copied, and MUI's packages are pinned in package.json.
+// uses: ui-kit, MUI, the project pack discovered in fixtures/repos/m4-mixed
+// and shadcn/ui. The page imports each from where it lives, the project
+// component's and shadcn's sources are copied, and MUI's packages are pinned
+// in package.json.
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -17,7 +18,7 @@ import {
   mixedProjectPack,
   MIXED_REPO,
 } from '../fixtures-build/generate';
-import { formatDiagnostics, typecheck } from './typecheck';
+import { formatDiagnostics, SHADCN_PATHS, typecheck } from './typecheck';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const VIEW = 'src/pages/Mixed/Mixed.view.tsx';
@@ -38,7 +39,7 @@ async function generateMixed(registry?: Registry): Promise<GeneratedProject> {
   return generateProject(doc, { registry: registry ?? (await fixtureRegistry(REPO, 'mixed')) });
 }
 
-describe('the mixed fixture: ui-kit + project pack + MUI', () => {
+describe('the mixed fixture: ui-kit + project pack + MUI + shadcn/ui', () => {
   it('imports DataGrid from @/components, TextField from @mui/material, the MUI wrappers and ui-kit', async () => {
     const project = await generateMixed();
     const imports = importLines(content(project, VIEW) ?? '');
@@ -72,10 +73,26 @@ describe('the mixed fixture: ui-kit + project pack + MUI', () => {
     );
   });
 
-  it('type-checks with 0 diagnostics against the real MUI types', async () => {
+  it('M4 done: one page imports the project pack, MUI and the shadcn Dialog, each from its own place', async () => {
+    const project = await generateMixed();
+    const imports = importLines(content(project, VIEW) ?? '');
+    expect(imports).toEqual(
+      expect.arrayContaining([
+        "import { DataGrid } from '@/components/DataGrid';",
+        "import { TextField } from '@mui/material';",
+        "import { LinklyDialog } from '@/components/ui/dialog';",
+      ]),
+    );
+    // Only the Dialog's files and what they import, not the other nine components.
+    expect(
+      project.files.map((f) => f.path).filter((path) => /^src\/(components\/ui|lib)\//.test(path)),
+    ).toEqual(['src/components/ui/button.tsx', 'src/components/ui/dialog.tsx', 'src/lib/utils.ts']);
+  });
+
+  it('type-checks with 0 diagnostics against the real MUI and shadcn types', async () => {
     const diagnostics = typecheck(sources(await generateMixed()), {
       viteClient: true,
-      paths: MUI_PATHS,
+      paths: { ...MUI_PATHS, ...SHADCN_PATHS },
     });
     expect(formatDiagnostics(diagnostics)).toBe('');
   });
@@ -107,8 +124,9 @@ describe('the mixed fixture: ui-kit + project pack + MUI', () => {
     const doc = await loadFixture(REPO, 'mixed');
     const root = doc.nodes['n_root'];
     if (root === undefined) throw new Error('mixed has no n_root');
-    root.children = root.children.filter((id) => id !== 'n_grid');
-    delete doc.nodes['n_grid'];
+    // The Dialog too: shadcn/ui's files are in src/components/ as well.
+    root.children = root.children.filter((id) => id !== 'n_grid' && id !== 'n_dialog');
+    for (const id of ['n_grid', 'n_dialog', 'n_dialog_text']) delete doc.nodes[id];
     const project = await generateProject(doc, { registry: await fixtureRegistry(REPO, 'mixed') });
     expect(project.files.filter((f) => f.path.startsWith('src/components/'))).toEqual([]);
     expect(importLines(content(project, VIEW) ?? '')).not.toContain(

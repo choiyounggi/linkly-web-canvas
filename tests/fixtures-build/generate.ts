@@ -1,7 +1,7 @@
 // Writes one fixture's generated project to fixtures/out/<name>/ the way the
 // editor's export would: generateProject with the ui-kit pack's data (plus
-// the MUI and project packs for `mixed`, an uploaded-source project pack for
-// `vendor`), then planProjectWrite over an empty
+// the MUI, project and shadcn/ui packs for `mixed`, shadcn/ui for `shadcn`, an
+// uploaded-source project pack for `vendor`), then planProjectWrite over an empty
 // disk, then every planned write.
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { generateProject, planProjectWrite } from '../../packages/codegen/src/in
 import { discover } from '../../packages/importer/src/index';
 import { parseDocument, type CanvasDocument } from '../../packages/ir/src/index';
 import { muiPackData } from '../../packages/pack-mui/src/index';
+import { shadcnPackData } from '../../packages/pack-shadcn/src/index';
 import {
   createRegistry,
   defineComponent,
@@ -78,8 +79,9 @@ export function vendorProjectPack(repo: string): Promise<ComponentPack<null>> {
 }
 
 /**
- * The registry fixture `name` is generated with: ui-kit, for `mixed` also MUI
- * and the discovered project pack, for `vendor` also the uploaded-source project pack.
+ * The registry fixture `name` is generated with: ui-kit, for `mixed` also MUI,
+ * the discovered project pack and shadcn/ui, for `shadcn` also shadcn/ui, for
+ * `vendor` also the uploaded-source project pack.
  */
 export async function fixtureRegistry(repo: string, name: string): Promise<Registry> {
   const registry = createRegistry();
@@ -88,6 +90,7 @@ export async function fixtureRegistry(repo: string, name: string): Promise<Regis
     registry.registerPack(standIns(muiPackData));
     registry.registerPack(standIns(await mixedProjectPack(repo)));
   }
+  if (name === 'mixed' || name === 'shadcn') registry.registerPack(standIns(shadcnPackData));
   if (name === 'vendor') registry.registerPack(standIns(await vendorProjectPack(repo)));
   return registry;
 }

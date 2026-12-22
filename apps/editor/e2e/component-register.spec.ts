@@ -48,6 +48,7 @@ const acme = (components: unknown[] = [BADGE]) => ({
   components,
   problems: [],
   dependencies: { clsx: '^2.1.0' },
+  warnings: [],
 });
 
 interface Api {

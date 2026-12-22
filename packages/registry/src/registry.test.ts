@@ -573,6 +573,20 @@ describe('createRegistry: immutability', () => {
     expect(Object.isFrozen(input)).toBe(false);
   });
 
+  it('keeps cssVars as a frozen copy, and has none for a pack without', () => {
+    const registry = createRegistry();
+    const cssVars: NonNullable<ComponentPack['cssVars']> = {
+      '--primary': { token: 'color.primary', type: 'color' },
+    };
+    registry.registerPack(pack('p', [], { cssVars }));
+    registry.registerPack(pack('plain'));
+    cssVars['--primary']!.token = 'color.changed';
+    const [stored, plain] = registry.packs();
+    expect(stored?.cssVars).toEqual({ '--primary': { token: 'color.primary', type: 'color' } });
+    expect(Object.isFrozen(stored?.cssVars?.['--primary'])).toBe(true);
+    expect(plain).not.toHaveProperty('cssVars');
+  });
+
   it('keeps the component by reference and the theme as a frozen copy', () => {
     const registry = createRegistry<Fake>();
     const button = component('Button');

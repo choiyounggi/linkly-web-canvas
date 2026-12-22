@@ -1,6 +1,7 @@
 import { BUILTIN_PACK_ID, type CanvasDocument, type PackRef } from '@linkly/ir';
 import {
   buildTheme,
+  packCssVars,
   RegistryError,
   type ComponentPack,
   type ProviderSpec,
@@ -8,6 +9,7 @@ import {
   type ThemeSpec,
 } from '@linkly/registry';
 import { BASE_CSS, StyleError, tokensToCss } from '@linkly/style';
+import ts from 'typescript';
 import { freeName, viteReactAdapter, type FrameworkAdapter, type PageEntry } from './adapter';
 import { CodegenError } from './errors';
 import {
@@ -36,6 +38,8 @@ export interface GenerateProjectOptions {
 /** Where the design files (tokens, base CSS, theme) go. */
 const DESIGN_DIR = 'src/design/';
 const THEME_PATH = `${DESIGN_DIR}theme.ts`;
+/** The used packs' CSS variables with the token values (packCssVars). */
+const PACK_VARS_PATH = `${DESIGN_DIR}pack-vars.css`;
 /** The importPath prefix that points into the project's `src/` (vite alias and tsconfig paths). */
 const SOURCE_IMPORT = '@/';
 const PACKS_JSON = 'linkly.packs.json';
@@ -225,25 +229,66 @@ function dependenciesOf(packs: readonly ComponentPack[]): Record<string, string>
 }
 
 /**
- * The source file keys (paths from the project root) to copy: for each used
- * component whose importPath is `@/<p>`, the first of `src/<p>.tsx`,
- * `src/<p>.ts` and `src/<p>/index.tsx` the pack has (an npm importPath has
- * none to copy); then each used pack's `always` and `globalCss`.
+ * The pack file `@/<p>` names: `src/<p>.tsx`, `src/<p>.ts`, `src/<p>/index.tsx`,
+ * then `src/<p>/index.ts`, in the importer's order.
+ */
+function findSource(
+  pack: ComponentPack,
+  importPath: string,
+): { path: string | undefined; candidates: string[] } {
+  const base = `src/${importPath.slice(SOURCE_IMPORT.length)}`;
+  const candidates = [`${base}.tsx`, `${base}.ts`, `${base}/index.tsx`, `${base}/index.ts`];
+  // An import may name the file itself (`@/styles/x.css`).
+  if (/\.[a-z]+$/i.test(base)) candidates.unshift(base);
+  const files = pack.source?.files ?? {};
+  return { path: candidates.find((candidate) => Object.hasOwn(files, candidate)), candidates };
+}
+
+/** The `@/…` modules a script imports or re-exports, in source order; none for other files. */
+const sourceImportsOf = (path: string, text: string): string[] =>
+  /\.[cm]?[jt]sx?$/.test(path)
+    ? ts
+        .preProcessFile(text, true, true)
+        .importedFiles.map(({ fileName }) => fileName)
+        .filter((fileName) => fileName.startsWith(SOURCE_IMPORT))
+    : [];
+
+/**
+ * The source file keys (paths from the project root) to copy, each once: for
+ * each used component whose importPath is `@/<p>`, its file (findSource; an
+ * npm importPath has none to copy); then each used pack's `always` and
+ * `globalCss`. Each file is followed by the pack's files it imports from
+ * `@/…`, and theirs.
  */
 function packSourcePaths(
   packs: { pack: ComponentPack }[],
   uses: PackUse[],
 ): { pack: ComponentPack; path: string }[] {
   const out: { pack: ComponentPack; path: string }[] = [];
+  const seen = new Set<string>();
+  const add = (pack: ComponentPack, path: string, nodeId?: string): void => {
+    const key = `${pack.id}\u0000${path}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ pack, path });
+    for (const importPath of sourceImportsOf(path, pack.source?.files[path] ?? '')) {
+      const found = findSource(pack, importPath);
+      if (found.path === undefined) {
+        throw new CodegenError(
+          'PACK_SOURCE_MISSING',
+          `${path} of pack ${pack.id} imports ${importPath}, but the pack has none of the source files ${found.candidates.join(', ')}`,
+          nodeId,
+        );
+      }
+      add(pack, found.path, nodeId);
+    }
+  };
   const byId = new Map(packs.map(({ pack }) => [pack.id, pack]));
   for (const use of uses) {
     const { importPath, name } = use.manifest;
     if (!importPath.startsWith(SOURCE_IMPORT)) continue;
     const pack = byId.get(use.pack) as ComponentPack;
-    const base = `src/${importPath.slice(SOURCE_IMPORT.length)}`;
-    const candidates = [`${base}.tsx`, `${base}.ts`, `${base}/index.tsx`];
-    const files = pack.source?.files ?? {};
-    const path = candidates.find((candidate) => Object.hasOwn(files, candidate));
+    const { path, candidates } = findSource(pack, importPath);
     if (path === undefined) {
       throw new CodegenError(
         'PACK_SOURCE_MISSING',
@@ -251,11 +296,11 @@ function packSourcePaths(
         use.nodeId,
       );
     }
-    out.push({ pack, path });
+    add(pack, path, use.nodeId);
   }
   for (const { pack } of packs) {
-    for (const path of pack.source?.always ?? []) out.push({ pack, path });
-    for (const path of pack.source?.globalCss ?? []) out.push({ pack, path });
+    for (const path of pack.source?.always ?? []) add(pack, path);
+    for (const path of pack.source?.globalCss ?? []) add(pack, path);
   }
   return out;
 }
@@ -482,8 +527,10 @@ async function appSource(
  * The whole document as a Vite + React project: every page (see
  * generatePage; a local component's files once, however many pages use
  * it), `src/design/tokens.css` and `base.css`, the sources of the
- * pack components the pages use and their packs' `always` files and global
- * CSS, `src/design/theme.ts` (when a used pack has a theme),
+ * pack components the pages use, the pack files those import, and their
+ * packs' `always` files and global CSS, `src/design/theme.ts` (when a used
+ * pack has a theme), `src/design/pack-vars.css` (when a token sets a used
+ * pack's CSS variable),
  * `linkly.packs.json` (when the document pins packs), `src/routes.tsx`
  * (from the adapter), `src/App.tsx`, the developer files `index.html`,
  * `src/main.tsx`, `vite.config.ts` and `tsconfig.json`, and `package.json`.
@@ -553,6 +600,9 @@ export async function generateProject(
     files.push({ path: PACKS_JSON, content: packsJsonSource(doc.packs), kind: 'replaced' });
   }
 
+  const packVars = packs.map(({ pack }) => packCssVars(pack, doc.tokens)).join('');
+  if (packVars !== '') files.push(await generated(PACK_VARS_PATH, packVars));
+
   files.push(await adapter.emitRoutes(entries));
   // globalCss keys are .css files, which only src/ holds: imported from src/App.tsx.
   const globalCss = packs.flatMap(({ pack }) => pack.source?.globalCss ?? []);
@@ -566,7 +616,9 @@ export async function generateProject(
         [
           './design/base.css',
           './design/tokens.css',
-          ...globalCss.map((path) => `./${path.slice('src/'.length)}`),
+          ...[...globalCss, ...(packVars === '' ? [] : [PACK_VARS_PATH])].map(
+            (path) => `./${path.slice('src/'.length)}`,
+          ),
         ],
         providers,
         entries.length > 0,

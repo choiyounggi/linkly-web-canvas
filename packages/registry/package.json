@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@linkly/ir": "workspace:*",
+    "@linkly/style": "workspace:*",
     "zod": "4.6.7"
   }
 }

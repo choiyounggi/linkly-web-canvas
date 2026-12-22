@@ -84,6 +84,7 @@ const freezePack = <C>(pack: ComponentPack<C>): ComponentPack<C> => {
       ...(pack.providers && { providers: freezeData(pack.providers, 'providers') }),
       dependencies: freezeData(pack.dependencies),
       ...(pack.theme && { theme: freezeData(pack.theme, 'theme') }),
+      ...(pack.cssVars && { cssVars: freezeData(pack.cssVars, 'cssVars') }),
       ...(pack.source && { source: freezeData(pack.source, 'source') }),
     });
   } catch (error) {

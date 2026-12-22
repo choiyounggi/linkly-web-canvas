@@ -10,6 +10,7 @@ import {
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { createPackLoader, type PackLoaderOptions } from './packLoader';
+import { syncPackVars } from './packVars';
 import { buildPalette } from './palette';
 import { hasThemedProvider, packProviders, type PackProviders } from './providers';
 import {
@@ -191,6 +192,9 @@ export function startRuntime({
     return value.providers;
   };
 
+  const syncVars = (): void =>
+    syncPackVars(container.ownerDocument, packLoader.loaded(), source?.getSnapshot().tokens ?? {});
+
   const render = (): void => {
     const current = source;
     const providers = current === null || rootId === null ? [] : currentProviders();
@@ -236,6 +240,7 @@ export function startRuntime({
     loadId = nextLoadId;
     awaitingLoad = false;
     rootId = nextRoot;
+    syncVars();
     render();
     reporter.requestFull();
     textEditor.syncDocument(doc.nodes);
@@ -269,14 +274,18 @@ export function startRuntime({
         docVersion = msg.docVersion;
         source.setDocument(next);
         textEditor.syncDocument(next.nodes);
-        // Pack themes are built from the tokens: the providers need new props.
-        if (next.tokens !== previousTokens && hasThemedProvider(packLoader.loaded())) render();
+        if (next.tokens !== previousTokens) {
+          syncVars();
+          // Pack themes are built from the tokens: the providers need new props.
+          if (hasThemedProvider(packLoader.loaded())) render();
+        }
         return;
       }
       case 'loadPacks':
         void packLoader.load(msg.packs).then(({ loaded, failed }) => {
           if (disposed) return;
           packGeneration += 1;
+          syncVars();
           render();
           reporter.requestFull();
           post({ type: 'packsLoaded', loaded, failed, palette: buildPalette(registry) });

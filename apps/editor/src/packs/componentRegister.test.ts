@@ -343,6 +343,16 @@ describe('server answers', () => {
     expect(parseSourceList({ sources: [] })).toEqual([]);
   });
 
+  it('keeps the warnings that are text, and has none for an answer without them', () => {
+    const older: Record<string, unknown> = { ...acmeSource() };
+    delete older['warnings'];
+    expect(parseSourceResult(older)?.warnings).toEqual([]);
+    expect(parseSourceResult({ ...older, warnings: 'x' })?.warnings).toEqual([]);
+    expect(parseSourceResult({ ...older, warnings: ['Tailwind 3', 1] })?.warnings).toEqual([
+      'Tailwind 3',
+    ]);
+  });
+
   it('refuses other shapes', () => {
     expect(parseSourceResult({ name: 'x' })).toBeNull();
     const broken = acmeSource();
