@@ -11,6 +11,7 @@ import {
   tryApply,
   type AppendResult,
   type OpBatch,
+  type OpsFrom,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
@@ -165,6 +166,26 @@ export class PostgresProjectRepository implements ProjectRepository {
     );
     if (found.rows.length === 0) return null;
     return found.rows.flatMap((row) => (row.seq === null ? [] : [toLogEntry(storedRow(row))]));
+  }
+
+  async listOpsFrom(id: string, fromSeq: number): Promise<OpsFrom | null> {
+    // One statement, so the version and the rows come from the same snapshot;
+    // a project without such ops gives one row with a null seq.
+    const found = await this.pool.query<
+      { version: string } & ({ seq: string; op: Op; inverse: Op } | { seq: null })
+    >(
+      `SELECT d.version, o.seq, o.op, o.inverse
+         FROM documents d LEFT JOIN ops o ON o.project_id = d.project_id AND o.seq >= $2
+        WHERE d.project_id = $1
+        ORDER BY o.seq`,
+      [id, fromSeq],
+    );
+    const first = found.rows[0];
+    if (first === undefined) return null;
+    const entries = found.rows.flatMap((row) =>
+      row.seq === null ? [] : [{ seq: Number(row.seq), op: row.op, inverse: row.inverse }],
+    );
+    return { headSeq: Number(first.version), entries };
   }
 
   async listCloses(id: string): Promise<number[] | null> {

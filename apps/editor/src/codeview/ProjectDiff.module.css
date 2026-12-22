@@ -1,0 +1,92 @@
+/* The code diff of a change set, in the narrow 기록 tab: long lines scroll inside each file. */
+.note {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.alert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: 1px solid #b42318;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: #b42318;
+}
+
+.detail {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.file {
+  min-width: 0;
+}
+
+.fileHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+.path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+}
+
+.status {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.code {
+  margin: var(--space-1) 0 0;
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+/* As wide as the longest line, so the line colors reach its end. */
+.lines {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+}
+
+.line {
+  display: block;
+  padding: 0 var(--space-2);
+  color: var(--color-text);
+}
+
+.line[data-kind='add'] {
+  background: #e3f5e8;
+}
+
+.line[data-kind='remove'] {
+  background: #fdeae8;
+}
+
+.line[data-kind='hunk'],
+.line[data-kind='note'] {
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}

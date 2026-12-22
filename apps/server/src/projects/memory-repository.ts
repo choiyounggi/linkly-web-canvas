@@ -10,6 +10,7 @@ import {
   tryApply,
   type AppendResult,
   type OpBatch,
+  type OpsFrom,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
@@ -132,6 +133,17 @@ export class InMemoryProjectRepository implements ProjectRepository {
     const project = this.projects.get(id);
     if (project === undefined) return null;
     return project.ops.map((row, index) => toLogEntry(rowOf(row, index)));
+  }
+
+  async listOpsFrom(id: string, fromSeq: number): Promise<OpsFrom | null> {
+    const project = this.projects.get(id);
+    if (project === undefined) return null;
+    const entries = project.ops.slice(fromSeq - 1).map((row, index) => ({
+      seq: fromSeq + index,
+      op: JSON.parse(row.op) as Op,
+      inverse: JSON.parse(row.inverse) as Op,
+    }));
+    return { headSeq: project.version, entries };
   }
 
   async listCloses(id: string): Promise<number[] | null> {

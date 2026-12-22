@@ -38,6 +38,13 @@ const EXCLUSIVE = [
   [testId('changesets-error'), testId('changeset-row')],
   [testId('changesets-error'), testId('changesets-empty')],
   [testId('history-empty'), testId('changesets')],
+  // 묶음 상세 (T5.2): in place of the list, and one of its states at a time.
+  [testId('changeset-detail'), testId('changeset-row')],
+  [testId('changeset-detail-loading'), testId('changeset-detail-error')],
+  [testId('changeset-detail-error'), testId('project-diff-file')],
+  [testId('project-diff-loading'), testId('project-diff-file')],
+  [testId('project-diff-empty'), testId('project-diff-file')],
+  [testId('project-diff-error'), testId('project-diff-file')],
   // 팩 업그레이드 (T4.8): the empty notice or the rows, never both; blocked only with a row.
   [testId('pack-upgrade-empty'), testId('pack-upgrade-row')],
   [testId('pack-upgrade-empty'), testId('pack-upgrade-blocked')],

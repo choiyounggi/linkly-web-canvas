@@ -86,6 +86,19 @@ export interface BatchEvent {
   label: string;
 }
 
+/** One stored op; `inverse` undoes it alone. */
+export interface OpLogRow {
+  seq: number;
+  op: Op;
+  inverse: Op;
+}
+
+/** Part of the project's op log and the server's version when it was read. */
+export interface OpLog {
+  headSeq: number;
+  entries: OpLogRow[];
+}
+
 /**
  * Reading or closing change sets failed. `reason` is shown to the user: the
  * HTTP status, '네트워크 오류' for no answer, '잘못된 응답' for an answer of the wrong shape.
@@ -122,6 +135,8 @@ export interface Persistence {
   listChangeSets: () => Promise<ChangeSet[]>;
   /** Closes the newest change set if open: the seq it was closed after, or null. Throws ChangeSetRequestError. */
   closeChangeSet: () => Promise<number | null>;
+  /** The stored ops with seq ≥ fromSeq (1 or more), in seq order. Throws ChangeSetRequestError. */
+  listOps: (fromSeq: number) => Promise<OpLog>;
   dispose: () => void;
 }
 
@@ -193,6 +208,23 @@ export function parseChangeSets(body: unknown): ChangeSet[] | null {
     out.push(item as unknown as ChangeSet);
   }
   return out;
+}
+
+const isOp = (value: unknown): value is Op => isRecord(value) && typeof value['t'] === 'string';
+
+/** The op log of a GET /oplog answer, or null when it is not that shape (applyOps checks the ops). */
+export function parseOpLog(body: unknown): OpLog | null {
+  if (!isRecord(body) || !isVersion(body['headSeq']) || !Array.isArray(body['entries'])) {
+    return null;
+  }
+  const entries: OpLogRow[] = [];
+  for (const item of body['entries'] as unknown[]) {
+    if (!isRecord(item)) return null;
+    const { seq, op, inverse } = item;
+    if (!isVersion(seq) || !isOp(op) || !isOp(inverse)) return null;
+    entries.push({ seq, op, inverse });
+  }
+  return { headSeq: body['headSeq'], entries };
 }
 
 interface LoadedProject {
@@ -570,20 +602,24 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
 
   const unsubscribe = store.getState().subscribeOps(onOps);
 
-  /** The body of a change set request for the loaded project; ChangeSetRequestError otherwise. */
-  const changeSetRequest = async (
+  /** The body of a history request (`path` under the loaded project); ChangeSetRequestError otherwise. */
+  const historyRequest = async (
     path: string,
     init?: { method: string; body: unknown },
   ): Promise<unknown> => {
     if (state.projectId === null) throw new ChangeSetRequestError('프로젝트 없음');
     let result: { status: number; ok: boolean; body: unknown };
     try {
-      result = await requestJson(`/projects/${state.projectId}/changesets${path}`, init);
+      result = await requestJson(`/projects/${state.projectId}${path}`, init);
     } catch {
       throw new ChangeSetRequestError(NO_ANSWER);
     }
-    if (!result.ok) throw new ChangeSetRequestError(String(result.status));
-    return result.body;
+    const { ok, status, body } = result;
+    if (status === 413 && isRecord(body) && body['error'] === 'OPLOG_TOO_LONG') {
+      throw new ChangeSetRequestError(`이 묶음 뒤의 기록이 너무 깁니다: op ${body['count']}개`);
+    }
+    if (!ok) throw new ChangeSetRequestError(String(status));
+    return body;
   };
 
   return {
@@ -646,17 +682,22 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
         settleFlushes();
       }),
     listChangeSets: async () => {
-      const result = await changeSetRequest('');
+      const result = await historyRequest('/changesets');
       const changeSets = parseChangeSets(result);
       if (changeSets === null) throw new ChangeSetRequestError(BAD_ANSWER);
       return changeSets;
     },
     closeChangeSet: async () => {
-      const result = await changeSetRequest('/close', { method: 'POST', body: {} });
+      const result = await historyRequest('/changesets/close', { method: 'POST', body: {} });
       const closedAfter = isRecord(result) ? result['closedAfter'] : undefined;
       if (closedAfter === null) return null;
       if (!isVersion(closedAfter)) throw new ChangeSetRequestError(BAD_ANSWER);
       return closedAfter;
+    },
+    listOps: async (fromSeq) => {
+      const log = parseOpLog(await historyRequest(`/oplog?from=${fromSeq}`));
+      if (log === null) throw new ChangeSetRequestError(BAD_ANSWER);
+      return log;
     },
     dispose: () => {
       if (disposed) return;

@@ -595,6 +595,47 @@ export function describeRepositoryContract(
       ]);
     });
 
+    it('lists the ops from a seq with their inverses as sent; undoing them all gives the first document', async () => {
+      const { id, doc } = await createProject();
+      expect(await store.repository.listOpsFrom(id, 1)).toEqual({ headSeq: 0, entries: [] });
+      const root = Object.values(doc.pages)[0]?.root as string;
+      const tokens = tokenOps(2);
+      const ops: Op[] = [
+        ...tokens.ops,
+        { t: 'setStyle', id: root, patch: { width: 300, opacity: 0.5 } },
+      ];
+      // Patch keys out of alphabetical order: the stored order must survive.
+      const inverses: Op[] = [
+        ...tokens.inverses,
+        { t: 'setStyle', id: root, patch: { width: null, opacity: null } },
+      ];
+      expect((await append(id, { baseVersion: 0, ops, inverses })).json()).toEqual({ version: 3 });
+
+      const read = (from: string) =>
+        app.inject({ method: 'GET', url: `/projects/${id}/oplog?from=${from}` });
+      const all = await read('1');
+      expect(all.statusCode).toBe(200);
+      const body = all.json<{ headSeq: number; entries: { op: Op; inverse: Op }[] }>();
+      expect(JSON.stringify(body)).toBe(
+        JSON.stringify({
+          headSeq: 3,
+          entries: ops.map((op, i) => ({ seq: i + 1, op, inverse: inverses[i] })),
+        }),
+      );
+      const undone = applyOps(
+        (await getProject(id)).document,
+        body.entries.map((entry) => entry.inverse).reverse(),
+      ).doc;
+      expect(undone).toEqual(doc);
+
+      expect((await read('3')).json()).toEqual({
+        headSeq: 3,
+        entries: [{ seq: 3, op: ops[2], inverse: inverses[2] }],
+      });
+      expect((await read('4')).json()).toEqual({ headSeq: 3, entries: [] });
+      expect(await store.repository.listOpsFrom(randomUUID(), 1)).toBeNull();
+    });
+
     it('lets exactly one of two concurrent batches with the same baseVersion through', async () => {
       const { id } = await createProject();
       for (let round = 0; round < 5; round++) {
