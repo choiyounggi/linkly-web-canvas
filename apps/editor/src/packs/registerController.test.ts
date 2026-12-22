@@ -578,7 +578,7 @@ describe('createRegisterController', () => {
         to: TEST_REF.version,
       });
       expect(state().upgrade?.plan.diff.removedProps).toEqual([
-        { component: 'StatusBadge', prop: 'text' },
+        { component: 'StatusBadge', prop: 'text', type: 'text' },
       ]);
 
       await expect(controller!.confirmUpgrade()).resolves.toBe('pinned');

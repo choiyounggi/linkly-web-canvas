@@ -72,10 +72,22 @@ export function problemText(
     case 'component-removed':
       return `새 버전에 ${component}이(가) 없습니다`;
     case 'prop-removed':
+      if (problem.event === true) return `이벤트 ${problem.prop}이(가) 없어져 핸들러를 지웁니다`;
+      if (problem.exposed !== undefined) {
+        return `노출 prop ${problem.exposed}이(가) 가리키는 속성 ${problem.prop}이(가) 없어져 덮어쓴 값을 지웁니다`;
+      }
       return `속성 ${problem.prop}이(가) 없어져 값을 지웁니다`;
     case 'prop-type-changed':
+      if (problem.exposed !== undefined) {
+        return `노출 prop ${problem.exposed}이(가) 가리키는 속성 ${problem.prop}의 종류가 ${problem.from}에서 ${problem.to}(으)로 바뀌어 덮어쓴 값을 지웁니다`;
+      }
       return `속성 ${problem.prop}의 종류가 ${problem.from}에서 ${problem.to}(으)로 바뀌어 값을 지웁니다`;
+    case 'exposed-prop-removed':
+      return `속성 ${problem.prop}이(가) 없어져 노출 prop ${problem.exposed}을(를) 컴포넌트에서 뺍니다`;
     case 'enum-option-removed': {
+      if (problem.exposed !== undefined) {
+        return `노출 prop ${problem.exposed}의 선택지 ${problem.value}이(가) 없어져 덮어쓴 값을 지웁니다`;
+      }
       const fallback = enumDefault(after, component, problem.prop);
       return fallback === undefined
         ? `속성 ${problem.prop}의 선택지 ${problem.value}이(가) 없어져 값을 지웁니다`
@@ -120,23 +132,51 @@ export const removedComponentNodes = (impact: readonly UpgradeImpactNode[]): num
   impact.filter((entry) => entry.problems.some((p) => p.kind === 'component-removed')).length;
 
 /**
- * setPack to the new build, then one setProps per node that has values the
- * new version cannot take: a removed or retyped prop is deleted, a removed
- * enum option becomes the new default (deleted when there is none). Removed
- * components and slots are left for the user.
+ * setPack to the new build, then per node, in `impact` order, one setProps for
+ * the values the new version cannot take (a removed or retyped prop is
+ * deleted, a removed enum option becomes the new default, deleted when there
+ * is none; an instance's override of an exposed prop is deleted) and one
+ * setEvent per removed event handler. Last, one setComponent per local
+ * component that exposes a removed prop, dropping those exposed props (after
+ * the setProps, which already deleted their overrides). Removed components
+ * and slots are left for the user.
  */
-export function upgradeOps(plan: UpgradePlan, impact: readonly UpgradeImpactNode[]): Op[] {
+export function upgradeOps(
+  plan: UpgradePlan,
+  impact: readonly UpgradeImpactNode[],
+  doc: CanvasDocument,
+): Op[] {
   const ops: Op[] = [{ t: 'setPack', id: plan.id, ref: plan.ref }];
+  const dropped = new Map<string, Set<string>>();
   for (const { nodeId, component, problems } of impact) {
     const patch: Record<string, Value<unknown> | null> = {};
+    const events: Op[] = [];
     for (const problem of problems) {
-      if (problem.kind === 'prop-removed' || problem.kind === 'prop-type-changed') {
-        patch[problem.prop] = null;
-      } else if (problem.kind === 'enum-option-removed') {
-        patch[problem.prop] = enumDefault(plan.after, component, problem.prop) ?? null;
+      if (problem.kind === 'exposed-prop-removed') {
+        const names = dropped.get(problem.componentId) ?? new Set<string>();
+        dropped.set(problem.componentId, names.add(problem.exposed));
+      } else if (problem.kind === 'prop-removed' && problem.event === true) {
+        events.push({ t: 'setEvent', id: nodeId, event: problem.prop, handler: null });
+      } else if (
+        problem.kind === 'prop-removed' ||
+        problem.kind === 'prop-type-changed' ||
+        problem.kind === 'enum-option-removed'
+      ) {
+        if (problem.exposed !== undefined) patch[problem.exposed] = null;
+        else if (problem.kind !== 'enum-option-removed') patch[problem.prop] = null;
+        else patch[problem.prop] = enumDefault(plan.after, component, problem.prop) ?? null;
       }
     }
     if (Object.keys(patch).length > 0) ops.push({ t: 'setProps', id: nodeId, patch });
+    ops.push(...events);
+  }
+  for (const [componentId, names] of dropped) {
+    const def = Object.hasOwn(doc.components, componentId)
+      ? doc.components[componentId]
+      : undefined;
+    if (def === undefined) continue;
+    const props = def.props.filter((prop) => !names.has(prop.name));
+    ops.push({ t: 'setComponent', id: componentId, patch: { props } });
   }
   return ops;
 }
@@ -155,10 +195,11 @@ export async function dispatchUpgrade(
   label: string,
 ): Promise<UpgradeResult> {
   await noTransaction(editor);
-  const impact = upgradeImpact(editor.getState().doc, plan.id, plan.diff);
+  const { doc } = editor.getState();
+  const impact = upgradeImpact(doc, plan.id, plan.diff);
   const blocked = removedComponentNodes(impact);
   if (blocked > 0) return { ok: false, blocked };
-  const result = editor.getState().dispatch(upgradeOps(plan, impact), { label });
+  const result = editor.getState().dispatch(upgradeOps(plan, impact, doc), { label });
   if (result.ok) return { ok: true };
   return {
     ok: false,

@@ -461,6 +461,7 @@ describe('upgrading a pinned pack (T4.8)', () => {
   let adder: PackAdder;
   let packJson: { ok: boolean; status: number; body: string };
   let post: ReturnType<typeof vi.fn<() => Promise<PackFetchResponse>>>;
+  let packFetch: ReturnType<typeof vi.fn<PackFetch>>;
 
   beforeEach(async () => {
     const doc = smallDocument();
@@ -485,7 +486,7 @@ describe('upgrading a pinned pack (T4.8)', () => {
       if (init?.method === 'POST') return post();
       return answer(404, {});
     };
-    const packFetch = vi.fn<PackFetch>(async () => ({
+    packFetch = vi.fn<PackFetch>(async () => ({
       ok: packJson.ok,
       status: packJson.status,
       text: async () => packJson.body,
@@ -509,7 +510,9 @@ describe('upgrading a pinned pack (T4.8)', () => {
       to: '7.3.11',
       ref: REF,
     });
-    expect(open?.plan.diff.removedProps).toEqual([{ component: 'Button', prop: 'label' }]);
+    expect(open?.plan.diff.removedProps).toEqual([
+      { component: 'Button', prop: 'label', type: 'text' },
+    ]);
     // Nothing pinned until 업그레이드.
     expect(editor.getState().doc.packs).toEqual({ mui: OLD });
   });
@@ -540,6 +543,16 @@ describe('upgrading a pinned pack (T4.8)', () => {
     canvas.setState({ loadedPackData: [BEFORE] });
     await adder.upgrade('nope');
     expect(post).not.toHaveBeenCalled();
+    expect(adder.store.getState().upgrade).toBeNull();
+  });
+
+  it('builds and fetches nothing for a pack already pinned at the listed version (추가됨)', async () => {
+    expect(editor.getState().dispatch({ t: 'setPack', id: 'mui', ref: REF }).ok).toBe(true);
+    canvas.setState({ loadedPackData: [AFTER] });
+    expect(packRowStatus('mui', editor.getState().doc.packs, {}, ROW)).toBe('added');
+    await adder.upgrade('mui');
+    expect(post).not.toHaveBeenCalled();
+    expect(packFetch).not.toHaveBeenCalled();
     expect(adder.store.getState().upgrade).toBeNull();
   });
 

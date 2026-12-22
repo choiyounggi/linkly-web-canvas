@@ -38,7 +38,10 @@ describe('diffPackManifests', () => {
       canHaveChildren: true,
     });
     const diff = diffPackManifests(pack('p', [CARD_V1]), pack('p', [after], { version: '2.0.0' }));
-    expect(diff).toEqual({ ...EMPTY_DIFF, removedProps: [{ component: 'Card', prop: 'title' }] });
+    expect(diff).toEqual({
+      ...EMPTY_DIFF,
+      removedProps: [{ component: 'Card', prop: 'title', type: 'text' }],
+    });
     expect(isEmptyPackDiff(diff)).toBe(false);
   });
 
@@ -124,11 +127,18 @@ describe('diffPackManifests', () => {
     expect(forward).toEqual(backward);
     expect(forward.removedComponents).toEqual(['Bb', 'Yy']);
     expect(forward.removedProps).toEqual([
-      { component: 'Alpha', prop: 'a' },
-      { component: 'Alpha', prop: 'b' },
-      { component: 'Zeta', prop: 'a' },
-      { component: 'Zeta', prop: 'b' },
+      { component: 'Alpha', prop: 'a', type: 'text' },
+      { component: 'Alpha', prop: 'b', type: 'text' },
+      { component: 'Zeta', prop: 'a', type: 'text' },
+      { component: 'Zeta', prop: 'b', type: 'text' },
     ]);
+  });
+
+  it('matches components by name: a changed exportName alone is no change', () => {
+    const renamed = component('Card', { ...CARD_V1.manifest, exportName: 'CardV2' });
+    expect(renamed.manifest.exportName).toBe('CardV2');
+    expect(CARD_V1.manifest.exportName).toBeUndefined();
+    expect(diffPackManifests(pack('p', [CARD_V1]), pack('p', [renamed]))).toEqual(EMPTY_DIFF);
   });
 });
 
@@ -186,7 +196,10 @@ function documentWith(pageNodes: CanvasNode[], componentNodes: CanvasNode[] = []
 
 const DIFF: PackManifestDiff = {
   removedComponents: ['Gone'],
-  removedProps: [{ component: 'Card', prop: 'title' }],
+  removedProps: [
+    { component: 'Card', prop: 'onPress', type: 'event' },
+    { component: 'Card', prop: 'title', type: 'text' },
+  ],
   changedPropTypes: [{ component: 'Card', prop: 'count', from: 'number', to: 'text' }],
   removedEnumOptions: [{ component: 'Card', prop: 'tone', options: ['loud'] }],
   removedSlots: [
@@ -259,10 +272,115 @@ describe('upgradeImpact', () => {
     ]);
   });
 
+  it('lists a handler for a removed event prop, which lives in events, not props', () => {
+    const doc = documentWith([
+      { ...instance('e', 'p', 'Card'), events: { onPress: 'handlePress' } },
+      // A handler for an event the new version keeps is fine.
+      { ...instance('kept', 'p', 'Card'), events: { onOther: 'handleOther' } },
+    ]);
+    expect(upgradeImpact(doc, 'p', DIFF)).toEqual([
+      {
+        nodeId: 'e',
+        component: 'Card',
+        owner: { kind: 'page', id: 'p1', name: 'Home' },
+        problems: [{ kind: 'prop-removed', prop: 'onPress', event: true }],
+      },
+    ]);
+  });
+
   it('gives [] for an empty diff, an empty document, and a pack nobody uses', () => {
     const doc = documentWith([instance('a', 'p', 'Card', { title: 'x', tone: 'loud' })]);
     expect(upgradeImpact(doc, 'p', EMPTY_DIFF)).toEqual([]);
     expect(upgradeImpact(documentWith([]), 'p', DIFF)).toEqual([]);
     expect(upgradeImpact(doc, 'unused', DIFF)).toEqual([]);
+  });
+});
+
+const localInstance = (id: string, nodeProps: CanvasNode['props'] = {}): CanvasNode => ({
+  id,
+  kind: 'instance',
+  component: { source: 'local', id: 'c1' },
+  props: nodeProps,
+  layout: { mode: 'none' },
+  style: {},
+  children: [],
+});
+
+/** Hero (c1) exposes inner's title as heading, count as size and tone as mood; `pageNodes` on Home. */
+function exposingDocument(pageNodes: CanvasNode[], inner = instance('inner', 'p', 'Card')) {
+  const doc = documentWith(pageNodes, [inner]);
+  doc.components.c1 = {
+    ...doc.components.c1!,
+    props: [
+      { name: 'heading', target: { node: 'inner', field: 'props.title' } },
+      { name: 'size', target: { node: 'inner', field: 'props.count' } },
+      { name: 'mood', target: { node: 'inner', field: 'props.tone' } },
+    ],
+  };
+  return doc;
+}
+
+describe('upgradeImpact through exposed props', () => {
+  it("lists an instance whose overrides reach a removed or retyped prop or a removed option, and the exposed prop's target", () => {
+    const doc = exposingDocument([
+      localInstance('h1', { heading: '안녕', size: 3, mood: 'loud' }),
+      // A kept option, and no override at all, break nothing.
+      localInstance('h2', { mood: 'plain' }),
+      localInstance('h3'),
+    ]);
+    expect(upgradeImpact(doc, 'p', DIFF)).toEqual([
+      {
+        nodeId: 'h1',
+        component: 'Hero',
+        owner: { kind: 'page', id: 'p1', name: 'Home' },
+        problems: [
+          { kind: 'prop-removed', prop: 'title', exposed: 'heading' },
+          { kind: 'prop-type-changed', prop: 'count', from: 'number', to: 'text', exposed: 'size' },
+          { kind: 'enum-option-removed', prop: 'tone', value: 'loud', exposed: 'mood' },
+        ],
+      },
+      {
+        // The exposed prop that targets a removed prop goes, even with no value on the node.
+        nodeId: 'inner',
+        component: 'Card',
+        owner: { kind: 'component', id: 'c1', name: 'Hero' },
+        problems: [
+          { kind: 'exposed-prop-removed', prop: 'title', componentId: 'c1', exposed: 'heading' },
+        ],
+      },
+    ]);
+  });
+
+  it("keeps the target's own problems first, and adds nothing to a node whose component is gone", () => {
+    const own = exposingDocument([], instance('inner', 'p', 'Card', { title: '안쪽' }));
+    expect(upgradeImpact(own, 'p', DIFF)[0]?.problems).toEqual([
+      { kind: 'prop-removed', prop: 'title' },
+      { kind: 'exposed-prop-removed', prop: 'title', componentId: 'c1', exposed: 'heading' },
+    ]);
+    const gone = exposingDocument(
+      [localInstance('h1', { heading: '안녕' })],
+      instance('inner', 'p', 'Gone'),
+    );
+    expect(upgradeImpact(gone, 'p', DIFF)).toEqual([
+      {
+        nodeId: 'inner',
+        component: 'Gone',
+        owner: { kind: 'component', id: 'c1', name: 'Hero' },
+        problems: [{ kind: 'component-removed' }],
+      },
+    ]);
+  });
+
+  it("ignores exposed props of another pack's node and of a style or text field", () => {
+    const doc = exposingDocument(
+      [localInstance('h1', { heading: '안녕', size: 3 })],
+      instance('inner', 'other', 'Card'),
+    );
+    expect(upgradeImpact(doc, 'p', DIFF)).toEqual([]);
+    const styled = exposingDocument([localInstance('h1', { heading: '안녕' })]);
+    styled.components.c1!.props = [
+      { name: 'heading', target: { node: 'inner', field: 'style.opacity' } },
+    ];
+    expect(upgradeImpact(styled, 'p', DIFF)).toEqual([]);
   });
 });

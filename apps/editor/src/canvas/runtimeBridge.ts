@@ -18,7 +18,13 @@ import {
   type PackLoadState,
   type RuntimeFailure,
 } from './canvasStore';
-import { fetchPackFiles, PACK_FAILURE_REASON, type FetchedPack, type PackFetch } from './packFiles';
+import {
+  fetchPackFiles,
+  PACK_FAILURE_REASON,
+  STOPPED_PACK_REASON,
+  type FetchedPack,
+  type PackFetch,
+} from './packFiles';
 
 export const READY_TIMEOUT_MS = 5000;
 export const HIT_TEST_TIMEOUT_MS = 500;
@@ -253,7 +259,18 @@ export function createRuntimeBridge({
     ready = false;
     win.clearTimeout(readyTimer);
     resolvePendingHits();
-    canvasStore.setState({ status: 'failed', failure });
+    // Nothing answers a stopped frame: a pack still loading would stay loading
+    // and keep the code panel and the zip waiting for good.
+    canvasStore.setState((state) => ({
+      status: 'failed',
+      failure,
+      packs: Object.fromEntries(
+        Object.entries(state.packs).map(([id, pack]) => [
+          id,
+          pack.state === 'loading' ? { state: 'failed', message: STOPPED_PACK_REASON } : pack,
+        ]),
+      ),
+    }));
   };
 
   // The runtime page loads once. Another load means the frame went to a new

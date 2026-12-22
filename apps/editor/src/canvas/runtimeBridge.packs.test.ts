@@ -8,10 +8,17 @@ import { act, render } from '@testing-library/react';
 import { createElement } from 'react';
 import { PackAlerts } from '../palette/PackAlerts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createEditorStore, type EditorStore } from '../store';
+import { CodePanel } from '../codeview/CodePanel';
+import type { CodegenClient } from '../codeview/codegenClient';
+import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
-import { createCanvasStore, type CanvasStore } from './canvasStore';
-import type { PackFetch } from './packFiles';
+import {
+  canvasStore as globalCanvasStore,
+  createCanvasStore,
+  packDataLoading,
+  type CanvasStore,
+} from './canvasStore';
+import { STOPPED_PACK_REASON, type PackFetch } from './packFiles';
 import { createRuntimeBridge, type RuntimeBridge } from './runtimeBridge';
 
 const NONCE = 'nonce-1';
@@ -328,6 +335,111 @@ describe('pack loading through the bridge', () => {
         state: 'failed',
         message: '팩 파일을 가져오지 못했습니다(404)',
       });
+    });
+
+    it('drops the loaded data of a re-pin that differs only in sha256, or only in cssSha256', async () => {
+      await loadBoth();
+      pin('alpha', { ...ALPHA, sha256: 'e'.repeat(64) });
+      expect(canvas.getState().loadedPackData).toEqual([betaData]);
+      pin('beta', { ...BETA, cssSha256: 'f'.repeat(64) });
+      expect(canvas.getState().loadedPackData).toEqual([]);
+    });
+  });
+
+  describe('a canvas that stops while packs load', () => {
+    const holdFetches = () => {
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const inner = fetchPack.getMockImplementation()!;
+      fetchPack.mockImplementation(async (url) => {
+        await held;
+        return inner(url);
+      });
+      return () => release();
+    };
+    const refuseLoad = () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      send({ type: 'error', scope: 'message', code: 'invalid-load', message: 'doc: invalid' });
+    };
+
+    it('fails a pack still loading, before or after its files came, and keeps it failed', async () => {
+      const release = holdFetches();
+      ready();
+      pin('alpha', ALPHA);
+      expect(packDataLoading(canvas.getState())).toBe(true);
+      refuseLoad();
+      expect(canvas.getState()).toMatchObject({
+        status: 'failed',
+        failure: 'rejectedLoad',
+        packs: { alpha: { state: 'failed', message: STOPPED_PACK_REASON } },
+      });
+      expect(packDataLoading(canvas.getState())).toBe(false);
+      release();
+      await flush();
+      expect(canvas.getState().packs['alpha']).toEqual({
+        state: 'failed',
+        message: '캔버스가 멈춰 팩을 불러오지 못했습니다',
+      });
+    });
+
+    it('turns a pack waiting for packsLoaded into failed, and leaves a loaded or failed pack as it was', async () => {
+      ready();
+      pin('alpha', ALPHA);
+      pin('gamma', ALPHA);
+      pin('beta', BETA);
+      await flush();
+      send({ type: 'packsLoaded', loaded: ['alpha'], failed: [], palette: [UI_KIT_ENTRY] });
+      const { alpha, gamma } = canvas.getState().packs;
+      expect(alpha).toEqual({ state: 'loaded' });
+      expect(gamma?.state).toBe('failed');
+      expect(canvas.getState().packs['beta']).toEqual({ state: 'loading' });
+      refuseLoad();
+      expect(canvas.getState().packs['beta']).toEqual({
+        state: 'failed',
+        message: STOPPED_PACK_REASON,
+      });
+      expect(canvas.getState().packs['alpha']).toBe(alpha);
+      expect(canvas.getState().packs['gamma']).toBe(gamma);
+    });
+
+    it('lets the code panel generate a document without pack nodes once the canvas stopped', async () => {
+      // The panel reads the module canvas store: run this bridge on it.
+      const initial = globalCanvasStore.getState();
+      bridge?.dispose();
+      bridge = createRuntimeBridge({
+        iframe,
+        nonce: NONCE,
+        store,
+        canvasStore: globalCanvasStore,
+        fetchPack,
+      });
+      const generate = vi.fn<CodegenClient['generate']>(async () => null);
+      const view = render(
+        createElement(EditorStoreProvider, {
+          store,
+          children: createElement(CodePanel, {
+            client: { generate, zip: vi.fn() },
+            active: true,
+            blocked: null,
+          }),
+        }),
+      );
+      try {
+        holdFetches();
+        ready();
+        act(() => pin('alpha', ALPHA));
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect(view.getByTestId('codeview-blocked').textContent).toBe('팩을 불러오는 중입니다');
+        expect(generate).not.toHaveBeenCalled();
+        act(() => refuseLoad());
+        await vi.waitFor(() => expect(generate).toHaveBeenCalled());
+        expect(view.queryByTestId('codeview-blocked')).toBeNull();
+      } finally {
+        view.unmount();
+        globalCanvasStore.setState(initial, true);
+      }
     });
   });
 

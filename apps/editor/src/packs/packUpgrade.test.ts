@@ -1,4 +1,4 @@
-import type { CanvasDocument, Op, PackRef } from '@linkly/ir';
+import { resolveInstance, type CanvasDocument, type Op, type PackRef } from '@linkly/ir';
 import type { ComponentManifest, ComponentPack, PropSpec } from '@linkly/registry';
 import { describe, expect, it, vi } from 'vitest';
 import { createEditorStore } from '../store';
@@ -83,7 +83,7 @@ describe('upgradeOps', () => {
   it('pins the new build first, then one setProps per node with values to clear or replace', () => {
     const doc = upgradeDocument();
     const p = plan();
-    const ops = upgradeOps(p, upgradeImpact(doc, 'alpha', p.diff));
+    const ops = upgradeOps(p, upgradeImpact(doc, 'alpha', p.diff), doc);
     expect(ops).toEqual<Op[]>([
       { t: 'setPack', id: 'alpha', ref: NEW },
       { t: 'setProps', id: 'card1', patch: { title: null, tone: 'plain', size: null } },
@@ -93,7 +93,133 @@ describe('upgradeOps', () => {
 
   it('is only the setPack when no node is affected', () => {
     const p = plan(BEFORE);
-    expect(upgradeOps(p, [])).toEqual([{ t: 'setPack', id: 'alpha', ref: NEW }]);
+    expect(upgradeOps(p, [], upgradeDocument())).toEqual([{ t: 'setPack', id: 'alpha', ref: NEW }]);
+  });
+
+  it('deletes a removed option when the new default is not one of the new options', () => {
+    const doc = upgradeDocument();
+    const offList = packOf('1.1.0', [
+      manifest('AlphaCard', {
+        title: { type: 'text' },
+        tone: { type: 'enum', options: ['plain'], default: 'missing' },
+        size: { type: 'enum', options: ['s', 'm'] },
+      }),
+      manifest('AlphaBadge', {}),
+    ]);
+    const p = plan(offList);
+    expect(upgradeOps(p, upgradeImpact(doc, 'alpha', p.diff), doc)).toEqual<Op[]>([
+      { t: 'setPack', id: 'alpha', ref: NEW },
+      { t: 'setProps', id: 'card1', patch: { tone: null } },
+    ]);
+  });
+
+  it('deletes the value of a prop whose type changed', () => {
+    const doc = upgradeDocument();
+    const retyped = packOf('1.1.0', [
+      manifest('AlphaCard', {
+        title: { type: 'number' },
+        tone: { type: 'enum', options: ['plain', 'loud'], default: 'plain' },
+        size: { type: 'enum', options: ['s', 'm'] },
+      }),
+      manifest('AlphaBadge', {}),
+    ]);
+    const p = plan(retyped);
+    expect(upgradeOps(p, upgradeImpact(doc, 'alpha', p.diff), doc)).toEqual<Op[]>([
+      { t: 'setPack', id: 'alpha', ref: NEW },
+      { t: 'setProps', id: 'card1', patch: { title: null } },
+      { t: 'setProps', id: 'card3', patch: { title: null } },
+    ]);
+  });
+});
+
+/** upgradeDocument plus Hero exposing card3's title as heading and tone as mood; hero1 on Home overrides both. */
+function exposingDocument(): CanvasDocument {
+  const doc = upgradeDocument();
+  doc.components.hero = {
+    ...doc.components.hero!,
+    props: [
+      { name: 'heading', target: { node: 'card3', field: 'props.title' } },
+      { name: 'mood', target: { node: 'card3', field: 'props.tone' } },
+    ],
+  };
+  doc.nodes.hero1 = frame('hero1', {
+    kind: 'instance',
+    component: { source: 'local', id: 'hero' },
+    props: { heading: '덮어씀', mood: 'loud' },
+    layout: { mode: 'none' },
+  });
+  doc.nodes.root = { ...doc.nodes.root!, children: [...doc.nodes.root!.children, 'hero1'] };
+  return doc;
+}
+
+describe('upgrading through exposed props and event handlers', () => {
+  it("clears an instance's overrides and drops the exposed prop of a removed prop; one undo brings all back", async () => {
+    const before = exposingDocument();
+    const editor = createEditorStore({ doc: before });
+    const p = plan();
+    const impact = upgradeImpact(before, 'alpha', p.diff);
+    expect(impactRows(before, impact, p.after).map((row) => [row.nodeId, row.place])).toEqual([
+      ['card1', 'Home'],
+      ['hero1', 'Home'],
+      ['card3', '컴포넌트 Hero'],
+    ]);
+    expect(upgradeOps(p, impact, before).slice(2)).toEqual<Op[]>([
+      { t: 'setProps', id: 'hero1', patch: { heading: null, mood: null } },
+      { t: 'setProps', id: 'card3', patch: { title: null } },
+      {
+        t: 'setComponent',
+        id: 'hero',
+        patch: { props: [{ name: 'mood', target: { node: 'card3', field: 'props.tone' } }] },
+      },
+    ]);
+
+    expect(await dispatchUpgrade(editor, p, 'up')).toEqual({ ok: true });
+    const after = editor.getState().doc;
+    expect(resolveInstance(after, 'hero1').nodes.card3?.props).toEqual({});
+    expect(after.components.hero?.props.map((prop) => prop.name)).toEqual(['mood']);
+    expect(editor.getState().undoStack).toHaveLength(1);
+
+    expect(editor.getState().undo().ok).toBe(true);
+    expect(editor.getState().doc).toEqual(before);
+    expect(resolveInstance(editor.getState().doc, 'hero1').nodes.card3?.props).toEqual({
+      title: '덮어씀',
+      tone: 'loud',
+    });
+  });
+
+  it('removes the handler of an event prop the new version does not have; one undo puts it back', async () => {
+    const before = upgradeDocument();
+    before.nodes.card2 = { ...before.nodes.card2!, events: { onPress: 'handlePress' } };
+    const withEvent = packOf('1.0.0', [
+      manifest('AlphaCard', {
+        ...BEFORE.components[0]!.manifest.props,
+        onPress: { type: 'event', signature: '() => void' },
+      }),
+      manifest('AlphaBadge', {}),
+    ]);
+    const p = planUpgrade({
+      id: 'alpha',
+      label: 'Alpha',
+      ref: NEW,
+      before: withEvent,
+      after: AFTER,
+    });
+    const impact = upgradeImpact(before, 'alpha', p.diff);
+    expect(
+      impactRows(before, impact, p.after).find((row) => row.nodeId === 'card2')?.problems,
+    ).toEqual(['이벤트 onPress이(가) 없어져 핸들러를 지웁니다']);
+    expect(upgradeOps(p, impact, before)).toContainEqual<Op>({
+      t: 'setEvent',
+      id: 'card2',
+      event: 'onPress',
+      handler: null,
+    });
+
+    const editor = createEditorStore({ doc: before });
+    expect(await dispatchUpgrade(editor, p, 'up')).toEqual({ ok: true });
+    expect(editor.getState().doc.nodes.card2?.events).toBeUndefined();
+    expect(editor.getState().undo().ok).toBe(true);
+    expect(editor.getState().doc).toEqual(before);
   });
 });
 
@@ -125,6 +251,20 @@ describe('dispatchUpgrade', () => {
     expect(undone.packs).toEqual({ alpha: OLD });
     expect(undone.nodes.card1?.props).toEqual({ title: '안녕', tone: 'loud', size: 's' });
     expect(undone.nodes.card3?.props).toEqual({ title: '안쪽' });
+  });
+
+  it('waits for an open transaction to end before it dispatches', async () => {
+    const editor = createEditorStore({ doc: upgradeDocument() });
+    expect(editor.getState().beginTransaction('drag').ok).toBe(true);
+    const dispatch = vi.spyOn(editor.getState(), 'dispatch');
+    const pending = dispatchUpgrade(editor, plan(), 'x');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(editor.getState().commitTransaction().ok).toBe(true);
+    expect(await pending).toEqual({ ok: true });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(editor.getState().doc.packs).toEqual({ alpha: NEW });
   });
 
   it('refuses, sending nothing, while a node uses a component the new version does not have', async () => {
@@ -192,6 +332,23 @@ describe('impactRows and problemText', () => {
     expect(
       problemText({ kind: 'prop-type-changed', prop: 'n', from: 'number', to: 'text' }, 'X', AFTER),
     ).toBe('속성 n의 종류가 number에서 text(으)로 바뀌어 값을 지웁니다');
+    expect(problemText({ kind: 'prop-removed', prop: 't', exposed: 'h' }, 'X', AFTER)).toBe(
+      '노출 prop h이(가) 가리키는 속성 t이(가) 없어져 덮어쓴 값을 지웁니다',
+    );
+    expect(
+      problemText(
+        { kind: 'enum-option-removed', prop: 'tone', value: 'loud', exposed: 'mood' },
+        'X',
+        AFTER,
+      ),
+    ).toBe('노출 prop mood의 선택지 loud이(가) 없어져 덮어쓴 값을 지웁니다');
+    expect(
+      problemText(
+        { kind: 'exposed-prop-removed', prop: 't', componentId: 'c', exposed: 'h' },
+        'X',
+        AFTER,
+      ),
+    ).toBe('속성 t이(가) 없어져 노출 prop h을(를) 컴포넌트에서 뺍니다');
     expect(problemText({ kind: 'slot-removed', slot: 'children' }, 'X', AFTER)).toBe(
       '슬롯 children의 자식이 화면에서 빠집니다',
     );

@@ -22,6 +22,9 @@ export const PACK_FAILURE_REASON: Readonly<Record<PackFailureCode, string>> = {
   MISSING_EXPORT: '필요한 내보내기가 없습니다',
 };
 
+/** A pack still loading when the canvas stopped (refused load, navigated frame): it never will. */
+export const STOPPED_PACK_REASON = '캔버스가 멈춰 팩을 불러오지 못했습니다';
+
 /** A pack file request failed: its HTTP status, or null when no answer came (network). */
 export const fetchFailureReason = (status: number | null): string =>
   `팩 파일을 가져오지 못했습니다(${status ?? '네트워크 오류'})`;

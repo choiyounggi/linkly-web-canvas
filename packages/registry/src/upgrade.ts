@@ -11,8 +11,8 @@ import type { ComponentManifest, ComponentPack, PropSpecType } from './types';
  */
 export interface PackManifestDiff {
   removedComponents: string[];
-  /** Props `after` no longer has. A slot prop is listed in `removedSlots` instead. */
-  removedProps: { component: string; prop: string }[];
+  /** Props `after` no longer has, with their old type. A slot prop is listed in `removedSlots` instead. */
+  removedProps: { component: string; prop: string; type: PropSpecType }[];
   /** Props both have with another PropSpec `type`. */
   changedPropTypes: { component: string; prop: string; from: PropSpecType; to: PropSpecType }[];
   /** Enum props (enum in both) whose options lost some; `options` in `before`'s order. */
@@ -31,17 +31,30 @@ export interface UpgradeOwner {
   name: string;
 }
 
+/**
+ * `exposed` (on a local instance): the exposed prop whose override reaches
+ * pack prop `prop`; the instance's value is under that name. `event`: the
+ * value is the node's handler in `events`, not a prop value.
+ */
 export type UpgradeProblem =
   | { kind: 'component-removed' }
-  | { kind: 'prop-removed'; prop: string }
-  | { kind: 'prop-type-changed'; prop: string; from: PropSpecType; to: PropSpecType }
+  | { kind: 'prop-removed'; prop: string; exposed?: string; event?: true }
+  | {
+      kind: 'prop-type-changed';
+      prop: string;
+      from: PropSpecType;
+      to: PropSpecType;
+      exposed?: string;
+    }
   /** `value`: the node's value, one of the removed options. */
-  | { kind: 'enum-option-removed'; prop: string; value: string }
-  | { kind: 'slot-removed'; slot: string };
+  | { kind: 'enum-option-removed'; prop: string; value: string; exposed?: string }
+  | { kind: 'slot-removed'; slot: string }
+  /** On a pack node: exposed prop `exposed` of local component `componentId` targets removed `prop`. */
+  | { kind: 'exposed-prop-removed'; prop: string; componentId: string; exposed: string };
 
 export interface UpgradeImpactNode {
   nodeId: NodeId;
-  /** The pack component's name. */
+  /** The pack component's name; on a local instance, its local component's name. */
   component: string;
   owner: UpgradeOwner;
   problems: UpgradeProblem[];
@@ -100,7 +113,8 @@ export function diffPackManifests(
       const to = Object.hasOwn(now.props, prop) ? now.props[prop] : undefined;
       if (from === undefined) continue;
       if (to === undefined) {
-        if (from.type !== 'slot') diff.removedProps.push({ component: name, prop });
+        if (from.type !== 'slot')
+          diff.removedProps.push({ component: name, prop, type: from.type });
       } else if (from.type !== to.type) {
         diff.changedPropTypes.push({ component: name, prop, from: from.type, to: to.type });
       } else if (from.type === 'enum' && to.type === 'enum') {
@@ -149,8 +163,15 @@ function problemsOf(node: CanvasNode, component: string, diff: PackManifestDiff)
   const has = (prop: string) => Object.hasOwn(node.props, prop);
   const problems: UpgradeProblem[] = [];
   for (const entry of diff.removedProps) {
-    if (entry.component === component && has(entry.prop)) {
-      problems.push({ kind: 'prop-removed', prop: entry.prop });
+    if (entry.component !== component) continue;
+    if (has(entry.prop)) problems.push({ kind: 'prop-removed', prop: entry.prop });
+    // An event prop's value is the handler in `events`.
+    if (
+      entry.type === 'event' &&
+      node.events !== undefined &&
+      Object.hasOwn(node.events, entry.prop)
+    ) {
+      problems.push({ kind: 'prop-removed', prop: entry.prop, event: true });
     }
   }
   for (const entry of diff.changedPropTypes) {
@@ -180,22 +201,117 @@ function problemsOf(node: CanvasNode, component: string, diff: PackManifestDiff)
   return problems;
 }
 
+/** An exposed prop of a local component that targets a prop of one of the pack's nodes. */
+interface Exposure {
+  exposed: string;
+  node: NodeId;
+  /** The pack component of `node`. */
+  component: string;
+  prop: string;
+}
+
+/** Per local component id, its exposed props that target `props.*` of a node of pack `packId`. */
+function exposuresOf(doc: CanvasDocument, packId: string): Map<string, Exposure[]> {
+  const out = new Map<string, Exposure[]>();
+  for (const component of Object.values(doc.components)) {
+    const list: Exposure[] = [];
+    for (const { name, target } of component.props) {
+      const node = Object.hasOwn(doc.nodes, target.node) ? doc.nodes[target.node] : undefined;
+      const ref = node?.component;
+      if (ref?.source !== 'pack' || ref.pack !== packId || !target.field.startsWith('props.')) {
+        continue;
+      }
+      list.push({
+        exposed: name,
+        node: target.node,
+        component: ref.name,
+        prop: target.field.slice(6),
+      });
+    }
+    if (list.length > 0) out.set(component.id, list);
+  }
+  return out;
+}
+
+/** What `diff` breaks in a local instance's overrides of `exposures`; [] when nothing. */
+function overrideProblems(
+  node: CanvasNode,
+  exposures: readonly Exposure[],
+  diff: PackManifestDiff,
+): UpgradeProblem[] {
+  const problems: UpgradeProblem[] = [];
+  const overridden = exposures.filter((e) => Object.hasOwn(node.props, e.exposed));
+  const matching = (entry: { component: string; prop: string }) =>
+    overridden.filter((e) => e.component === entry.component && e.prop === entry.prop);
+  for (const entry of diff.removedProps) {
+    for (const { exposed } of matching(entry)) {
+      problems.push({ kind: 'prop-removed', prop: entry.prop, exposed });
+    }
+  }
+  for (const entry of diff.changedPropTypes) {
+    for (const { exposed } of matching(entry)) {
+      problems.push({
+        kind: 'prop-type-changed',
+        prop: entry.prop,
+        from: entry.from,
+        to: entry.to,
+        exposed,
+      });
+    }
+  }
+  for (const entry of diff.removedEnumOptions) {
+    for (const { exposed } of matching(entry)) {
+      const value = node.props[exposed];
+      if (typeof value === 'string' && entry.options.includes(value)) {
+        problems.push({ kind: 'enum-option-removed', prop: entry.prop, value, exposed });
+      }
+    }
+  }
+  return problems;
+}
+
 /**
- * The nodes of pack `packId` that `diff` breaks, in every page and local
- * component original (pages first, each tree in pre-order), each with what
- * breaks. A prop the node has no value for breaks nothing.
+ * The nodes that `diff` breaks, in every page and local component original
+ * (pages first, each tree in pre-order), each with what breaks:
+ * - nodes of pack `packId` with a value (or, for an event prop, a handler)
+ *   the new version cannot take; a prop the node has no value for breaks
+ *   nothing;
+ * - a pack node a local component exposes a removed prop of, since that
+ *   exposed prop must go (`exposed-prop-removed`);
+ * - local instances whose override of an exposed prop reaches a removed or
+ *   retyped prop, or is a removed option.
  */
 export function upgradeImpact(
   doc: CanvasDocument,
   packId: string,
   diff: PackManifestDiff,
 ): UpgradeImpactNode[] {
+  const exposures = exposuresOf(doc, packId);
+  const deadExposures = new Map<NodeId, UpgradeProblem[]>();
+  for (const [componentId, list] of exposures) {
+    for (const { exposed, node, component, prop } of list) {
+      if (!diff.removedProps.some((e) => e.component === component && e.prop === prop)) continue;
+      const problem: UpgradeProblem = { kind: 'exposed-prop-removed', prop, componentId, exposed };
+      deadExposures.set(node, [...(deadExposures.get(node) ?? []), problem]);
+    }
+  }
   const out: UpgradeImpactNode[] = [];
   for (const { node, owner } of ownedNodes(doc)) {
     const ref = node.component;
-    if (ref?.source !== 'pack' || ref.pack !== packId) continue;
-    const problems = problemsOf(node, ref.name, diff);
-    if (problems.length > 0) out.push({ nodeId: node.id, component: ref.name, owner, problems });
+    if (ref?.source === 'pack' && ref.pack === packId) {
+      const problems = problemsOf(node, ref.name, diff);
+      // A removed component stays the only problem: the upgrade is blocked anyway.
+      if (problems[0]?.kind !== 'component-removed')
+        problems.push(...(deadExposures.get(node.id) ?? []));
+      if (problems.length > 0) out.push({ nodeId: node.id, component: ref.name, owner, problems });
+    } else if (ref?.source === 'local') {
+      const list = exposures.get(ref.id);
+      const problems = list === undefined ? [] : overrideProblems(node, list, diff);
+      const name = Object.hasOwn(doc.components, ref.id) ? doc.components[ref.id]?.name : undefined;
+      if (problems.length > 0) {
+        out.push({ nodeId: node.id, component: name ?? ref.id, owner, problems });
+      }
+    }
   }
   return out;
 }
