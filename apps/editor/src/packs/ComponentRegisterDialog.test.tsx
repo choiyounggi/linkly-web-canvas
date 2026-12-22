@@ -137,6 +137,22 @@ describe('ComponentRegisterDialog', () => {
     expect(screen.queryByTestId('register-block')).toBeNull();
   });
 
+  it('shows a source’s warnings as a status notice without blocking, and no notice without any', async () => {
+    const warning = '이 소스는 Tailwind 3을 씁니다. shadcn 팩은 Tailwind 4로 따로 컴파일합니다';
+    setup({
+      sources: ['acme', 'plain'],
+      results: {
+        acme: { ...acmeSource(), warnings: [warning] },
+        plain: { ...acmeSource(), name: 'plain', components: [] },
+      },
+    });
+    await vi.waitFor(() => expect(screen.getAllByTestId('register-source')).toHaveLength(2));
+    const [acme, plain] = screen.getAllByTestId('register-source');
+    expect(within(acme!).getByRole('status').textContent).toBe(warning);
+    expect(within(plain!).queryByRole('status')).toBeNull();
+    expect(screen.queryByTestId('register-block')).toBeNull();
+  });
+
   it('flags a bad size and a blank category and blocks 미리보기 and 등록', async () => {
     const { user, calls } = setup({ sources: ['acme'], results: { acme: acmeSource() } });
     await screen.findByTestId('register-source');
@@ -235,6 +251,7 @@ describe('ComponentRegisterDialog', () => {
       components: [],
       problems: [{ file: 'src/vendor/empty/a.tsx', message: 'React 컴포넌트가 아닙니다' }],
       dependencies: {},
+      warnings: [],
     };
     const server: Server = { sources: [], results: {}, upload: answer(200, empty) };
     const { user } = setup(server);

@@ -45,6 +45,7 @@ export const acmeSource = (): SourceResult => ({
   ],
   problems: [{ file: 'src/vendor/acme/src/x.tsx', message: 'export가 없습니다' }],
   dependencies: { clsx: '^2.1.0' },
+  warnings: [],
 });
 
 /** The pinned project pack: StatusBadge only, relabelled, resized, without `tone`. */

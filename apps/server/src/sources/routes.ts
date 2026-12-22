@@ -1,6 +1,8 @@
 import { readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { discover, type DiscoveredComponent, type DiscoverProblem } from '@linkly/importer';
+import { TAILWIND_VERSION } from '@linkly/pack-shadcn';
+import { tailwindMajorWarning } from '@linkly/registry';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { ProjectRepository } from '../projects/repository';
 import {
@@ -26,6 +28,8 @@ export interface SourceResult {
   problems: DiscoverProblem[];
   /** `dependencies` of the folder's root package.json, exactly as written there. */
   dependencies: Record<string, string>;
+  /** What the user should know but need not fix, e.g. a Tailwind major other than the shadcn pack's. */
+  warnings: string[];
 }
 
 export interface SourceRouteOptions {
@@ -80,11 +84,30 @@ async function countFiles(dir: string): Promise<number> {
   return entries.filter((entry) => entry.isFile()).length;
 }
 
-/** `dependencies` of `dir/package.json`; {} when there is none, {} and a problem when it is broken. */
+/** The Tailwind major warning for a package.json that asks for `tailwindcss`, else none. */
+function tailwindWarnings(packageJson: object): string[] {
+  const { dependencies, devDependencies } = packageJson as Record<string, unknown>;
+  for (const field of [dependencies, devDependencies]) {
+    if (typeof field !== 'object' || field === null || !Object.hasOwn(field, 'tailwindcss')) {
+      continue;
+    }
+    const range = (field as Record<string, unknown>)['tailwindcss'];
+    const warning =
+      typeof range === 'string' ? tailwindMajorWarning(range, TAILWIND_VERSION) : undefined;
+    return warning === undefined ? [] : [warning];
+  }
+  return [];
+}
+
+/**
+ * `dependencies` of `dir/package.json`; {} when there is none, {} and a
+ * problem when it is broken. Adds what tailwindWarnings says to `warnings`.
+ */
 async function readDependencies(
   dir: string,
   file: string,
   problems: DiscoverProblem[],
+  warnings: string[],
 ): Promise<Record<string, string>> {
   let text: string;
   try {
@@ -105,6 +128,7 @@ async function readDependencies(
     problems.push({ file, message: 'JSON 객체가 아닙니다' });
     return {};
   }
+  warnings.push(...tailwindWarnings(parsed));
   const dependencies = (parsed as { dependencies?: unknown }).dependencies;
   if (dependencies === undefined) return {};
   if (
@@ -149,13 +173,15 @@ export async function inspectSource(
   } catch (error) {
     problems.push({ file: '.', message: `탐지하지 못했습니다: ${errorText(error)}` });
   }
-  const dependencies = await readDependencies(dir, `${relDir}/package.json`, problems);
+  const warnings: string[] = [];
+  const dependencies = await readDependencies(dir, `${relDir}/package.json`, problems, warnings);
   return {
     name,
     files: written ?? (await countFiles(dir)),
     components,
     problems,
     dependencies,
+    warnings,
   };
 }
 

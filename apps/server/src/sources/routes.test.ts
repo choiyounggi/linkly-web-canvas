@@ -299,8 +299,36 @@ describe('source routes', () => {
         components: [],
         problems: [],
         dependencies: {},
+        warnings: [],
       });
       expect(await vendorTree()).toEqual([]);
+    });
+
+    it.each(['dependencies', 'devDependencies'])(
+      'warns about a Tailwind major other than the shadcn pack’s in %s, also on a later discover',
+      async (field) => {
+        const json = JSON.stringify({ [field]: { tailwindcss: '^3.4.0' } });
+        const warnings = [
+          '이 소스는 Tailwind 3을 씁니다. shadcn 팩은 Tailwind 4로 따로 컴파일합니다',
+        ];
+        const res = await upload(await zipOf({ 'package.json': json }));
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ problems: [], warnings });
+        const again = await app.inject(`/projects/${projectId}/sources/ui-kit/discover`);
+        expect(again.json()).toMatchObject({ warnings });
+      },
+    );
+
+    it.each([
+      ['the same major', { devDependencies: { tailwindcss: '^4.1.0' } }],
+      ['no Tailwind', { dependencies: { clsx: '^2.1.0' } }],
+      ['a range that names no major', { dependencies: { tailwindcss: 'latest' } }],
+      ['a version that is not text (error)', { devDependencies: { tailwindcss: 3 } }],
+      ['devDependencies that is no object (error)', { devDependencies: null }],
+    ])('has no warning for %s', async (_label, packageJson) => {
+      const res = await upload(await zipOf({ 'package.json': JSON.stringify(packageJson) }));
+      expect(res.statusCode).toBe(200);
+      expect(res.json<SourceResult>().warnings).toEqual([]);
     });
 
     it('replaces the folder on a second upload: old files are gone', async () => {
