@@ -5,7 +5,18 @@ import type { ProjectRepository } from './repository';
 
 export const MAX_BATCH_OPS = 500;
 
+/** Most op rows one GET /projects/:id/oplog answers with; more is a 413. */
+export const MAX_OPLOG_ROWS = 5000;
+
 const projectIdSchema = z.strictObject({ id: z.uuid() });
+
+const opLogQuerySchema = z.strictObject({
+  from: z
+    .string()
+    .regex(/^[1-9]\d*$/, 'must be an integer of 1 or more')
+    .transform(Number)
+    .pipe(z.number().max(Number.MAX_SAFE_INTEGER)),
+});
 
 const createProjectBodySchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
@@ -136,6 +147,19 @@ export function registerProjectRoutes(
     const changeSets = await changeSetsOf(params.data.id);
     if (changeSets === null) return projectNotFound(reply);
     return { changeSets: changeSets.reverse() };
+  });
+
+  // The ops from `from` on with their inverses: what the editor rebuilds past documents from.
+  app.get('/projects/:id/oplog', async (request, reply) => {
+    const params = projectIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const query = opLogQuerySchema.safeParse(request.query);
+    if (!query.success) return badRequest(reply, query.error);
+    const found = await repository.listOpsFrom(params.data.id, query.data.from);
+    if (found === null) return projectNotFound(reply);
+    const count = found.entries.length;
+    if (count > MAX_OPLOG_ROWS) return reply.code(413).send({ error: 'OPLOG_TOO_LONG', count });
+    return found;
   });
 
   // Closes the newest change set if it is still open; otherwise writes nothing.

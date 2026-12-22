@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { BODY_LIMIT_BYTES, buildApp } from '../app';
 import { InMemoryProjectRepository } from './memory-repository';
-import { MAX_BATCH_OPS } from './routes';
+import { MAX_BATCH_OPS, MAX_OPLOG_ROWS } from './routes';
 
 const token = (name: string): Op => ({
   t: 'setToken',
@@ -210,6 +210,7 @@ describe('project routes (in-memory)', () => {
         getProject: () => Promise.reject(new Error('boom')),
         appendOps: () => Promise.reject(new Error('boom')),
         listOpLog: () => Promise.reject(new Error('boom')),
+        listOpsFrom: () => Promise.reject(new Error('boom')),
         listCloses: () => Promise.reject(new Error('boom')),
         addClose: () => Promise.reject(new Error('boom')),
         close: () => Promise.resolve(),
@@ -225,6 +226,73 @@ describe('project routes (in-memory)', () => {
     expect(res.json()).toEqual({ error: 'INTERNAL_ERROR' });
     expect(sets.statusCode).toBe(500);
     expect(sets.json()).toEqual({ error: 'INTERNAL_ERROR' });
+  });
+});
+
+describe('GET /projects/:id/oplog (in-memory)', () => {
+  let app: FastifyInstance;
+  let repository: InMemoryProjectRepository;
+  let projectId: string;
+
+  beforeEach(async () => {
+    repository = new InMemoryProjectRepository();
+    app = buildApp({ repository });
+    projectId = (await repository.createProject('Site')).id;
+  });
+
+  afterEach(async () => {
+    await app.close();
+  });
+
+  const read = (query: string, id = projectId) =>
+    app.inject({ method: 'GET', url: `/projects/${id}/oplog${query}` });
+  const append = (baseVersion: number, names: string[]) =>
+    repository.appendOps(projectId, {
+      baseVersion,
+      clientId: 'c',
+      batchId: randomUUID(),
+      ops: names.map(token),
+      inverses: names.map(untoken),
+    });
+
+  it('answers every op from `from` on with its inverse, and none past the head', async () => {
+    await append(0, ['a', 'b']);
+    expect((await read('?from=1')).json()).toEqual({
+      headSeq: 2,
+      entries: [
+        { seq: 1, op: token('a'), inverse: untoken('a') },
+        { seq: 2, op: token('b'), inverse: untoken('b') },
+      ],
+    });
+    const past = await read('?from=3');
+    expect(past.statusCode).toBe(200);
+    expect(past.json()).toEqual({ headSeq: 2, entries: [] });
+  });
+
+  it.each(['', '?from=0', '?from=-1', '?from=1.5', '?from=x', '?from=9007199254740993', '?from='])(
+    'oplog%s → 400 INVALID_REQUEST',
+    async (query) => {
+      const res = await read(query);
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: 'INVALID_REQUEST', issues: [{ path: 'from' }] });
+    },
+  );
+
+  it('an unknown project → 404 PROJECT_NOT_FOUND', async () => {
+    const res = await read('?from=1', randomUUID());
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toEqual({ error: 'PROJECT_NOT_FOUND' });
+  });
+
+  it(`answers ${MAX_OPLOG_ROWS} rows, and 413 with the count for one more`, async () => {
+    const names = Array.from({ length: MAX_OPLOG_ROWS + 1 }, () => 'a');
+    expect(await append(0, names)).toMatchObject({ ok: true });
+    const over = await read('?from=1');
+    expect(over.statusCode).toBe(413);
+    expect(over.json()).toEqual({ error: 'OPLOG_TOO_LONG', count: MAX_OPLOG_ROWS + 1 });
+    const full = await read('?from=2');
+    expect(full.statusCode).toBe(200);
+    expect(full.json<{ entries: unknown[] }>().entries).toHaveLength(MAX_OPLOG_ROWS);
   });
 });
 

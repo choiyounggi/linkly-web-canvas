@@ -52,6 +52,14 @@ export type AppendResult =
   | { ok: false; error: 'BATCH_ID_REUSED' }
   | { ok: false; error: 'INVALID_OP'; code: OpErrorCode };
 
+/** Part of a project's op log, read together with the version it ends at. */
+export interface OpsFrom {
+  /** Seq of the project's last op; 0 for a new project. */
+  headSeq: number;
+  /** `inverse` undoes `op` alone, as it was sent. */
+  entries: { seq: number; op: Op; inverse: Op }[];
+}
+
 /** Routes only know this interface; Postgres and in-memory stores both implement it. */
 export interface ProjectRepository {
   createProject(name: string): Promise<ProjectSummary>;
@@ -66,6 +74,8 @@ export interface ProjectRepository {
   appendOps(id: string, batch: OpBatch): Promise<AppendResult>;
   /** Every stored op in seq order, as groupChangeSets reads it; null for an unknown project. */
   listOpLog(id: string): Promise<OpLogEntry[] | null>;
+  /** The stored ops with seq ≥ fromSeq and their inverses, in seq order; null for an unknown project. */
+  listOpsFrom(id: string, fromSeq: number): Promise<OpsFrom | null>;
   /** Seqs after which the open change set was closed, ascending; null for an unknown project. */
   listCloses(id: string): Promise<number[] | null>;
   /** Records a close after `afterSeq`; false (nothing written) when it exists or the project does not. */
