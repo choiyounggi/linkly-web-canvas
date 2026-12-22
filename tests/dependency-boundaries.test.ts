@@ -312,7 +312,7 @@ describe('dependency boundaries on generated pnpm workspaces (@linkly/x + worksp
 
   it('generates a fail case for every table row, none of them empty', () => {
     expect(ROW_CASES.map((c) => c.from)).toEqual([...PACKAGES, ...APPS]);
-    expect(ROW_CASES.length).toBe(12);
+    expect(ROW_CASES.length).toBe(13);
     for (const { forbidden } of ROW_CASES) expect(forbidden.length).toBeGreaterThan(0);
   });
 

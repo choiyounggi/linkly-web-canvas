@@ -14,6 +14,7 @@ const PACKAGE_ALLOWED = {
   importer: ['ir', 'registry'],
   'pack-builder': ['registry'],
   'pack-mui': ['registry'],
+  'pack-shadcn': ['registry'],
   'ui-kit': ['registry'],
 };
 const PACKAGES = Object.keys(PACKAGE_ALLOWED);

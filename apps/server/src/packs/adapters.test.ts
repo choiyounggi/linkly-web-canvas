@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DiskPackStorage } from '@linkly/pack-builder';
 import { MUI_VERSION, muiAdapter } from '@linkly/pack-mui';
+import { shadcnAdapter } from '@linkly/pack-shadcn';
 import type { PackAdapter } from '@linkly/registry';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -45,14 +46,16 @@ const queue: PackBuildQueue = {
 };
 
 describe('PACK_ADAPTERS', () => {
-  it('holds the MUI adapter under its id, and every adapter passes the check', () => {
-    expect([...PACK_ADAPTERS.keys()]).toEqual(['mui']);
+  it('holds the MUI and shadcn adapters under their ids, and every adapter passes the check', () => {
+    expect([...PACK_ADAPTERS.keys()]).toEqual(['mui', 'shadcn']);
     expect(PACK_ADAPTERS.get('mui')).toBe(muiAdapter);
+    expect(PACK_ADAPTERS.get('shadcn')).toBe(shadcnAdapter);
     expect(() => assertPackAdapters(PACK_ADAPTERS)).not.toThrow();
   });
 
-  it('labels mui as MUI and any other adapter by its id', () => {
+  it('labels mui as MUI, shadcn as shadcn/ui and any other adapter by its id', () => {
     expect(ADAPTER_LABELS['mui']).toBe('MUI');
+    expect(adapterLabel('shadcn')).toBe('shadcn/ui');
     expect(adapterLabel('mui')).toBe('MUI');
     expect(adapterLabel('@demo/ui')).toBe('@demo/ui');
     // Not a key of Object.prototype either.
@@ -95,7 +98,7 @@ describe('GET /packs/adapters', () => {
     app = undefined;
   });
 
-  it('lists the built-in MUI adapter with builds disabled (no queue)', async () => {
+  it('lists the built-in adapters with builds disabled (no queue)', async () => {
     app = buildApp({ packStorage: storage });
     const res = await app.inject({ method: 'GET', url: '/packs/adapters' });
     expect(res.statusCode).toBe(200);
@@ -107,6 +110,13 @@ describe('GET /packs/adapters', () => {
           version: MUI_VERSION,
           components: 10,
           label: 'MUI',
+        },
+        {
+          id: 'shadcn',
+          adapterVersion: '0.1.0',
+          version: '1.0.0',
+          components: 10,
+          label: 'shadcn/ui',
         },
       ],
     });

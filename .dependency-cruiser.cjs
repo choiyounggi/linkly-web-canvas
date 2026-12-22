@@ -167,7 +167,7 @@ module.exports = {
     // exclude is anchored: an unanchored `dist/` would also drop every npm
     // package whose entry file lives in its own dist/ folder.
     doNotFollow: { path: '(^|/)node_modules/' },
-    exclude: { path: '^(fixtures/|(packages|apps)/[^/]+/dist/)' },
+    exclude: { path: '^(fixtures/|packages/pack-shadcn/snapshot/|(packages|apps)/[^/]+/dist/)' },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {
       exportsFields: ['exports'],
