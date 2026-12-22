@@ -191,3 +191,9 @@ export function inlinePort(handle: (request: CodegenRequest) => Promise<CodegenR
 
 /** The editor's one generator Worker, started on the first request. */
 export const defaultCodegenClient: CodegenClient = createCodegenClient(workerPort);
+
+/**
+ * The 기록 tab's own Worker, started when a change set is first opened: on the
+ * code tab's client, each one's requests would drop the other's.
+ */
+export const historyCodegenClient: CodegenClient = createCodegenClient(workerPort);

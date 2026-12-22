@@ -1,21 +1,19 @@
 // The 변경 묶음 section of the 기록 tab: the project's change sets from the
-// server, newest first, and a button that closes the open one.
+// server, newest first under their dates, and a button that closes the open
+// one. Pressing a set shows its detail in place of the list.
 import type { ChangeSet } from '@linkly/ir';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { historyCodegenClient, type CodegenClient } from '../codeview/codegenClient';
 import { ChangeSetRequestError, usePersistenceState, type Persistence } from '../persistence';
+import { ChangeSetDetail } from './ChangeSetDetail';
+import { IMPACT_LABELS } from './changeSetHistory';
 import styles from './ChangeSets.module.css';
+import { dayText, sameDay, timeText } from './changeSetTime';
 
 /** Quiet time after a save before the list is read again. */
 export const CHANGE_SETS_RELOAD_MS = 1000;
 /** Shown when 묶음 닫기 found edits it could not save; nothing is closed then. */
 export const SAVE_NOT_DONE = '저장이 끝나지 않아 묶음을 닫지 못했습니다';
-
-const IMPACT_LABELS = [
-  ['nodes', '노드'],
-  ['components', '컴포넌트'],
-  ['tokens', '토큰'],
-  ['packs', '팩'],
-] as const;
 
 /** "노드 3 · 토큰 1": only the kinds the set touched. */
 export function impactText(impact: ChangeSet['impact']): string {
@@ -37,16 +35,26 @@ interface Loaded {
 export function ChangeSets({
   persistence,
   visible,
+  codegenClient = historyCodegenClient,
 }: {
   persistence: Persistence;
   /** Read when it becomes true, and after each save while it stays true. */
   visible: boolean;
+  /** Generates the code a set's detail compares. */
+  codegenClient?: CodegenClient;
 }) {
   const serverVersion = usePersistenceState(persistence)?.serverVersion ?? 0;
   const [loaded, setLoaded] = useState<Loaded>({ sets: null, error: null });
   /** saving: waiting for unsaved edits to reach the server; closing: the close request is out. */
   const [closing, setClosing] = useState<'saving' | 'closing' | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
+  /** The set whose detail is shown in place of the list. */
+  const [openSet, setOpenSet] = useState<ChangeSet | null>(null);
+  /** What the last revert left to say. */
+  const [revertNote, setRevertNote] = useState<string | null>(null);
+  const listRef = useRef<HTMLOListElement>(null);
+  /** The set whose row takes focus when the list comes back. */
+  const returnTo = useRef<string | null>(null);
   /** Only the newest read may update the list. */
   const latestRead = useRef(0);
   const opened = useRef(false);
@@ -82,6 +90,35 @@ export function ChangeSets({
     }, CHANGE_SETS_RELOAD_MS);
     return () => clearTimeout(timer);
   }, [visible, serverVersion, load]);
+
+  useEffect(() => {
+    if (openSet !== null || returnTo.current === null) return;
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-set="${returnTo.current}"] > button`)
+      ?.focus();
+    returnTo.current = null;
+  }, [openSet]);
+
+  if (openSet !== null) {
+    const back = () => {
+      returnTo.current = openSet.id;
+      setOpenSet(null);
+    };
+    return (
+      <ChangeSetDetail
+        persistence={persistence}
+        listed={openSet}
+        visible={visible}
+        codegenClient={codegenClient}
+        onBack={back}
+        onReverted={(note) => {
+          setRevertNote(note);
+          back();
+          void load();
+        }}
+      />
+    );
+  }
 
   const newest = loaded.sets?.[0];
   const canClose = newest !== undefined && !newest.closed && closing === null;
@@ -128,6 +165,11 @@ export function ChangeSets({
           {closeError}
         </p>
       )}
+      {revertNote !== null && (
+        <p role="status" className={styles.note} data-testid="revert-note">
+          {revertNote}
+        </p>
+      )}
       {loaded.error !== null ? (
         <div role="alert" className={styles.alert} data-testid="changesets-error">
           <p className={styles.alertText}>변경 묶음을 불러오지 못했습니다({loaded.error})</p>
@@ -144,28 +186,45 @@ export function ChangeSets({
           아직 변경 묶음이 없습니다
         </p>
       ) : (
-        <ol className={styles.list} aria-label="변경 묶음 목록">
-          {loaded.sets.map((set) => {
+        <ol ref={listRef} className={styles.list} aria-label="변경 묶음 목록">
+          {loaded.sets.map((set, index, sets) => {
             const impact = impactText(set.impact);
+            const newer = sets[index - 1];
             return (
-              <li
-                key={set.id}
-                className={styles.row}
-                data-testid="changeset-row"
-                data-kind={set.kind}
-                data-closed={set.closed}
-              >
-                <div className={styles.rowHead}>
-                  <span className={styles.name} title={set.name}>
-                    {set.name}
-                  </span>
-                  {set.kind === 'structural' && <span className={styles.badge}>구조</span>}
-                  {!set.closed && <span className={styles.badgeOpen}>진행 중</span>}
-                </div>
-                <p className={styles.meta}>
-                  op {set.opCount}개{impact === '' ? '' : ` · ${impact}`}
-                </p>
-              </li>
+              <Fragment key={set.id}>
+                {(newer === undefined || !sameDay(newer.startedAt, set.startedAt)) && (
+                  <li className={styles.day} data-testid="changeset-day">
+                    <h3 className={styles.dayTitle}>{dayText(set.startedAt)}</h3>
+                  </li>
+                )}
+                <li
+                  data-testid="changeset-row"
+                  data-set={set.id}
+                  data-kind={set.kind}
+                  data-closed={set.closed}
+                >
+                  <button
+                    type="button"
+                    className={styles.row}
+                    onClick={() => {
+                      setRevertNote(null);
+                      setOpenSet(set);
+                    }}
+                  >
+                    <span className={styles.rowHead}>
+                      <span className={styles.name} title={set.name}>
+                        {set.name}
+                      </span>
+                      {set.kind === 'structural' && <span className={styles.badge}>구조</span>}
+                      {!set.closed && <span className={styles.badgeOpen}>진행 중</span>}
+                    </span>
+                    <span className={styles.meta}>
+                      {timeText(set.startedAt)} · op {set.opCount}개
+                      {impact === '' ? '' : ` · ${impact}`}
+                    </span>
+                  </button>
+                </li>
+              </Fragment>
             );
           })}
         </ol>

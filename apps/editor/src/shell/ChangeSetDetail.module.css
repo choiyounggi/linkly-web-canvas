@@ -1,0 +1,101 @@
+/* One change set, in place of the list in the 기록 tab. */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-4);
+}
+
+.back {
+  align-self: flex-start;
+}
+
+.name {
+  margin: 0;
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-muted);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.note {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+/* The same red as the alerts of the list. */
+.failure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid #b42318;
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-sm);
+  color: #b42318;
+  overflow-wrap: anywhere;
+}
+
+.targets {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+
+.target {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.kind {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.targetName {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A later set in the revert dialog, and what it shares with the one being reverted. */
+.conflict {
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.conflictName {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* A dialog button while the revert is running. */
+.waitable[aria-disabled='true'] {
+  border-color: var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}

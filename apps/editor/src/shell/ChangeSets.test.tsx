@@ -13,6 +13,7 @@ import { staticPaletteSource } from '../palette/paletteSource';
 import { createEditorStore, EditorStoreProvider } from '../store';
 import { smallDocument } from '../store/testDocument';
 import { ChangeSets, CHANGE_SETS_RELOAD_MS, impactText, SAVE_NOT_DONE } from './ChangeSets';
+import { timeText } from './changeSetTime';
 import { LeftPanel } from './LeftPanel';
 
 const PROJECT = '3f1c2a4e-8b7d-4c1e-9a2b-1234567890ab';
@@ -118,15 +119,37 @@ describe('ChangeSets', () => {
     render(<ChangeSets persistence={fake.persistence} visible />);
     await screen.findByRole('list', { name: '변경 묶음 목록' });
 
+    const time = timeText(0);
     expect(rows().map((row) => row.textContent)).toEqual([
-      '스타일 외 1개진행 중op 2개 · 노드 3',
-      '토큰 수정구조op 1개 · 컴포넌트 1 · 토큰 1 · 팩 1',
+      `스타일 외 1개진행 중${time} · op 2개 · 노드 3`,
+      `토큰 수정구조${time} · op 1개 · 컴포넌트 1 · 토큰 1 · 팩 1`,
     ]);
     expect(rows().map((row) => [row.dataset['kind'], row.dataset['closed']])).toEqual([
       ['edit', 'false'],
       ['structural', 'true'],
     ]);
     expect(closeButton().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('puts a date above the first set of each day, also a year apart', async () => {
+    const at = (year: number, day: number, hour: number) =>
+      new Date(year, 11, day, hour, 5).getTime();
+    const starts = [at(2026, 22, 9), at(2026, 22, 0), at(2026, 21, 23), at(2025, 21, 23)];
+    const fake = fakePersistence();
+    fake.lists.push(
+      starts.map((startedAt, i) => changeSet({ id: String(9 - i), name: `묶음${i}`, startedAt })),
+    );
+    render(<ChangeSets persistence={fake.persistence} visible />);
+    const list = await screen.findByRole('list', { name: '변경 묶음 목록' });
+    expect([...list.children].map((item) => item.textContent)).toEqual([
+      '12월 22일',
+      '묶음009:05 · op 1개',
+      '묶음100:05 · op 1개',
+      '12월 21일',
+      '묶음223:05 · op 1개',
+      '12월 21일',
+      '묶음323:05 · op 1개',
+    ]);
   });
 
   it('closes the open set, then reads the list again', async () => {
