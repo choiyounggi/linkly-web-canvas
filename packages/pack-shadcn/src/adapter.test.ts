@@ -109,7 +109,7 @@ describe('the 10 manifests', () => {
           options += 1;
           expect(table, `${m.name}.${key}`).toMatch(new RegExp(`^ {8}${option}:`, 'm'));
         }
-        // codegen leaves a default out, so it must be shadcn's own.
+        // A node without the prop is drawn with shadcn's own default.
         expect(source).toContain(`${key} = "${spec.default}"`);
       }
     }

@@ -941,6 +941,29 @@ describe('loadPacks', () => {
     expect(JSON.parse(theme!)).toEqual({ made: { primary: '#00ff00' } });
   });
 
+  it('keeps the pack variables at the token values: on load, on a token change, on unload', async () => {
+    const { send, ofType } = setup({ packs: { importCode } });
+    const vars = () =>
+      document.head.querySelector('style[data-lc-pack-vars="alpha"]')?.textContent ?? null;
+    loadDoc(send);
+    const files = await alphaFiles();
+    const cssVars = { '--alpha': { token: 'color.primary', type: 'color' } };
+    send({ type: 'loadPacks', packs: [{ ...files, data: { ...alphaData, cssVars } }] });
+    await answered(ofType, 1);
+    expect(vars()).toContain('--alpha: #ff0000;');
+    send({
+      type: 'applyOps',
+      ops: [{ t: 'setToken', name: 'color.primary', value: { type: 'color', value: '#00ff00' } }],
+      docVersion: 1,
+    });
+    expect(vars()).toContain('--alpha: #00ff00;');
+    loadDoc(send, { 'color.primary': { type: 'color', value: '#0000ff' } });
+    expect(vars()).toContain('--alpha: #0000ff;');
+    send({ type: 'loadPacks', packs: [] });
+    await answered(ofType, 2);
+    expect(vars()).toBeNull();
+  });
+
   it('draws the Provider without a theme when it cannot be built, reporting it once', async () => {
     const { send, ofType, container } = setup({ packs: { importCode } });
     // A number token where the theme takes a color: buildTheme throws.

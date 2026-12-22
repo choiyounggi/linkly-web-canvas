@@ -22,7 +22,32 @@
         "wrap": false
       },
       "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
-      "children": ["n_kit_button", "n_grid", "n_mui_button", "n_mui_email", "n_mui_card"]
+      "children": [
+        "n_kit_button",
+        "n_grid",
+        "n_mui_button",
+        "n_mui_email",
+        "n_mui_card",
+        "n_dialog"
+      ]
+    },
+    "n_dialog": {
+      "id": "n_dialog",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Dialog" },
+      "props": { "open": true, "title": "shadcn 대화 상자" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": ["n_dialog_text"]
+    },
+    "n_dialog_text": {
+      "id": "n_dialog_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "shadcn 대화 상자 안의 ui-kit 텍스트" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
     },
     "n_kit_button": {
       "id": "n_kit_button",
@@ -103,6 +128,11 @@
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
     },
     "project": {
+      "version": "1.0.0",
+      "adapter": "0.1.0",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "shadcn": {
       "version": "1.0.0",
       "adapter": "0.1.0",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000"

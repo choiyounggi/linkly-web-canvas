@@ -58,6 +58,7 @@ export interface LoadedPack {
   ref: PackRef;
   providers: readonly LoadedProvider[];
   theme?: ThemeSpec;
+  cssVars?: NonNullable<ComponentPack['cssVars']>;
   /** `theme.factory`'s export; absent when the pack has none. */
   factory?: (theme: Record<string, unknown>) => unknown;
 }
@@ -243,6 +244,7 @@ export function createPackLoader({
         ref,
         providers,
         ...(pack.theme !== undefined && { theme: pack.theme }),
+        ...(pack.cssVars !== undefined && { cssVars: pack.cssVars }),
         ...(factory !== undefined && { factory }),
       },
       style,

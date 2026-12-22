@@ -15,6 +15,7 @@ export const FIXTURES = [
   'variants',
   'mixed',
   'vendor',
+  'shadcn',
 ] as const;
 
 /**
@@ -25,6 +26,7 @@ export const FIXTURES = [
 export const COMPARE_SKIPPED: Readonly<Record<string, string>> = {
   mixed: 'packs',
   vendor: 'packs',
+  shadcn: 'packs',
 };
 
 /** Whether fixture `name` is compared with the canvas (see COMPARE_SKIPPED). */

@@ -1,0 +1,188 @@
+{
+  "schemaVersion": 1,
+  "pages": {
+    "page_shadcn": {
+      "id": "page_shadcn",
+      "name": "Shadcn",
+      "route": "/",
+      "root": "n_root"
+    }
+  },
+  "nodes": {
+    "n_root": {
+      "id": "n_root",
+      "kind": "frame",
+      "props": {},
+      "layout": {
+        "mode": "stack",
+        "direction": "column",
+        "gap": 16,
+        "align": "start",
+        "justify": "start",
+        "wrap": false
+      },
+      "style": { "paddingTop": 32, "paddingRight": 32, "paddingBottom": 32, "paddingLeft": 32 },
+      "children": [
+        "n_button",
+        "n_input",
+        "n_select",
+        "n_checkbox",
+        "n_switch",
+        "n_card",
+        "n_table",
+        "n_dialog",
+        "n_tabs",
+        "n_badge"
+      ]
+    },
+    "n_button": {
+      "id": "n_button",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Button" },
+      "props": { "children": "저장", "variant": "default", "size": "default" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onClick": "onSave" },
+      "children": []
+    },
+    "n_input": {
+      "id": "n_input",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Input" },
+      "props": { "placeholder": "jane@example.com" },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "events": { "onChange": "onEmailChange" },
+      "children": []
+    },
+    "n_select": {
+      "id": "n_select",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Select" },
+      "props": {
+        "label": "역할",
+        "options": [
+          { "label": "관리자", "value": "admin" },
+          { "label": "멤버", "value": "member" }
+        ],
+        "value": "admin"
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 240 },
+      "events": { "onChange": "onRoleChange" },
+      "children": []
+    },
+    "n_checkbox": {
+      "id": "n_checkbox",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Checkbox" },
+      "props": { "checked": true },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onCheckedChange": "onAgreeChange" },
+      "children": []
+    },
+    "n_switch": {
+      "id": "n_switch",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Switch" },
+      "props": { "checked": true },
+      "layout": { "mode": "none" },
+      "style": {},
+      "events": { "onCheckedChange": "onNotifyChange" },
+      "children": []
+    },
+    "n_card": {
+      "id": "n_card",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Card" },
+      "props": {},
+      "layout": { "mode": "none" },
+      "style": { "width": 320 },
+      "children": ["n_card_text"]
+    },
+    "n_card_text": {
+      "id": "n_card_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "카드 내용" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_table": {
+      "id": "n_table",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Table" },
+      "props": {
+        "columns": [
+          { "key": "name", "header": "이름" },
+          { "key": "role", "header": "역할" }
+        ],
+        "rows": [
+          { "name": "Jane Doe", "role": "관리자" },
+          { "name": "John Roe", "role": "멤버" }
+        ],
+        "emptyText": "사용자가 없습니다"
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 480 },
+      "children": []
+    },
+    "n_dialog": {
+      "id": "n_dialog",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Dialog" },
+      "props": { "open": true, "title": "확인" },
+      "layout": { "mode": "none" },
+      "style": { "width": 400 },
+      "children": ["n_dialog_text"]
+    },
+    "n_dialog_text": {
+      "id": "n_dialog_text",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "@linkly/ui-kit", "name": "Text" },
+      "props": { "text": "정말 지울까요?" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    },
+    "n_tabs": {
+      "id": "n_tabs",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Tabs" },
+      "props": {
+        "items": [
+          { "label": "개요", "value": "overview" },
+          { "label": "설정", "value": "settings" }
+        ],
+        "value": "overview"
+      },
+      "layout": { "mode": "none" },
+      "style": { "width": 480 },
+      "events": { "onChange": "onTabChange" },
+      "children": []
+    },
+    "n_badge": {
+      "id": "n_badge",
+      "kind": "instance",
+      "component": { "source": "pack", "pack": "shadcn", "name": "Badge" },
+      "props": { "children": "새 글", "variant": "secondary" },
+      "layout": { "mode": "none" },
+      "style": {},
+      "children": []
+    }
+  },
+  "components": {},
+  "tokens": {
+    "color.primary": { "type": "color", "value": "#3366ff" },
+    "radius.md": { "type": "number", "value": 8, "unit": "px" }
+  },
+  "packs": {
+    "shadcn": {
+      "version": "1.0.0",
+      "adapter": "0.1.0",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  }
+}
