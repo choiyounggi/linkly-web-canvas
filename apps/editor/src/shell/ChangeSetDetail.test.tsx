@@ -8,12 +8,17 @@ import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
 import type { CodegenClient } from '../codeview/codegenClient';
 import type { CodeFile } from '../codeview/protocol';
 import { EditorStoreProvider } from '../store';
-import { frame, text } from '../store/testDocument';
+import { frame, smallDocument, text } from '../store/testDocument';
 import { ChangeSets } from './ChangeSets';
 import { DETAIL_RELOAD_MS } from './ChangeSetDetail';
-import { CHANGED_ELSEWHERE, NOTHING_REVERTED } from './changeSetHistory';
+import {
+  CHANGED_ELSEWHERE,
+  loadChangeSet,
+  NOTHING_REVERTED,
+  revertChangeSet,
+} from './changeSetHistory';
 import { dayText, timeText } from './changeSetTime';
-import { EditingAllowedContext } from './editingAllowed';
+import { EditingAllowedContext, VIEWING_BLOCKED } from './editingAllowed';
 import { historyProject } from './testHistoryServer';
 
 const style = (id: string, patch: Record<string, number>): Op => ({ t: 'setStyle', id, patch });
@@ -349,6 +354,71 @@ describe('이 묶음 되돌리기', () => {
     await user.click(await screen.findByRole('button', { name: '그래도 되돌리기' }));
     expect((await screen.findByTestId('revert-note')).textContent).toBe(NOTHING_REVERTED);
     expect(names()).toEqual(['지움', '하나']);
+  });
+
+  it('is off with 묶음 닫기 while a past version is shown; the set still compares the edited document', async () => {
+    const { open, user, store, server, persistence } = await setup(
+      [['하나', style('b', { width: 1 })]],
+      { closed: false },
+    );
+    const old = { ...smallDocument(), nodes: { root: frame('root') } };
+    act(() => void store.getState().enterVersion({ id: 'v', name: 'v1', seq: 0 }, old));
+    server.requests.length = 0;
+    const close = screen.getByRole('button', { name: '묶음 닫기' });
+    expect(close.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('changesets-blocked').textContent).toBe(VIEWING_BLOCKED);
+    await user.click(close);
+    expect(server.requests).toEqual([]);
+
+    const detail = await open('하나');
+    const files = await within(detail).findAllByTestId('project-diff-file');
+    expect(files.map((f) => f.dataset['path'])).toEqual(['b.json']);
+    expect(within(detail).getByTestId('impact-target').textContent).toBe('노드 Stack');
+    expect(revertButton().getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByTestId('revert-blocked').textContent).toBe(VIEWING_BLOCKED);
+    await user.click(revertButton());
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Called anyway: refused before it closes a set.
+    const found = await loadChangeSet(persistence, store, 1);
+    if (!found.ok) throw new Error(found.reason);
+    expect(await revertChangeSet(persistence, store, found.loaded)).toEqual({
+      ok: false,
+      reason: VIEWING_BLOCKED,
+    });
+    expect(server.closes).toEqual([]);
+
+    act(() => void store.getState().exitVersion());
+    await ready();
+    expect(screen.queryByTestId('revert-blocked')).toBeNull();
+  });
+
+  it('asks nothing when a version was opened while the set was read again', async () => {
+    const { open, user, store, persistence, dispatch } = await setup([
+      ['하나', style('b', { width: 1 })],
+    ]);
+    await open('하나');
+    await ready();
+    let answer = () => {};
+    const { listOps } = persistence;
+    const reading = vi.spyOn(persistence, 'listOps').mockImplementationOnce(async (from) => {
+      await new Promise<void>((done) => {
+        answer = done;
+      });
+      return listOps(from);
+    });
+    await user.click(revertButton());
+    await waitFor(() => expect(reading).toHaveBeenCalled());
+    // The version has the same nodes, so the revert would apply to it too.
+    const { doc } = store.getState();
+    act(() => void store.getState().enterVersion({ id: 'v', name: 'v1', seq: 1 }, { ...doc }));
+    await act(async () => answer());
+    act(() => void store.getState().exitVersion());
+    // Off while it is read: on again shows that the reading is over.
+    await ready();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 
   it('stays off while the project cannot be edited', async () => {

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CodegenClient } from '../codeview/codegenClient';
 import { ProjectDiff } from '../codeview/ProjectDiff';
 import { usePersistenceState, type Persistence } from '../persistence';
-import { useEditorStore, useEditorStoreApi } from '../store';
+import { editedDoc, useEditorStore, useEditorStoreApi } from '../store';
 import listStyles from './ChangeSets.module.css';
 import styles from './ChangeSetDetail.module.css';
 import {
@@ -18,7 +18,7 @@ import {
   type RevertResult,
 } from './changeSetHistory';
 import { dayText, sameDay, timeText } from './changeSetTime';
-import { useEditingAllowed } from './editingAllowed';
+import { useEditingAllowed, VIEWING_BLOCKED } from './editingAllowed';
 import { ImpactList } from './ImpactList';
 import { RevertDialog } from './RevertDialog';
 
@@ -49,8 +49,9 @@ export function ChangeSetDetail({
   onReverted: (note: string | null) => void;
 }) {
   const editor = useEditorStoreApi();
-  const doc = useEditorStore((state) => state.doc);
-  const editingAllowed = useEditingAllowed();
+  const doc = useEditorStore(editedDoc);
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  const editingAllowed = useEditingAllowed() && !viewing;
   const serverVersion = usePersistenceState(persistence)?.serverVersion ?? 0;
   const [loaded, setLoaded] = useState<LoadedChangeSet | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -113,6 +114,8 @@ export function ChangeSetDetail({
       setRevertError(found.reason);
       return;
     }
+    // A version was opened while this was read: the note under the button says why nothing opens.
+    if (editor.getState().viewing !== null) return;
     const tried = tryRevert(editor.getState().doc, found.loaded);
     if (tried.ok) setAsking({ loaded: found.loaded, alsoRemoved: tried.alsoRemoved });
     else setRevertError(tried.reason);
@@ -178,10 +181,16 @@ export function ChangeSetDetail({
         type="button"
         className={listStyles.button}
         aria-disabled={!canRevert}
+        aria-describedby={viewing ? 'revert-blocked' : undefined}
         onClick={() => void ask()}
       >
         {checking ? '확인하는 중…' : '이 묶음 되돌리기'}
       </button>
+      {viewing && (
+        <p id="revert-blocked" className={styles.note} data-testid="revert-blocked">
+          {VIEWING_BLOCKED}
+        </p>
+      )}
       {asking !== null && (
         <RevertDialog
           loaded={asking.loaded}

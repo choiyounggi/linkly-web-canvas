@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Palette } from '../palette/Palette';
 import { staticPaletteSource } from '../palette/paletteSource';
+import { VIEWING_BLOCKED } from '../shell/editingAllowed';
 import { createEditorStore, EditorStoreProvider, type EditorStore } from '../store';
 import {
   BUILDS_DISABLED_TEXT,
@@ -89,6 +90,21 @@ describe('PackAddPanel in the palette', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByTestId('pack-add-panel')).toBeNull();
     expect(document.activeElement).toBe(toggle);
+  });
+
+  it('starts no build while a past version is shown', async () => {
+    const user = userEvent.setup();
+    const post = vi.fn(() => new Promise<PackFetchResponse>(() => {}));
+    const store = renderPalette(post);
+    act(() => {
+      const { enterVersion, doc } = store.getState();
+      enterVersion({ id: 'v', name: 'v1', seq: 0 }, { ...doc });
+    });
+    const button = within(await openPanel(user)).getByRole('button', { name: '추가' });
+    expect(blocked(button)).toBe(true);
+    expect(button.title).toBe(VIEWING_BLOCKED);
+    await user.click(button);
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('shows 추가됨 (disabled) for a pack the document pins at the listed version and adapter', async () => {

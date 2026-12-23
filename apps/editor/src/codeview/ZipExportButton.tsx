@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import { canvasStore, packDataLoading } from '../canvas/canvasStore';
 import { useEditingAllowed } from '../shell/editingAllowed';
-import { useEditorStoreApi } from '../store';
+import { useEditorStore, useEditorStoreApi } from '../store';
 import type { CodegenClient } from './codegenClient';
 import { errorText } from './errorText';
 import type { CodegenFailure } from './protocol';
@@ -41,7 +41,9 @@ export function ZipExportButton({
   save?: (zip: Uint8Array) => (() => void) | void;
 }) {
   const store = useEditorStoreApi();
-  const editingAllowed = useEditingAllowed();
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  // Editing is also off while a past version is shown, but that one can be exported.
+  const exportable = useEditingAllowed() || viewing;
   // A pinned pack without loaded data (an upgrade on its way) would fail the zip as not pinned.
   const packsLoading = useStore(canvasStore, packDataLoading);
   const [busy, setBusy] = useState(false);
@@ -93,7 +95,7 @@ export function ZipExportButton({
       <button
         type="button"
         className={styles.button}
-        disabled={busy || !editingAllowed || packsLoading}
+        disabled={busy || !exportable || packsLoading}
         title={packsLoading ? PACKS_LOADING_TITLE : undefined}
         onClick={() => void exportZip()}
       >

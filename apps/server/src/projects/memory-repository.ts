@@ -9,12 +9,15 @@ import {
   toLogEntry,
   tryApply,
   type AppendResult,
+  type CreateVersionResult,
+  type GetVersionResult,
   type OpBatch,
   type OpsFrom,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
   type StoredOpRow,
+  type VersionSummary,
 } from './repository';
 
 interface StoredOp {
@@ -40,6 +43,8 @@ interface StoredProject {
   batches: Map<string, number>;
   /** Seqs after which the open change set was closed, ascending. */
   closes: number[];
+  /** In the order they were made; `doc` is JSON text like `snapshot`. */
+  versions: { summary: VersionSummary; doc: string }[];
 }
 
 export interface InMemoryProjectRepositoryOptions {
@@ -76,6 +81,7 @@ export class InMemoryProjectRepository implements ProjectRepository {
       ops: [],
       batches: new Map(),
       closes: [],
+      versions: [],
     });
     return { id, name, version: 0 };
   }
@@ -156,6 +162,34 @@ export class InMemoryProjectRepository implements ProjectRepository {
     if (project === undefined || project.closes.includes(afterSeq)) return false;
     project.closes = [...project.closes, afterSeq].sort((a, b) => a - b);
     return true;
+  }
+
+  async createVersion(id: string, name: string): Promise<CreateVersionResult> {
+    const project = this.projects.get(id);
+    if (project === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
+    if (project.versions.some(({ summary }) => summary.name === name)) {
+      return { ok: false, error: 'DUPLICATE_VERSION_NAME' };
+    }
+    const summary = { id: randomUUID(), name, seq: project.version, createdAt: this.now() };
+    project.versions.push({ summary, doc: JSON.stringify(current(project)) });
+    return { ok: true, version: { ...summary } };
+  }
+
+  async listVersions(id: string): Promise<VersionSummary[] | null> {
+    const project = this.projects.get(id);
+    if (project === undefined) return null;
+    return project.versions.map(({ summary }) => ({ ...summary })).reverse();
+  }
+
+  async getVersion(id: string, versionId: string): Promise<GetVersionResult> {
+    const project = this.projects.get(id);
+    if (project === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
+    const found = project.versions.find(({ summary }) => summary.id === versionId);
+    if (found === undefined) return { ok: false, error: 'VERSION_NOT_FOUND' };
+    return {
+      ok: true,
+      version: { ...found.summary, doc: JSON.parse(found.doc) as CanvasDocument },
+    };
   }
 
   /** Test hook: the version the stored snapshot was taken at. */

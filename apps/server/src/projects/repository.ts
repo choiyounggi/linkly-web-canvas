@@ -60,6 +60,28 @@ export interface OpsFrom {
   entries: { seq: number; op: Op; inverse: Op }[];
 }
 
+/** A named copy of the document, without the document. */
+export interface VersionSummary {
+  id: string;
+  name: string;
+  /** Seq of the last op the version includes; 0 for a project without ops. */
+  seq: number;
+  /** When it was made, in ms. */
+  createdAt: number;
+}
+
+export interface VersionState extends VersionSummary {
+  doc: CanvasDocument;
+}
+
+export type CreateVersionResult =
+  | { ok: true; version: VersionSummary }
+  | { ok: false; error: 'PROJECT_NOT_FOUND' | 'DUPLICATE_VERSION_NAME' };
+
+export type GetVersionResult =
+  | { ok: true; version: VersionState }
+  | { ok: false; error: 'PROJECT_NOT_FOUND' | 'VERSION_NOT_FOUND' };
+
 /** Routes only know this interface; Postgres and in-memory stores both implement it. */
 export interface ProjectRepository {
   createProject(name: string): Promise<ProjectSummary>;
@@ -80,6 +102,11 @@ export interface ProjectRepository {
   listCloses(id: string): Promise<number[] | null>;
   /** Records a close after `afterSeq`; false (nothing written) when it exists or the project does not. */
   addClose(id: string, afterSeq: number): Promise<boolean>;
+  /** Stores the current document whole as version `name` (unique in the project, case matters). */
+  createVersion(id: string, name: string): Promise<CreateVersionResult>;
+  /** The project's versions, newest first; null for an unknown project. */
+  listVersions(id: string): Promise<VersionSummary[] | null>;
+  getVersion(id: string, versionId: string): Promise<GetVersionResult>;
   close(): Promise<void>;
 }
 

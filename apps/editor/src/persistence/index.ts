@@ -2,6 +2,7 @@ export {
   ChangeSetRequestError,
   createPersistence,
   DEBOUNCE_MS,
+  DuplicateVersionNameError,
   MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
   NEW_PROJECT_NAME,
@@ -22,6 +23,7 @@ export {
   type SaveStatus as SaveStatusValue,
   type Timers,
   type UrlAccess,
+  type Version,
 } from './persistence';
 export { warnBeforeUnload } from './beforeUnload';
 export { usePersistenceState } from './usePersistenceState';

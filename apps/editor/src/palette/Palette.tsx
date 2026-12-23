@@ -8,7 +8,7 @@ import { CYCLE_ENTRY_TITLE, wouldContainItself } from '../components/componentMa
 import { getPackAdder } from '../packs/packAdder';
 import { ComponentRegisterDialog } from '../packs/ComponentRegisterDialog';
 import { PackAddPanel, PackUpgradeHost } from '../packs/PackAddPanel';
-import { useEditingAllowed } from '../shell/editingAllowed';
+import { useEditingAllowed, VIEWING_BLOCKED } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useProjectId } from '../shell/projectId';
 import { useEditorStore, useEditorStoreApi } from '../store';
@@ -44,7 +44,7 @@ export interface PaletteDragData {
 function PaletteItem({
   entry,
   actions,
-  blockedReason,
+  blockedReason: ownBlockedReason,
   detail,
   packName,
 }: {
@@ -57,6 +57,8 @@ function PaletteItem({
   /** The pack it comes from, shown small under the name and added to its name: "Button (MUI)". */
   packName?: string | undefined;
 }) {
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  const blockedReason = viewing ? VIEWING_BLOCKED : ownBlockedReason;
   const enabled = (actions?.canCreate(entry.id) ?? false) && blockedReason === undefined;
   const data: PaletteDragData = { entryId: entry.id, name: entry.name };
   const { attributes, listeners, setNodeRef } = useDraggable({
@@ -159,7 +161,8 @@ export const REGISTER_UNAVAILABLE = '프로젝트를 연 뒤 쓸 수 있습니�
 function RegisterButton() {
   const projectId = useProjectId();
   const editingAllowed = useEditingAllowed();
-  const available = projectId !== null && editingAllowed;
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  const available = projectId !== null && editingAllowed && !viewing;
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   // The project reloading or going away closes the dialog for good, not just while it
@@ -173,7 +176,7 @@ function RegisterButton() {
         className={styles.addPackButton}
         aria-haspopup="dialog"
         aria-disabled={!available || undefined}
-        title={available ? undefined : REGISTER_UNAVAILABLE}
+        title={available ? undefined : viewing ? VIEWING_BLOCKED : REGISTER_UNAVAILABLE}
         onClick={() => {
           if (available) setOpen(true);
         }}

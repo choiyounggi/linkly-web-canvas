@@ -14,7 +14,7 @@ import {
 } from '../model/nodeModel';
 import { useSelection } from '../selection/selectionStore';
 import { BREAKPOINTS } from '../shell/breakpoints';
-import { useEditingAllowed } from '../shell/editingAllowed';
+import { useEditingAllowed, VIEWING_BLOCKED } from '../shell/editingAllowed';
 import { EmptyState } from '../shell/EmptyState';
 import { useEditorStore } from '../store';
 import { CommitInput } from './CommitInput';
@@ -92,7 +92,9 @@ function ExtractBar({ selected }: { selected: readonly NodeId[] }) {
   const allowed = useEditingAllowed();
   const reasonId = useId();
   const reason = useEditorStore((state) =>
-    extractBlockReason(state.doc, selected, state.getParent, allowed),
+    state.viewing !== null
+      ? VIEWING_BLOCKED
+      : extractBlockReason(state.doc, selected, state.getParent, allowed),
   );
   return (
     <div className={styles.extractBar}>

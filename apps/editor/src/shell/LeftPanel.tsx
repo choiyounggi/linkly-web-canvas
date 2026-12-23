@@ -17,6 +17,7 @@ import { EmptyState } from './EmptyState';
 import { rovingIndex, togglePanelShortcutLabel } from './keyboard';
 import { readLeftPanelCollapsed, writeLeftPanelCollapsed } from './leftPanelStorage';
 import styles from './LeftPanel.module.css';
+import { Versions } from './Versions';
 
 const TABS = [
   { id: 'tools', label: '도구', abbr: '도' },
@@ -183,7 +184,10 @@ export function LeftPanel({
             ) : tab.id === 'tokens' ? (
               <TokenPanel visible={tab.id === activeTab} />
             ) : persistence !== undefined && hasProject ? (
-              <ChangeSets persistence={persistence} visible={tab.id === activeTab} />
+              <>
+                <Versions persistence={persistence} visible={tab.id === activeTab} />
+                <ChangeSets persistence={persistence} visible={tab.id === activeTab} />
+              </>
             ) : (
               <EmptyState
                 testId="history-empty"

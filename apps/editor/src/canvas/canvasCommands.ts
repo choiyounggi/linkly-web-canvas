@@ -138,7 +138,9 @@ export function createCanvasCommands({
   session = defaultSurfaceSession,
   newId = () => createId('n'),
 }: CanvasCommandDeps): CanvasCommands {
-  const canEdit = () => isEditingAllowed() && canvas.getState().status === 'ready';
+  /** Also read from the store: isEditingAllowed() follows it only after the next render. */
+  const allowed = () => isEditingAllowed() && editor.getState().viewing === null;
+  const canEdit = () => allowed() && canvas.getState().status === 'ready';
   /**
    * canEdit() and no transaction open. A drag keeps one open while it moves:
    * a key or palette op then would land inside it. Not for the drag's own ops.
@@ -223,10 +225,10 @@ export function createCanvasCommands({
   const commands: CanvasCommands = {
     canEdit,
     undo() {
-      if (isEditingAllowed()) editor.getState().undo();
+      if (allowed()) editor.getState().undo();
     },
     redo() {
-      if (isEditingAllowed()) editor.getState().redo();
+      if (allowed()) editor.getState().redo();
     },
     deleteSelection() {
       if (!canKeyEdit()) return;

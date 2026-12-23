@@ -87,7 +87,21 @@ export interface HistoryEntry {
 export type Transaction = HistoryEntry;
 
 export type StoreErrorCode =
-  'TRANSACTION_ACTIVE' | 'NO_TRANSACTION' | 'NOTHING_TO_UNDO' | 'NOTHING_TO_REDO';
+  | 'TRANSACTION_ACTIVE'
+  | 'NO_TRANSACTION'
+  | 'NOTHING_TO_UNDO'
+  | 'NOTHING_TO_REDO'
+  /** A past version is shown (enterVersion): nothing changes the document. */
+  | 'VIEWING_VERSION';
+
+/** The past version shown read-only, and what exitVersion brings back. */
+export interface VersionView {
+  version: { id: string; name: string; seq: number };
+  editing: Pick<
+    EditorState,
+    'doc' | 'surface' | 'interactionState' | 'variantTarget' | 'variantWriteAxis'
+  >;
+}
 
 export type StoreResult = { ok: true } | { ok: false; error: OpError | StoreErrorCode };
 
@@ -122,9 +136,12 @@ export interface DispatchOptions {
 }
 
 export interface EditorState {
+  /** The document shown: the one being edited, or a past version while `viewing`. */
   doc: CanvasDocument;
-  /** +1 every time an op actually changes `doc`; 0 after loadDocument. */
+  /** +1 every time an op actually changes `doc`; 0 after loadDocument, enterVersion and exitVersion. */
   docVersion: number;
+  /** Set while a past version is shown read-only: every op, undo and redo is refused. */
+  viewing: VersionView | null;
   undoStack: readonly HistoryEntry[];
   redoStack: readonly HistoryEntry[];
   transaction: Transaction | null;
@@ -156,8 +173,20 @@ export interface EditorState {
   cancelTransaction: () => StoreResult;
   undo: () => StoreResult;
   redo: () => StoreResult;
-  /** Replaces the document, clears history and any transaction, resets docVersion to 0. */
+  /** Replaces the document, clears history and any transaction, resets docVersion to 0, ends `viewing`. */
   loadDocument: (doc: CanvasDocument) => void;
+  /**
+   * Shows `doc`, a past version, read-only and in its base style. The edited
+   * document, its surface and the history stay as they are until exitVersion;
+   * showing another version meanwhile keeps them too. False (and no change)
+   * during a transaction.
+   */
+  enterVersion: (version: VersionView['version'], doc: CanvasDocument) => boolean;
+  /**
+   * Back to the edited document, its surface and (on desktop) the state or
+   * variant chosen there; false when no version is shown.
+   */
+  exitVersion: () => boolean;
   setBreakpoint: (breakpoint: Breakpoint) => void;
   /**
    * False (and no change) for a state while the breakpoint is not desktop
@@ -189,6 +218,10 @@ export interface CreateEditorStoreOptions {
   /** Receives what an op listener throws. Defaults to console.error. */
   onListenerError?: (error: unknown) => void;
 }
+
+/** The document being edited (the server's, plus unsaved edits), also while a past version is shown. */
+export const editedDoc = (state: Pick<EditorState, 'doc' | 'viewing'>): CanvasDocument =>
+  state.viewing?.editing.doc ?? state.doc;
 
 export const selectCanUndo = (state: EditorState): boolean =>
   state.transaction === null && state.undoStack.length > 0;
@@ -248,6 +281,8 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
      * parent index are updated together with `extra`, and listeners hear
      * about it; on an OpError nothing changes. `extra` gets changed = false
      * when the ops left the doc as it was (then no version bump, no event).
+     * The one way ops reach the doc (dispatch, undo, redo, cancel), so the one
+     * place that refuses them while a past version is shown.
      */
     const apply = (
       ops: readonly Op[],
@@ -255,7 +290,8 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       label: string,
       extra: (inverses: Op[], changed: boolean) => Partial<EditorState>,
     ): StoreResult => {
-      const { doc, docVersion } = get();
+      const { doc, docVersion, viewing } = get();
+      if (viewing !== null) return fail('VIEWING_VERSION');
       let result;
       try {
         result = applyOps(doc, ops);
@@ -291,9 +327,33 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       return ok;
     };
 
+    /**
+     * Shows `doc` in place of the current one, leaving the history alone; in
+     * its base style unless `target` names a state or variant.
+     */
+    const showDocument = (
+      doc: CanvasDocument,
+      surface: Surface,
+      viewing: VersionView | null,
+      target: Partial<VersionView['editing']> = {},
+    ): void => {
+      parentIndex = buildParentIndex(doc);
+      set({
+        doc,
+        docVersion: 0,
+        viewing,
+        surface: surfaceIn(doc, surface),
+        interactionState: null,
+        variantTarget: null,
+        variantWriteAxis: null,
+        ...target,
+      });
+    };
+
     return {
       doc: initialDoc,
       docVersion: 0,
+      viewing: null,
       undoStack: [],
       redoStack: [],
       transaction: null,
@@ -325,6 +385,8 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
       },
 
       beginTransaction: (label) => {
+        // Its ops would all be refused, its cancel too.
+        if (get().viewing !== null) return fail('VIEWING_VERSION');
         if (get().transaction !== null) return fail('TRANSACTION_ACTIVE');
         set({ transaction: { label, ops: [], inverses: [], surface: get().surface } });
         return ok;
@@ -389,9 +451,34 @@ export function createEditorStore(options: CreateEditorStoreOptions = {}): Edito
             undoStack: [],
             redoStack: [],
             transaction: null,
+            viewing: null,
             ...surfaceChange(surfaceIn(doc, get().surface)),
           }),
         );
+      },
+
+      enterVersion: (version, doc) => {
+        const { transaction, viewing, doc: edited, surface } = get();
+        if (transaction !== null) return false;
+        const { interactionState, variantTarget, variantWriteAxis } = get();
+        const editing = viewing?.editing ?? {
+          doc: edited,
+          surface,
+          interactionState,
+          variantTarget,
+          variantWriteAxis,
+        };
+        showDocument(doc, surface, { version, editing });
+        return true;
+      },
+
+      exitVersion: () => {
+        const { viewing, breakpoint } = get();
+        if (viewing === null) return false;
+        const { doc, surface, ...target } = viewing.editing;
+        // States and variants are desktop-only, and the breakpoint may have changed meanwhile.
+        showDocument(doc, surface, null, breakpoint === 'desktop' ? target : {});
+        return true;
       },
 
       setBreakpoint: (breakpoint) => {

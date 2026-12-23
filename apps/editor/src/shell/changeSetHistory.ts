@@ -13,7 +13,8 @@ import {
 } from '@linkly/ir';
 import { nodeLabel } from '../model/nodeModel';
 import { ChangeSetRequestError, type OpLogRow, type Persistence } from '../persistence';
-import type { EditorStore } from '../store';
+import { editedDoc, type EditorStore } from '../store';
+import { VIEWING_BLOCKED } from './editingAllowed';
 
 export const CHANGED_ELSEWHERE = '다른 곳에서 바뀌었습니다. 다시 불러오세요';
 export const HISTORY_NOT_SAVED = '저장이 끝나지 않았습니다. 저장된 뒤 다시 시도하세요';
@@ -185,7 +186,9 @@ export async function loadChangeSet(
     if (!(await persistence.flush())) return fail(HISTORY_NOT_SAVED);
     // Read together, right after the flush: this document is the server's at `version`.
     const version = persistence.getState().serverVersion;
-    const { doc, transaction } = editor.getState();
+    const { transaction } = editor.getState();
+    // Not a past version shown meanwhile: the log leads to the edited document.
+    const doc = editedDoc(editor.getState());
     try {
       const sets = await persistence.listChangeSets();
       const { headSeq, entries } = await persistence.listOps(firstSeq);
@@ -261,6 +264,7 @@ export async function revertChangeSet(
   if (!(await persistence.flush())) return fail(HISTORY_NOT_SAVED);
   /** Why the document is no longer the one the user confirmed, or null. */
   const blocked = (): Failure | null => {
+    if (editor.getState().viewing !== null) return fail(VIEWING_BLOCKED);
     // Inside a transaction the dispatch would become part of that edit.
     if (editor.getState().transaction !== null) return fail(EDIT_IN_PROGRESS);
     const moved =

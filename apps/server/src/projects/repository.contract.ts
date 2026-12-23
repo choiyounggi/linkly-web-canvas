@@ -636,6 +636,149 @@ export function describeRepositoryContract(
       expect(await store.repository.listOpsFrom(randomUUID(), 1)).toBeNull();
     });
 
+    describe('versions', () => {
+      interface Summary {
+        id: string;
+        name: string;
+        seq: number;
+        createdAt: number;
+      }
+      const createVersion = (id: string, name: unknown) =>
+        app.inject({ method: 'POST', url: `/projects/${id}/versions`, payload: { name } });
+      const listVersions = (id: string) =>
+        app.inject({ method: 'GET', url: `/projects/${id}/versions` });
+      const getVersion = (id: string, versionId: string) =>
+        app.inject({ method: 'GET', url: `/projects/${id}/versions/${versionId}` });
+
+      it('stores the document as it is now; later ops change neither it nor its seq', async () => {
+        const { id } = await createProject();
+        await append(id, { baseVersion: 0, ...tokenOps(3) });
+        const atFirst = (await getProject(id)).document;
+
+        const created = await createVersion(id, 'v1');
+        expect(created.statusCode).toBe(201);
+        const first = created.json<Summary>();
+        expect(first).toEqual({
+          id: expect.any(String),
+          name: 'v1',
+          seq: 3,
+          createdAt: expect.any(Number),
+        });
+
+        // Enough ops to rewrite documents.snapshot, which versions must not follow.
+        await append(id, { baseVersion: 3, ...tokenOps(SNAPSHOT_INTERVAL + 1, 10) });
+        expect(await store.snapshotVersionOf(id)).toBe(3 + SNAPSHOT_INTERVAL + 1);
+        const second = (await createVersion(id, 'v2')).json<Summary>();
+        expect(second.seq).toBe(3 + SNAPSHOT_INTERVAL + 1);
+
+        const listed = await listVersions(id);
+        expect(listed.statusCode).toBe(200);
+        expect(listed.json()).toEqual({ versions: [second, first] });
+
+        const read = await getVersion(id, first.id);
+        expect(read.statusCode).toBe(200);
+        expect(read.json()).toEqual({ ...first, doc: atFirst });
+        expect((await getVersion(id, second.id)).json<{ doc: CanvasDocument }>().doc).toEqual(
+          (await getProject(id)).document,
+        );
+      });
+
+      it('keeps the key order of the document, pages and tokens included', async () => {
+        const { id } = await createProject();
+        await append(id, { baseVersion: 0, ...tokenOps(12) });
+        const { document } = await getProject(id);
+        // The names run backwards and differ in length: sorting them either way shows.
+        expect(Object.keys(document.tokens)[0]).toBe('z.12');
+
+        const { id: versionId } = (await createVersion(id, 'order')).json<Summary>();
+        const { doc } = (await getVersion(id, versionId)).json<{ doc: CanvasDocument }>();
+        expect(Object.keys(doc.tokens)).toEqual(Object.keys(document.tokens));
+        expect(JSON.stringify(doc.pages)).toBe(JSON.stringify(document.pages));
+        expect(JSON.stringify(doc)).toBe(JSON.stringify(document));
+      });
+
+      it('makes a version of a project without ops at seq 0', async () => {
+        const { id, doc } = await createProject();
+        expect((await listVersions(id)).json()).toEqual({ versions: [] });
+        const created = (await createVersion(id, '처음')).json<Summary>();
+        expect(created.seq).toBe(0);
+        expect((await getVersion(id, created.id)).json<{ doc: CanvasDocument }>().doc).toEqual(doc);
+      });
+
+      it.each([
+        ['an empty name', ''],
+        ['only spaces', '   '],
+        ['61 characters', 'x'.repeat(61)],
+        ['a NUL character', 'a\u0000b'],
+        ['no name', undefined],
+      ])('refuses %s with 400 and stores nothing', async (_label, name) => {
+        const { id } = await createProject();
+        const res = await createVersion(id, name);
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ error: 'INVALID_REQUEST', issues: [{ path: 'name' }] });
+        expect((await listVersions(id)).json()).toEqual({ versions: [] });
+      });
+
+      it('takes 1 and 60 characters, counted and stored without the spaces around them', async () => {
+        const { id } = await createProject();
+        const long = 'x'.repeat(60);
+        expect((await createVersion(id, `  ${long}  `)).json<Summary>().name).toBe(long);
+        expect((await createVersion(id, 'a')).statusCode).toBe(201);
+      });
+
+      it('refuses a name the project has (409); another case or project may use it', async () => {
+        const { id } = await createProject();
+        const other = await createProject('Other');
+        expect((await createVersion(id, 'Beta')).statusCode).toBe(201);
+        const again = await createVersion(id, ' Beta ');
+        expect(again.statusCode).toBe(409);
+        expect(again.json()).toEqual({ error: 'DUPLICATE_VERSION_NAME' });
+        expect((await createVersion(id, 'beta')).statusCode).toBe(201);
+        expect((await createVersion(other.id, 'Beta')).statusCode).toBe(201);
+        const names = (await listVersions(id)).json<{ versions: Summary[] }>().versions;
+        expect(names.map((version) => version.name)).toEqual(['beta', 'Beta']);
+      });
+
+      it('lets exactly one of two concurrent versions with the same name through', async () => {
+        const { id } = await createProject();
+        const results = await Promise.all([createVersion(id, 'v1'), createVersion(id, 'v1')]);
+        expect(results.map((res) => res.statusCode).sort()).toEqual([201, 409]);
+        expect((await listVersions(id)).json<{ versions: unknown[] }>().versions).toHaveLength(1);
+      });
+
+      it('answers 404 for an unknown project or version, and for another project’s version', async () => {
+        const { id } = await createProject();
+        const other = await createProject('Other');
+        const made = (await createVersion(other.id, 'v1')).json<Summary>();
+        const missing = randomUUID();
+        for (const res of [
+          await createVersion(missing, 'v1'),
+          await listVersions(missing),
+          await getVersion(missing, made.id),
+        ]) {
+          expect(res.statusCode).toBe(404);
+          expect(res.json()).toEqual({ error: 'PROJECT_NOT_FOUND' });
+        }
+        for (const versionId of [randomUUID(), made.id]) {
+          const res = await getVersion(id, versionId);
+          expect(res.statusCode).toBe(404);
+          expect(res.json()).toEqual({ error: 'VERSION_NOT_FOUND' });
+        }
+      });
+
+      it('answers 400 for ids that are not uuids', async () => {
+        const { id } = await createProject();
+        const bad = await getVersion(id, 'v1');
+        expect(bad.statusCode).toBe(400);
+        expect(bad.json()).toMatchObject({
+          error: 'INVALID_REQUEST',
+          issues: [{ path: 'versionId' }],
+        });
+        expect((await createVersion('nope', 'v1')).statusCode).toBe(400);
+        expect((await listVersions('nope')).statusCode).toBe(400);
+      });
+    });
+
     it('lets exactly one of two concurrent batches with the same baseVersion through', async () => {
       const { id } = await createProject();
       for (let round = 0; round < 5; round++) {

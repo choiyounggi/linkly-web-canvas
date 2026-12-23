@@ -18,7 +18,7 @@ import { detachErrorStore, detachInstance } from '../components/componentActions
 import { detachBlockReason } from '../components/componentModel';
 import { isEffectivelyLocked } from '../model/nodeModel';
 import { selectionStore } from '../selection/selectionStore';
-import { useEditingAllowed } from '../shell/editingAllowed';
+import { useEditingAllowed, VIEWING_BLOCKED } from '../shell/editingAllowed';
 import { useEditorStore, useEditorStoreApi } from '../store';
 import { CommitInput } from './CommitInput';
 import { Field, ValueField } from './fields';
@@ -228,7 +228,9 @@ function DetachButton({ node }: { node: CanvasNode }) {
   const allowed = useEditingAllowed();
   const reasonId = useId();
   const reason = useEditorStore((state) =>
-    detachBlockReason(state.doc, node.id, state.getParent, allowed),
+    state.viewing !== null
+      ? VIEWING_BLOCKED
+      : detachBlockReason(state.doc, node.id, state.getParent, allowed),
   );
   // Shared with ⌘⌥B: a failure from either path shows here.
   const failure = useStore(detachErrorStore, (state) => state.errors[node.id]);

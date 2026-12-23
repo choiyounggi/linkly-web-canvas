@@ -10,9 +10,11 @@ import {
 
 const BAD_DIR = fileURLToPath(new URL('../../test-fixtures/migrations-bad', import.meta.url));
 
+const MIGRATIONS = ['001_init.sql', '002_changesets.sql', '003_versions.sql'];
+
 describe('listMigrations', () => {
   it('lists the real migrations in order', async () => {
-    expect(await listMigrations(MIGRATIONS_DIR)).toEqual(['001_init.sql', '002_changesets.sql']);
+    expect(await listMigrations(MIGRATIONS_DIR)).toEqual(MIGRATIONS);
   });
 
   it('skips files that are not NNN_name.sql', async () => {
@@ -38,12 +40,12 @@ describe.skipIf(TEST_DATABASE_URL === undefined)('runMigrations (Postgres)', () 
   });
 
   it('applies each migration once and records it', async () => {
-    expect(await runMigrations(db.pool)).toEqual(['001_init.sql', '002_changesets.sql']);
+    expect(await runMigrations(db.pool)).toEqual(MIGRATIONS);
     expect(await runMigrations(db.pool)).toEqual([]);
     const recorded = await db.pool.query<{ name: string }>(
       'SELECT name FROM schema_migrations ORDER BY name',
     );
-    expect(recorded.rows).toEqual([{ name: '001_init.sql' }, { name: '002_changesets.sql' }]);
+    expect(recorded.rows).toEqual(MIGRATIONS.map((name) => ({ name })));
   });
 
   it('rolls a failing migration back entirely and does not record it', async () => {

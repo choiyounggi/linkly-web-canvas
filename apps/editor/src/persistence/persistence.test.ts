@@ -5,6 +5,7 @@ import { smallDocument } from '../store/testDocument';
 import {
   ChangeSetRequestError,
   createPersistence,
+  DuplicateVersionNameError,
   joinEvents,
   MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
@@ -59,7 +60,7 @@ function fakeServer() {
   const changeSetReplies: (Reply | 'network')[] = [];
 
   const answer = async (request: SentRequest): Promise<Reply> => {
-    if (request.url.includes('/changesets') || request.url.includes('/oplog')) {
+    if (/\/(changesets|oplog|versions)/.test(request.url)) {
       const next = changeSetReplies.shift() ?? { status: 200, body: { changeSets: [] } };
       if (next === 'network') throw new TypeError('Failed to fetch');
       return next;
@@ -962,6 +963,73 @@ describe('change set requests', () => {
       '잘못된 응답',
       '잘못된 응답',
     ]);
+  });
+
+  it('makes, lists and reads versions; a name in use has its own error', async () => {
+    const { server, persistence } = await setup();
+    const version = { id: 'v-1', name: 'v1', seq: 7, createdAt: 5 };
+    server.changeSetReplies.push(
+      { status: 201, body: version },
+      { status: 409, body: { error: 'DUPLICATE_VERSION_NAME' } },
+      { status: 200, body: { versions: [version] } },
+      { status: 200, body: { versions: [] } },
+      { status: 200, body: { ...version, doc: smallDocument() } },
+    );
+    expect(await persistence.createVersion('v1')).toEqual(version);
+    expect(server.requests.at(-1)).toMatchObject({
+      url: `/api/projects/${PROJECT}/versions`,
+      method: 'POST',
+      body: { name: 'v1' },
+    });
+    await expect(persistence.createVersion('v1')).rejects.toBeInstanceOf(DuplicateVersionNameError);
+    expect(await persistence.listVersions()).toEqual([version]);
+    expect(await persistence.listVersions()).toEqual([]);
+    expect(await persistence.getVersionDoc('v-1')).toEqual(smallDocument());
+    expect(server.requests.at(-1)?.url).toBe(`/api/projects/${PROJECT}/versions/v-1`);
+  });
+
+  it('says why a version request failed', async () => {
+    const { server, persistence } = await setup();
+    server.changeSetReplies.push(
+      { status: 500 },
+      { status: 201, body: { id: 'v-1' } },
+      'network',
+      { status: 200, body: {} },
+      { status: 200, body: { versions: [{ id: 1 }] } },
+      { status: 404, body: { error: 'VERSION_NOT_FOUND' } },
+      { status: 200, body: { doc: { nodes: 1 } } },
+    );
+    const { createVersion, listVersions, getVersionDoc } = persistence;
+    const reasons: string[] = [];
+    for (const call of [
+      () => createVersion('a'),
+      () => createVersion('a'),
+      listVersions,
+      listVersions,
+      listVersions,
+      () => getVersionDoc('v'),
+      () => getVersionDoc('v'),
+    ]) {
+      const error = await call().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ChangeSetRequestError);
+      expect(error).not.toBeInstanceOf(DuplicateVersionNameError);
+      reasons.push((error as ChangeSetRequestError).reason);
+    }
+    const bad = '잘못된 응답';
+    expect(reasons).toEqual(['500', bad, '네트워크 오류', bad, bad, '404', bad]);
+  });
+
+  it('refuses a version list whose createdAt is not a number', async () => {
+    const { server, persistence } = await setup();
+    const version = { id: 'v', name: 'n', seq: 1 };
+    server.changeSetReplies.push(
+      { status: 200, body: { versions: [{ ...version, createdAt: 'nope' }] } },
+      { status: 200, body: { versions: [{ ...version, createdAt: 0 }] } },
+    );
+    const error = await persistence.listVersions().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChangeSetRequestError);
+    expect((error as ChangeSetRequestError).reason).toBe('잘못된 응답');
+    expect(await persistence.listVersions()).toEqual([{ ...version, createdAt: 0 }]);
   });
 
   it('parseChangeSets accepts an empty list and refuses other shapes', () => {
