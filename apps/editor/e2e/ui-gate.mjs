@@ -45,6 +45,13 @@ const EXCLUSIVE = [
   [testId('project-diff-loading'), testId('project-diff-file')],
   [testId('project-diff-empty'), testId('project-diff-file')],
   [testId('project-diff-error'), testId('project-diff-file')],
+  // 버전 (T5.3): one state of the list at a time.
+  [testId('versions-empty'), testId('version-row')],
+  [testId('versions-loading'), testId('version-row')],
+  [testId('versions-loading'), testId('versions-empty')],
+  [testId('versions-error'), testId('version-row')],
+  [testId('versions-error'), testId('versions-empty')],
+  [testId('history-empty'), testId('versions')],
   // 팩 업그레이드 (T4.8): the empty notice or the rows, never both; blocked only with a row.
   [testId('pack-upgrade-empty'), testId('pack-upgrade-row')],
   [testId('pack-upgrade-empty'), testId('pack-upgrade-blocked')],
