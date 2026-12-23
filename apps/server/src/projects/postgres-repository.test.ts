@@ -92,6 +92,21 @@ describe.skipIf(TEST_DATABASE_URL === undefined)('Postgres', () => {
       ).toEqual({ ok: false, error: 'BATCH_ID_REUSED' });
     });
 
+    it('deletes the versions with their project', async () => {
+      const repo = new PostgresProjectRepository(db.pool);
+      const gone = await repo.createProject('Gone');
+      const kept = await repo.createProject('Kept');
+      expect((await repo.createVersion(gone.id, 'v1')).ok).toBe(true);
+      expect((await repo.createVersion(kept.id, 'v1')).ok).toBe(true);
+      await db.pool.query('DELETE FROM projects WHERE id = $1', [gone.id]);
+      const left = await db.pool.query<{ project_id: string }>(
+        'SELECT project_id FROM versions WHERE project_id = ANY($1::uuid[])',
+        [[gone.id, kept.id]],
+      );
+      expect(left.rows).toEqual([{ project_id: kept.id }]);
+      expect(await repo.listVersions(gone.id)).toBeNull();
+    });
+
     it('throws for a batchId that is not a uuid (the route rejects it first)', async () => {
       const repo = new PostgresProjectRepository(db.pool);
       const { id } = await repo.createProject('Bad batch');

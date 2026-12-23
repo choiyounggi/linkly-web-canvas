@@ -10,12 +10,15 @@ import {
   toLogEntry,
   tryApply,
   type AppendResult,
+  type CreateVersionResult,
+  type GetVersionResult,
   type OpBatch,
   type OpsFrom,
   type ProjectRepository,
   type ProjectState,
   type ProjectSummary,
   type StoredOpRow,
+  type VersionSummary,
 } from './repository';
 
 interface DocumentRow {
@@ -33,6 +36,20 @@ interface OpRow {
   batch_id: string;
   created_at: Date;
 }
+
+interface VersionRow {
+  id: string;
+  name: string;
+  seq: string;
+  created_at: Date;
+}
+
+const versionSummary = (row: VersionRow): VersionSummary => ({
+  id: row.id,
+  name: row.name,
+  seq: Number(row.seq),
+  createdAt: row.created_at.getTime(),
+});
 
 const OP_ROW_COLUMNS = 'seq, op, inverse, event_id, label, batch_id, created_at';
 
@@ -208,6 +225,56 @@ export class PostgresProjectRepository implements ProjectRepository {
       [id, afterSeq],
     );
     return inserted.rowCount === 1;
+  }
+
+  async createVersion(id: string, name: string): Promise<CreateVersionResult> {
+    return this.transaction(async (client): Promise<CreateVersionResult> => {
+      // The lock keeps the project (and its version) in place until the row is written.
+      const locked = await client.query<DocumentRow>(
+        `SELECT version, snapshot, snapshot_version FROM documents
+          WHERE project_id = $1 FOR UPDATE`,
+        [id],
+      );
+      const row = locked.rows[0];
+      if (row === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
+      const seq = Number(row.version);
+      const doc = await this.documentAt(client, id, row, seq);
+      const inserted = await client.query<VersionRow>(
+        `INSERT INTO versions (id, project_id, name, seq, doc) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (project_id, name) DO NOTHING
+         RETURNING id, name, seq, created_at`,
+        [randomUUID(), id, name, seq, JSON.stringify(doc)],
+      );
+      const created = inserted.rows[0];
+      if (created === undefined) return { ok: false, error: 'DUPLICATE_VERSION_NAME' };
+      return { ok: true, version: versionSummary(created) };
+    });
+  }
+
+  async listVersions(id: string): Promise<VersionSummary[] | null> {
+    // One row of nulls for a project without versions.
+    const found = await this.pool.query<VersionRow | { id: null }>(
+      `SELECT v.id, v.name, v.seq, v.created_at
+         FROM projects p LEFT JOIN versions v ON v.project_id = p.id
+        WHERE p.id = $1
+        ORDER BY v.created_at DESC, v.seq DESC`,
+      [id],
+    );
+    if (found.rows.length === 0) return null;
+    return found.rows.flatMap((row) => (row.id === null ? [] : [versionSummary(row)]));
+  }
+
+  async getVersion(id: string, versionId: string): Promise<GetVersionResult> {
+    const found = await this.pool.query<(VersionRow & { doc: CanvasDocument }) | { id: null }>(
+      `SELECT v.id, v.name, v.seq, v.created_at, v.doc
+         FROM projects p LEFT JOIN versions v ON v.project_id = p.id AND v.id = $2
+        WHERE p.id = $1`,
+      [id, versionId],
+    );
+    const row = found.rows[0];
+    if (row === undefined) return { ok: false, error: 'PROJECT_NOT_FOUND' };
+    if (row.id === null) return { ok: false, error: 'VERSION_NOT_FOUND' };
+    return { ok: true, version: { ...versionSummary(row), doc: row.doc } };
   }
 
   /** Test hook: the version the stored snapshot was taken at. */

@@ -41,6 +41,20 @@ describe('InMemoryProjectRepository', () => {
     });
   });
 
+  it('returns copies of a version, stamped by its clock', async () => {
+    const repo = new InMemoryProjectRepository({ now: () => 42 });
+    const { id } = await repo.createProject('Copy');
+    const created = await repo.createVersion(id, 'v1');
+    if (!created.ok) throw new Error('version not created');
+    expect(created.version.createdAt).toBe(42);
+    const first = await repo.getVersion(id, created.version.id);
+    if (!first.ok) throw new Error('version missing');
+    first.version.name = 'changed';
+    first.version.doc.tokens['injected'] = { type: 'string', value: 'x' };
+    const second = await repo.getVersion(id, created.version.id);
+    expect(second).toMatchObject({ ok: true, version: { name: 'v1', doc: { tokens: {} } } });
+  });
+
   it('has no snapshot version for an unknown id', () => {
     expect(new InMemoryProjectRepository().snapshotVersionOf(randomUUID())).toBeUndefined();
   });

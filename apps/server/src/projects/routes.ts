@@ -8,7 +8,16 @@ export const MAX_BATCH_OPS = 500;
 /** Most op rows one GET /projects/:id/oplog answers with; more is a 413. */
 export const MAX_OPLOG_ROWS = 5000;
 
+/** Longest version name, after trimming. */
+export const VERSION_NAME_MAX = 60;
+
 const projectIdSchema = z.strictObject({ id: z.uuid() });
+
+const versionIdSchema = z.strictObject({ id: z.uuid(), versionId: z.uuid() });
+
+const createVersionBodySchema = z.strictObject({
+  name: z.string().trim().min(1).max(VERSION_NAME_MAX),
+});
 
 const opLogQuerySchema = z.strictObject({
   from: z
@@ -173,5 +182,33 @@ export function registerProjectRoutes(
     // false: a close at this seq was written meanwhile (another request), so this one closed nothing.
     const added = await repository.addClose(params.data.id, last.lastSeq);
     return { closedAfter: added ? last.lastSeq : null };
+  });
+
+  // Names the document as the server has it now.
+  app.post('/projects/:id/versions', async (request, reply) => {
+    const params = projectIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const body = createVersionBodySchema.safeParse(request.body);
+    if (!body.success) return badRequest(reply, body.error);
+    const result = await repository.createVersion(params.data.id, body.data.name);
+    if (result.ok) return reply.code(201).send(result.version);
+    if (result.error === 'PROJECT_NOT_FOUND') return projectNotFound(reply);
+    return reply.code(409).send({ error: result.error });
+  });
+
+  app.get('/projects/:id/versions', async (request, reply) => {
+    const params = projectIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const versions = await repository.listVersions(params.data.id);
+    if (versions === null) return projectNotFound(reply);
+    return { versions };
+  });
+
+  app.get('/projects/:id/versions/:versionId', async (request, reply) => {
+    const params = versionIdSchema.safeParse(request.params);
+    if (!params.success) return badRequest(reply, params.error);
+    const result = await repository.getVersion(params.data.id, params.data.versionId);
+    if (!result.ok) return reply.code(404).send({ error: result.error });
+    return result.version;
   });
 }

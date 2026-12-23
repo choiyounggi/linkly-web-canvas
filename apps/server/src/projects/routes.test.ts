@@ -213,6 +213,9 @@ describe('project routes (in-memory)', () => {
         listOpsFrom: () => Promise.reject(new Error('boom')),
         listCloses: () => Promise.reject(new Error('boom')),
         addClose: () => Promise.reject(new Error('boom')),
+        createVersion: () => Promise.reject(new Error('boom')),
+        listVersions: () => Promise.reject(new Error('boom')),
+        getVersion: () => Promise.reject(new Error('boom')),
         close: () => Promise.resolve(),
       },
     });
