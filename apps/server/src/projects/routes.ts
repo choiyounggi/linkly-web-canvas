@@ -16,7 +16,13 @@ const projectIdSchema = z.strictObject({ id: z.uuid() });
 const versionIdSchema = z.strictObject({ id: z.uuid(), versionId: z.uuid() });
 
 const createVersionBodySchema = z.strictObject({
-  name: z.string().trim().min(1).max(VERSION_NAME_MAX),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .max(VERSION_NAME_MAX)
+    // Postgres text cannot hold it.
+    .refine((name) => !name.includes('\0'), 'must not contain a NUL character'),
 });
 
 const opLogQuerySchema = z.strictObject({

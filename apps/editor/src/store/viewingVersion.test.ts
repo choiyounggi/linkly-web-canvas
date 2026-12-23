@@ -2,7 +2,7 @@
 // place in the store that refuses ops meanwhile.
 import type { CanvasDocument } from '@linkly/ir';
 import { describe, expect, it, vi } from 'vitest';
-import { componentDocument } from '../canvas/componentTestDocument';
+import { componentDocument, variantDocument } from '../canvas/componentTestDocument';
 import { createEditorStore, editedDoc, PAGE_SURFACE } from '.';
 import { frame, smallDocument } from './testDocument';
 
@@ -118,6 +118,37 @@ describe('exitVersion', () => {
     expect(store.getState().surface).toEqual(PAGE_SURFACE);
     store.getState().exitVersion();
     expect(store.getState().surface).toEqual({ kind: 'component', id });
+  });
+
+  it('brings back the chosen variant, also after several versions; a version has none', () => {
+    const doc = variantDocument();
+    const store = createEditorStore({ doc });
+    store.getState().setSurface({ kind: 'component', id: 'cmp_row' });
+    store.getState().setVariantTarget('tone', 'dark');
+    store.getState().setVariantTarget('size', 'lg');
+    store.getState().setVariantWriteAxis('tone');
+    store.getState().enterVersion(V1, doc);
+    expect(store.getState().variantTarget).toBeNull();
+    expect(store.getState().variantWriteAxis).toBeNull();
+    store.getState().setVariantTarget('size', 'sm');
+    store.getState().enterVersion({ id: 'version-2', name: 'v2', seq: 4 }, doc);
+    store.getState().exitVersion();
+    expect(store.getState().variantTarget).toEqual({ tone: 'dark', size: 'lg' });
+    expect(store.getState().variantWriteAxis).toBe('tone');
+  });
+
+  it('brings back the interaction state, but not when the breakpoint left desktop', () => {
+    const { store } = setup();
+    store.getState().setInteractionState('hover');
+    store.getState().enterVersion(V1, oldDocument());
+    expect(store.getState().interactionState).toBeNull();
+    store.getState().exitVersion();
+    expect(store.getState().interactionState).toBe('hover');
+
+    store.getState().enterVersion(V1, oldDocument());
+    store.getState().setBreakpoint('mobile');
+    store.getState().exitVersion();
+    expect(store.getState().interactionState).toBeNull();
   });
 
   it('is false with no version shown, and after a loaded document ended the view', () => {

@@ -1,9 +1,10 @@
 // The 버전 section on the real store and persistence with a server in memory.
 import type { Op } from '@linkly/ir';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { staticPaletteSource } from '../palette/paletteSource';
+import type { Persistence } from '../persistence';
 import { EditorStoreProvider } from '../store';
 import { dayText, timeText } from './changeSetTime';
 import { VIEWING_BLOCKED } from './editingAllowed';
@@ -20,7 +21,7 @@ async function setup(names: string[] = []) {
   for (const name of names) await project.persistence.createVersion(name);
   project.server.requests.length = 0;
   const user = userEvent.setup();
-  render(
+  const { unmount } = render(
     <EditorStoreProvider store={project.store}>
       <VersionBanner />
       <Versions persistence={project.persistence} visible />
@@ -33,7 +34,21 @@ async function setup(names: string[] = []) {
     if (name !== '') await user.type(input(), name);
     await user.click(screen.getByRole('button', { name: '저장' }));
   };
-  return { ...project, user, make };
+  return { ...project, user, make, unmount };
+}
+
+/** Keeps the next getVersionDoc waiting until the returned function is called. */
+function holdVersionDoc(persistence: Persistence): () => void {
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  const { getVersionDoc } = persistence;
+  vi.spyOn(persistence, 'getVersionDoc').mockImplementationOnce(async (id) => {
+    await held;
+    return getVersionDoc(id);
+  });
+  return release;
 }
 
 const makeButton = () => screen.getByRole('button', { name: '버전 만들기' });
@@ -146,6 +161,15 @@ describe('버전 만들기', () => {
     expect(server.requests).toEqual(['GET /versions']);
   });
 
+  it('sends nothing for a name with a NUL character, and says so next to the input', async () => {
+    const { user, server } = await setup();
+    await user.click(makeButton());
+    fireEvent.change(input(), { target: { value: 'a\u0000b' } });
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    expect(screen.getByTestId('version-name-error').textContent).toBe('쓸 수 없는 문자가 있습니다');
+    expect(server.requests).toEqual(['GET /versions']);
+  });
+
   it('takes 60 characters', async () => {
     const { make } = await setup();
     await make('x'.repeat(60));
@@ -169,6 +193,63 @@ describe('보기', () => {
     await user.click(screen.getByRole('button', { name: '편집으로 돌아가기' }));
     expect(store.getState().doc.nodes['label']?.style.width).toBe(200);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'v1 보기' }));
+  });
+
+  it('closes the name form, which 버전 만들기 opens empty again after the return', async () => {
+    const { user, server } = await setup(['v1']);
+    await user.click(makeButton());
+    await user.type(input(), '쓰던 이름');
+    await user.click(screen.getByRole('button', { name: 'v1 보기' }));
+    await screen.findByTestId('version-banner');
+    expect(screen.queryByLabelText('버전 이름')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'v1 보는 중' }));
+
+    await user.click(screen.getByRole('button', { name: '편집으로 돌아가기' }));
+    expect(disabled(makeButton())).toBe(false);
+    await user.click(makeButton());
+    expect(input().value).toBe('');
+    expect(server.requests).not.toContain('POST /versions');
+  });
+
+  it('stays in editing when 편집으로 돌아가기 is pressed while another version is read', async () => {
+    const { store, persistence, user } = await setup(['v1', 'v2']);
+    await user.click(screen.getByRole('button', { name: 'v1 보기' }));
+    await screen.findByTestId('version-banner');
+    const release = holdVersionDoc(persistence);
+    await user.click(screen.getByRole('button', { name: 'v2 보기' }));
+    expect(screen.getByRole('button', { name: 'v2 여는 중…' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: '편집으로 돌아가기' }));
+    // The row is free at once, not only when the answer comes.
+    expect(disabled(screen.getByRole('button', { name: 'v2 보기' }))).toBe(false);
+    await act(async () => release());
+    expect(store.getState().viewing).toBeNull();
+    expect(screen.queryByTestId('version-banner')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('stays in editing when the section is unmounted while a version is read', async () => {
+    const { store, persistence, user, unmount } = await setup(['v1']);
+    const release = holdVersionDoc(persistence);
+    await user.click(screen.getByRole('button', { name: 'v1 보기' }));
+    await waitFor(() => expect(persistence.getVersionDoc).toHaveBeenCalled());
+    unmount();
+    await act(async () => release());
+    expect(store.getState().viewing).toBeNull();
+  });
+
+  it('saves no version while another one is read', async () => {
+    const { persistence, server, user } = await setup(['v1']);
+    const release = holdVersionDoc(persistence);
+    await user.click(screen.getByRole('button', { name: 'v1 보기' }));
+    await user.click(makeButton());
+    await user.type(input(), 'v2');
+    const button = screen.getByRole('button', { name: '저장' });
+    expect(disabled(button)).toBe(true);
+    await user.click(button);
+    expect(server.requests).not.toContain('POST /versions');
+    await act(async () => release());
+    expect(await screen.findByTestId('version-banner')).toBeTruthy();
   });
 
   it('does not enter when the save fails, with its own words', async () => {

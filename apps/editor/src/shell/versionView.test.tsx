@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canvasStore, initialCanvasState } from '../canvas/canvasStore';
 import type { CodegenClient } from '../codeview/codegenClient';
 import { InspectorPanel } from '../inspector/InspectorPanel';
-import type { Version } from '../persistence';
+import type { Persistence, Version } from '../persistence';
 import { selectionStore } from '../selection/selectionStore';
 import { EditorStoreProvider } from '../store';
 import { frame } from '../store/testDocument';
@@ -15,7 +15,12 @@ import { EDIT_IN_PROGRESS } from './changeSetHistory';
 import { VIEWING_BLOCKED } from './editingAllowed';
 import { EditorShell } from './EditorShell';
 import { historyProject } from './testHistoryServer';
-import { closeVersion, openVersion, VERSION_NOT_OPENED_UNSAVED } from './versionView';
+import {
+  cancelOpening,
+  closeVersion,
+  openVersion,
+  VERSION_NOT_OPENED_UNSAVED,
+} from './versionView';
 
 const width = (id: string, value: number): Op => ({
   t: 'setStyle',
@@ -33,6 +38,20 @@ async function setup() {
   const shownWidth = () => project.store.getState().doc.nodes['label']?.style.width;
   const sent = () => project.server.requests.filter((request) => request.startsWith('POST'));
   return { ...project, v1, shownWidth, sent };
+}
+
+/** Keeps the next getVersionDoc waiting until the returned function is called. */
+function holdVersionDoc(persistence: Persistence): () => void {
+  let release = () => {};
+  const held = new Promise<void>((done) => {
+    release = done;
+  });
+  const { getVersionDoc } = persistence;
+  vi.spyOn(persistence, 'getVersionDoc').mockImplementationOnce(async (id) => {
+    await held;
+    return getVersionDoc(id);
+  });
+  return release;
 }
 
 const codegenClient: CodegenClient = {
@@ -117,6 +136,47 @@ describe('openVersion', () => {
       reason: '버전을 열지 못했습니다(404)',
     });
     expect(store.getState().viewing).toBeNull();
+  });
+
+  it.each([
+    ['closing the shown version', closeVersion],
+    ['cancelling', cancelOpening],
+  ])('shows nothing after %s while the version was on its way', async (_label, stop) => {
+    const { store, persistence, v1 } = await setup();
+    const v2 = await persistence.createVersion('v2');
+    await openVersion(persistence, store, v1);
+    const release = holdVersionDoc(persistence);
+    const opened = openVersion(persistence, store, v2);
+    await vi.waitFor(() => expect(persistence.getVersionDoc).toHaveBeenCalled());
+    stop(store);
+    const { doc, viewing } = store.getState();
+    release();
+    expect(await opened).toBe('superseded');
+    expect(store.getState().doc).toBe(doc);
+    expect(store.getState().viewing).toBe(viewing);
+    expect(viewing?.version.name).toBe(stop === closeVersion ? undefined : 'v1');
+  });
+
+  it('shows the version opened last, whichever arrives last', async () => {
+    const { store, persistence, v1 } = await setup();
+    const v2 = await persistence.createVersion('v2');
+    const release = holdVersionDoc(persistence);
+    const first = openVersion(persistence, store, v1);
+    await vi.waitFor(() => expect(persistence.getVersionDoc).toHaveBeenCalled());
+    expect(await openVersion(persistence, store, v2)).toEqual({ ok: true });
+    release();
+    expect(await first).toBe('superseded');
+    expect(store.getState().viewing?.version.name).toBe('v2');
+  });
+
+  it('says nothing about a failure that arrives after it was cancelled', async () => {
+    const { store, persistence, v1 } = await setup();
+    const release = holdVersionDoc(persistence);
+    const opened = openVersion(persistence, store, { ...v1, id: 'gone' });
+    await vi.waitFor(() => expect(persistence.getVersionDoc).toHaveBeenCalled());
+    cancelOpening(store);
+    release();
+    expect(await opened).toBe('superseded');
   });
 
   it('refuses during a drag', async () => {
@@ -264,6 +324,17 @@ describe('while a version is shown', () => {
 });
 
 describe('closeVersion', () => {
+  it('brings the state tab back although another node was selected in the version', async () => {
+    const { store, open } = await setupShell();
+    act(() => void store.getState().setInteractionState('hover'));
+    await open();
+    act(() => selectionStore.getState().select(['a']));
+    expect(store.getState().interactionState).toBeNull();
+    act(() => closeVersion(store));
+    expect(selectionStore.getState().selected).toEqual(['label']);
+    expect(store.getState().interactionState).toBe('hover');
+  });
+
   it('does nothing when no version is shown', async () => {
     const { store } = await setup();
     const doc: CanvasDocument = store.getState().doc;

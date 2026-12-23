@@ -393,6 +393,34 @@ describe('이 묶음 되돌리기', () => {
     expect(screen.queryByTestId('revert-blocked')).toBeNull();
   });
 
+  it('asks nothing when a version was opened while the set was read again', async () => {
+    const { open, user, store, persistence, dispatch } = await setup([
+      ['하나', style('b', { width: 1 })],
+    ]);
+    await open('하나');
+    await ready();
+    let answer = () => {};
+    const { listOps } = persistence;
+    const reading = vi.spyOn(persistence, 'listOps').mockImplementationOnce(async (from) => {
+      await new Promise<void>((done) => {
+        answer = done;
+      });
+      return listOps(from);
+    });
+    await user.click(revertButton());
+    await waitFor(() => expect(reading).toHaveBeenCalled());
+    // The version has the same nodes, so the revert would apply to it too.
+    const { doc } = store.getState();
+    act(() => void store.getState().enterVersion({ id: 'v', name: 'v1', seq: 1 }, { ...doc }));
+    await act(async () => answer());
+    act(() => void store.getState().exitVersion());
+    // Off while it is read: on again shows that the reading is over.
+    await ready();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it('stays off while the project cannot be edited', async () => {
     const { open, user } = await setup([['하나', style('b', { width: 1 })]], { allowed: false });
     await open('하나');

@@ -709,6 +709,7 @@ export function describeRepositoryContract(
         ['an empty name', ''],
         ['only spaces', '   '],
         ['61 characters', 'x'.repeat(61)],
+        ['a NUL character', 'a\u0000b'],
         ['no name', undefined],
       ])('refuses %s with 400 and stores nothing', async (_label, name) => {
         const { id } = await createProject();

@@ -1019,6 +1019,19 @@ describe('change set requests', () => {
     expect(reasons).toEqual(['500', bad, '네트워크 오류', bad, bad, '404', bad]);
   });
 
+  it('refuses a version list whose createdAt is not a number', async () => {
+    const { server, persistence } = await setup();
+    const version = { id: 'v', name: 'n', seq: 1 };
+    server.changeSetReplies.push(
+      { status: 200, body: { versions: [{ ...version, createdAt: 'nope' }] } },
+      { status: 200, body: { versions: [{ ...version, createdAt: 0 }] } },
+    );
+    const error = await persistence.listVersions().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ChangeSetRequestError);
+    expect((error as ChangeSetRequestError).reason).toBe('잘못된 응답');
+    expect(await persistence.listVersions()).toEqual([{ ...version, createdAt: 0 }]);
+  });
+
   it('parseChangeSets accepts an empty list and refuses other shapes', () => {
     expect(parseChangeSets({ changeSets: [] })).toEqual([]);
     expect(parseChangeSets(null)).toBeNull();

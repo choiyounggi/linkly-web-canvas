@@ -8,12 +8,14 @@ import { failureReason } from './changeSetHistory';
 import { dayText, timeText } from './changeSetTime';
 import { VIEWING_BLOCKED } from './editingAllowed';
 import styles from './Versions.module.css';
-import { openVersion } from './versionView';
+import { cancelOpening, openVersion } from './versionView';
 
 export const VERSION_NOT_MADE_UNSAVED = '저장이 끝나지 않아 버전을 만들지 못했습니다';
 /** The server's limit, after trimming. */
 export const VERSION_NAME_MAX = 60;
 export const VERSION_NAME_LENGTH = `1~${VERSION_NAME_MAX}자로 입력하세요`;
+/** For a NUL character, which the server refuses too. */
+export const VERSION_NAME_CHARACTERS = '쓸 수 없는 문자가 있습니다';
 
 export function Versions({
   persistence,
@@ -36,8 +38,8 @@ export function Versions({
   /** Why the last 저장 or 보기 did not go through. */
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  /** The version 보기 is reading. */
-  const [openingId, setOpeningId] = useState<string | null>(null);
+  /** The version 보기 is reading, and the one shown when it was pressed. */
+  const [opening, setOpening] = useState<{ id: string; from: string | null } | null>(null);
   const nameId = useId();
   const nameErrorId = useId();
   const makeRef = useRef<HTMLButtonElement>(null);
@@ -47,6 +49,8 @@ export function Versions({
   const latestRead = useRef(0);
   const formOpen = draft !== null;
   const viewing = viewingId !== null;
+  // 편집으로 돌아가기 meanwhile calls it off (closeVersion).
+  const openingId = opening !== null && opening.from === viewingId ? opening.id : null;
 
   const load = useCallback(async () => {
     const read = ++latestRead.current;
@@ -64,11 +68,14 @@ export function Versions({
     if (visible) void load();
   }, [visible, load]);
 
-  // The input takes focus when the form opens; its button gets it back when it closes.
+  useEffect(() => () => cancelOpening(editor), [editor]);
+
+  // The input takes focus when the form opens; its button gets it back when the form
+  // closes with the focus in it (보기 closes it with the focus on the row).
   const wasOpen = useRef(false);
   useEffect(() => {
     if (formOpen) inputRef.current?.focus();
-    else if (wasOpen.current) makeRef.current?.focus();
+    else if (wasOpen.current && document.activeElement === document.body) makeRef.current?.focus();
     wasOpen.current = formOpen;
   }, [formOpen]);
 
@@ -93,10 +100,14 @@ export function Versions({
 
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (draft === null || saving || viewing) return;
+    if (draft === null || saving || openingId !== null) return;
     const name = draft.trim();
     if (name.length === 0 || name.length > VERSION_NAME_MAX) {
       setNameError(VERSION_NAME_LENGTH);
+      return;
+    }
+    if (name.includes('\0')) {
+      setNameError(VERSION_NAME_CHARACTERS);
       return;
     }
     setNameError(null);
@@ -123,10 +134,14 @@ export function Versions({
   const view = async (version: Version) => {
     if (openingId !== null || saving || version.id === viewingId) return;
     setFailure(null);
-    setOpeningId(version.id);
+    const mine = { id: version.id, from: viewingId };
+    setOpening(mine);
     const opened = await openVersion(persistence, editor, version);
-    setOpeningId(null);
-    if (!opened.ok) setFailure(opened.reason);
+    setOpening((now) => (now === mine ? null : now));
+    if (opened === 'superseded') return;
+    // A version shown has no form: 저장 would name the edited document, not the one shown.
+    if (opened.ok) closeForm();
+    else setFailure(opened.reason);
   };
 
   return (
@@ -195,8 +210,7 @@ export function Versions({
             <button
               type="submit"
               className={listStyles.button}
-              aria-disabled={saving || viewing}
-              title={viewing ? VIEWING_BLOCKED : undefined}
+              aria-disabled={saving || openingId !== null}
             >
               {saving ? '저장 중…' : '저장'}
             </button>
