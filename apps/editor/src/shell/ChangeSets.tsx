@@ -5,10 +5,12 @@ import type { ChangeSet } from '@linkly/ir';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { historyCodegenClient, type CodegenClient } from '../codeview/codegenClient';
 import { ChangeSetRequestError, usePersistenceState, type Persistence } from '../persistence';
+import { useEditorStore } from '../store';
 import { ChangeSetDetail } from './ChangeSetDetail';
 import { IMPACT_LABELS } from './changeSetHistory';
 import styles from './ChangeSets.module.css';
 import { dayText, sameDay, timeText } from './changeSetTime';
+import { VIEWING_BLOCKED } from './editingAllowed';
 
 /** Quiet time after a save before the list is read again. */
 export const CHANGE_SETS_RELOAD_MS = 1000;
@@ -44,6 +46,7 @@ export function ChangeSets({
   codegenClient?: CodegenClient;
 }) {
   const serverVersion = usePersistenceState(persistence)?.serverVersion ?? 0;
+  const viewing = useEditorStore((state) => state.viewing !== null);
   const [loaded, setLoaded] = useState<Loaded>({ sets: null, error: null });
   /** saving: waiting for unsaved edits to reach the server; closing: the close request is out. */
   const [closing, setClosing] = useState<'saving' | 'closing' | null>(null);
@@ -121,7 +124,7 @@ export function ChangeSets({
   }
 
   const newest = loaded.sets?.[0];
-  const canClose = newest !== undefined && !newest.closed && closing === null;
+  const canClose = !viewing && newest !== undefined && !newest.closed && closing === null;
 
   // Edits not yet on the server are saved first, so the set closed is the one the user saw grow.
   const close = async () => {
@@ -154,12 +157,18 @@ export function ChangeSets({
           type="button"
           className={styles.button}
           aria-disabled={!canClose}
+          aria-describedby={viewing ? 'changesets-blocked' : undefined}
           title={canClose ? '진행 중인 묶음을 닫고 다음 편집부터 새 묶음을 시작합니다' : undefined}
           onClick={() => void close()}
         >
           {closing === 'saving' ? '저장 중…' : '묶음 닫기'}
         </button>
       </div>
+      {viewing && (
+        <p id="changesets-blocked" className={styles.note} data-testid="changesets-blocked">
+          {VIEWING_BLOCKED}
+        </p>
+      )}
       {closeError !== null && (
         <p role="alert" className={styles.alert} data-testid="changesets-close-error">
           {closeError}

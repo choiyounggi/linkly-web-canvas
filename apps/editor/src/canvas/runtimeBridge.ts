@@ -416,8 +416,9 @@ export function createRuntimeBridge({
     // A loaded document or a setPack: the runtime's packs follow doc.packs.
     syncPacks();
     if (state.interactionState !== previous.interactionState) syncForce();
-    // loadDocument (open, reload after a conflict) replaces the doc without an op
-    // event and resets docVersion to 0: send the new one whole.
+    // loadDocument (open, reload after a conflict) and showing or leaving a past
+    // version replace the doc without an op event and reset docVersion to 0:
+    // send the new one whole.
     if (state.docVersion === 0 && state.doc !== sentDoc) {
       load();
       syncPreview();

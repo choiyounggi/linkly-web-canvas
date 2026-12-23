@@ -127,9 +127,10 @@ export function createRequestPool(
 }
 
 /**
- * Calls `listener` whenever the editor loads a document (another project, or a
- * reload after a conflict): only loadDocument replaces the doc and leaves
- * docVersion at 0 (every op adds 1). Returns the unsubscribe.
+ * Calls `listener` whenever the editor shows another document (another project,
+ * a reload after a conflict, a past version or the way back from it): only
+ * those replace the doc and leave docVersion at 0 (every op adds 1). Returns
+ * the unsubscribe.
  */
 export const onDocumentReplaced = (editor: EditorStore, listener: () => void): (() => void) =>
   editor.subscribe((state, previous) => {

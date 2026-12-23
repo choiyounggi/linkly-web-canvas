@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import { useStore } from 'zustand';
+import { VIEWING_BLOCKED } from '../shell/editingAllowed';
 import { useEditorStore } from '../store';
 import {
   BUILDS_DISABLED_TEXT,
@@ -30,7 +31,9 @@ function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder
   const status = packRowStatus(adapter.id, packs, building, adapter);
   // An upgrade compares with the pinned version's pack.json: it waits until the canvas has it.
   const waiting = status === 'upgrade' && !dataLoaded;
-  const actionable = status === 'idle' || (status === 'upgrade' && !waiting);
+  // Builds of the past version's packs would pin nothing: it is shown read-only.
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  const actionable = !viewing && (status === 'idle' || (status === 'upgrade' && !waiting));
   const labelId = useId();
   const waitingId = useId();
   return (
@@ -47,6 +50,7 @@ function AdapterRow({ adapter, packAdder }: { adapter: AdapterSummary; packAdder
           aria-describedby={waiting ? `${labelId} ${waitingId}` : labelId}
           aria-busy={status === 'building' || undefined}
           aria-disabled={!actionable || undefined}
+          title={viewing ? VIEWING_BLOCKED : undefined}
           onClick={() => {
             if (!actionable) return;
             if (status === 'idle') void packAdder.add(adapter.id);

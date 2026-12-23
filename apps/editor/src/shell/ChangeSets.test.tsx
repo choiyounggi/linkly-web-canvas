@@ -1,6 +1,7 @@
 import type { ChangeSet, Op } from '@linkly/ir';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ChangeSetRequestError,
@@ -86,6 +87,9 @@ function fakePersistence(initial: Partial<PersistenceState> = {}) {
     listChangeSets,
     closeChangeSet,
     listOps: vi.fn(async () => ({ headSeq: state.serverVersion, entries: [] })),
+    createVersion: () => Promise.reject(new Error('unused')),
+    listVersions: async () => [],
+    getVersionDoc: () => Promise.reject(new Error('unused')),
     dispose: () => {},
   };
   const set = (patch: Partial<PersistenceState>) =>
@@ -104,6 +108,10 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+/** Renders inside an editor store of its own, unless `options` names another wrapper. */
+const render = (ui: ReactNode, options?: { wrapper: typeof EditorStoreProvider }) =>
+  renderBare(ui, { wrapper: EditorStoreProvider, ...options });
 
 const closeButton = () => screen.getByRole('button', { name: '묶음 닫기' });
 const rows = () => screen.queryAllByTestId('changeset-row');

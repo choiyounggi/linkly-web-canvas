@@ -37,6 +37,7 @@ import { installKeymap } from './keymap';
 import { LeftPanel, type LeftPanelHandle } from './LeftPanel';
 import { RightPanel } from './RightPanel';
 import { TopBar } from './TopBar';
+import { VersionBanner } from './VersionBanner';
 import styles from './EditorShell.module.css';
 
 /** Needs an <EditorStoreProvider> above it. */
@@ -57,7 +58,9 @@ export function EditorShell({
   const save = usePersistenceState(persistence);
   const editorStore = useEditorStoreApi();
   const runtimePaletteSource = useRuntimePaletteSource();
-  const editingAllowed = isEditingAllowed(save);
+  const viewing = useEditorStore((state) => state.viewing !== null);
+  // A past version is shown read-only: the same controls go off as while loading.
+  const editingAllowed = isEditingAllowed(save) && !viewing;
   const controller = useCanvasController({
     editor: editorStore,
     canvas: canvasStore,
@@ -163,6 +166,7 @@ export function EditorShell({
               message={save !== null && <SaveMessages state={save} />}
               actions={<ZipExportButton client={codegenClient} />}
             />
+            <VersionBanner />
             <div className={styles.body}>
               <LeftPanel
                 ref={leftPanel}

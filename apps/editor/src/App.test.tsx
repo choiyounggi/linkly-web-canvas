@@ -69,6 +69,9 @@ describe('App with an injected store and persistence', () => {
       listChangeSets: async () => [],
       closeChangeSet: async () => null,
       listOps: async () => ({ headSeq: 0, entries: [] }),
+      createVersion: () => Promise.reject(new Error('unused')),
+      listVersions: async () => [],
+      getVersionDoc: () => Promise.reject(new Error('unused')),
       dispose: () => {},
     };
   };

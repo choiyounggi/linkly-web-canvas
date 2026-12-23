@@ -1,5 +1,6 @@
 export {
   createEditorStore,
+  editedDoc,
   keptVariantTarget,
   PAGE_SURFACE,
   selectCanRedo,
@@ -20,5 +21,6 @@ export {
   type StoreResult,
   type Transaction,
   type VariantTarget,
+  type VersionView,
 } from './editorStore';
 export { EditorStoreProvider, useEditorStore, useEditorStoreApi } from './EditorStoreProvider';

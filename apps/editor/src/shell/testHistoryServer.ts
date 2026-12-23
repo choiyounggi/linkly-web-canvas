@@ -8,6 +8,7 @@ import {
   type FetchLike,
   type OpLogRow,
   type Persistence,
+  type Version,
 } from '../persistence';
 import { createEditorStore, type EditorStore } from '../store';
 import { smallDocument } from '../store/testDocument';
@@ -26,6 +27,8 @@ export interface HistoryServer {
   requests: string[];
   rows: (OpLogRow & { eventId: string; label: string; at: number })[];
   closes: number[];
+  /** In the order they were made. */
+  versions: (Version & { doc: CanvasDocument })[];
   /** Answers the next request whose `METHOD path` starts with the key, once, with that status. */
   failNext: Map<string, number>;
   /** Time stamped on stored ops. */
@@ -49,6 +52,7 @@ export async function historyProject(doc: CanvasDocument = smallDocument()): Pro
     requests: [],
     rows: [],
     closes: [],
+    versions: [],
     failNext: new Map(),
     clock: { now: 1_000_000 },
     addElsewhere(op) {
@@ -96,6 +100,33 @@ export async function historyProject(doc: CanvasDocument = smallDocument()): Pro
       if (last === undefined || last.closed) return [200, { closedAfter: null }];
       server.closes.push(last.lastSeq);
       return [200, { closedAfter: last.lastSeq }];
+    }
+    if (path === '/versions' && method === 'POST') {
+      const { name } = body as { name: string };
+      if (server.versions.some((version) => version.name === name)) {
+        return [409, { error: 'DUPLICATE_VERSION_NAME' }];
+      }
+      const summary = {
+        id: `version-${server.versions.length + 1}`,
+        name,
+        seq: server.rows.length,
+        createdAt: server.clock.now,
+      };
+      server.versions.push({ ...summary, doc: current });
+      return [201, summary];
+    }
+    if (path === '/versions') {
+      const versions = server.versions.map(({ id, name, seq, createdAt }) => ({
+        id,
+        name,
+        seq,
+        createdAt,
+      }));
+      return [200, { versions: versions.reverse() }];
+    }
+    if (path.startsWith('/versions/')) {
+      const found = server.versions.find(({ id }) => path === `/versions/${id}`);
+      return found === undefined ? [404, { error: 'VERSION_NOT_FOUND' }] : [200, found];
     }
     const from = Number(new URL(path, 'http://localhost').searchParams.get('from'));
     return [

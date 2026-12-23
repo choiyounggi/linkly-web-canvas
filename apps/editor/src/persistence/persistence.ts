@@ -108,6 +108,24 @@ export class ChangeSetRequestError extends Error {
     super(`Change set request failed: ${reason}`);
   }
 }
+
+/** createVersion: the project already has a version with this name. */
+export class DuplicateVersionNameError extends ChangeSetRequestError {
+  constructor() {
+    super('같은 이름의 버전이 있습니다');
+  }
+}
+
+/** A named copy of the document on the server. */
+export interface Version {
+  id: string;
+  name: string;
+  /** Seq of the last op it includes. */
+  seq: number;
+  /** In ms. */
+  createdAt: number;
+}
+
 /** Save states in which flush() gives up: nothing more goes out until a retry or reload. */
 const FLUSH_FAILED: ReadonlySet<SaveStatus> = new Set(['error', 'conflict', 'offline']);
 const NO_ANSWER = '네트워크 오류';
@@ -137,6 +155,15 @@ export interface Persistence {
   closeChangeSet: () => Promise<number | null>;
   /** The stored ops with seq ≥ fromSeq (1 or more), in seq order. Throws ChangeSetRequestError. */
   listOps: (fromSeq: number) => Promise<OpLog>;
+  /**
+   * Names the document as the server has it (flush() first). Throws
+   * DuplicateVersionNameError for a name in use, else ChangeSetRequestError.
+   */
+  createVersion: (name: string) => Promise<Version>;
+  /** The project's versions, newest first. Throws ChangeSetRequestError. */
+  listVersions: () => Promise<Version[]>;
+  /** The document of version `id`. Throws ChangeSetRequestError. */
+  getVersionDoc: (id: string) => Promise<CanvasDocument>;
   dispose: () => void;
 }
 
@@ -225,6 +252,15 @@ export function parseOpLog(body: unknown): OpLog | null {
     entries.push({ seq, op, inverse });
   }
   return { headSeq: body['headSeq'], entries };
+}
+
+/** A version (without its document) as the server answers it, or null when it is not that shape. */
+export function parseVersion(body: unknown): Version | null {
+  if (!isRecord(body)) return null;
+  const { id, name, seq, createdAt } = body;
+  if (typeof id !== 'string' || typeof name !== 'string') return null;
+  if (!isVersion(seq) || !isNumber(createdAt)) return null;
+  return { id, name, seq, createdAt };
 }
 
 interface LoadedProject {
@@ -618,6 +654,9 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
     if (status === 413 && isRecord(body) && body['error'] === 'OPLOG_TOO_LONG') {
       throw new ChangeSetRequestError(`이 묶음 뒤의 기록이 너무 깁니다: op ${body['count']}개`);
     }
+    if (status === 409 && isRecord(body) && body['error'] === 'DUPLICATE_VERSION_NAME') {
+      throw new DuplicateVersionNameError();
+    }
     if (!ok) throw new ChangeSetRequestError(String(status));
     return body;
   };
@@ -698,6 +737,29 @@ export function createPersistence(options: CreatePersistenceOptions): Persistenc
       const log = parseOpLog(await historyRequest(`/oplog?from=${fromSeq}`));
       if (log === null) throw new ChangeSetRequestError(BAD_ANSWER);
       return log;
+    },
+    createVersion: async (name) => {
+      const created = parseVersion(
+        await historyRequest('/versions', { method: 'POST', body: { name } }),
+      );
+      if (created === null) throw new ChangeSetRequestError(BAD_ANSWER);
+      return created;
+    },
+    listVersions: async () => {
+      const result = await historyRequest('/versions');
+      const items = isRecord(result) ? result['versions'] : undefined;
+      if (!Array.isArray(items)) throw new ChangeSetRequestError(BAD_ANSWER);
+      return items.map((item) => {
+        const version = parseVersion(item);
+        if (version === null) throw new ChangeSetRequestError(BAD_ANSWER);
+        return version;
+      });
+    },
+    getVersionDoc: async (id) => {
+      const result = await historyRequest(`/versions/${encodeURIComponent(id)}`);
+      const parsed = parseDocument(isRecord(result) ? result['doc'] : undefined);
+      if (!parsed.ok) throw new ChangeSetRequestError(BAD_ANSWER);
+      return parsed.doc;
     },
     dispose: () => {
       if (disposed) return;

@@ -111,6 +111,26 @@ describe('pack loading through the bridge', () => {
     expect(canvas.getState().packs).toEqual({});
   });
 
+  it('follows a past version’s document and packs, and the edited ones again on the way back', async () => {
+    ready();
+    pin('alpha', ALPHA);
+    await flush();
+    const version = { ...smallDocument(), packs: { beta: BETA } };
+    store.getState().enterVersion({ id: 'v', name: 'v1', seq: 1 }, version);
+    await flush();
+    const loads = () => posted.filter((m) => m.type === 'load').map((m) => m['doc']);
+    const packIds = () =>
+      loadPacksSent().map((m) => (m['packs'] as { id: string }[]).map(({ id }) => id));
+    expect(loads().at(-1)).toEqual(version);
+    expect(packIds()).toEqual([['alpha'], ['beta']]);
+
+    store.getState().exitVersion();
+    await flush();
+    expect(loads().at(-1)).toEqual(store.getState().doc);
+    expect(packIds()).toEqual([['alpha'], ['beta'], ['alpha']]);
+    expect(Object.keys(canvas.getState().packs)).toEqual(['alpha']);
+  });
+
   it('fetches every pinned pack (CSS only when pinned) and sends the set in one loadPacks', async () => {
     ready();
     pin('alpha', ALPHA);
